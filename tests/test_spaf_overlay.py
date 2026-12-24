@@ -104,6 +104,29 @@ class SpafAdapterTests(unittest.TestCase):
             imm19 = (words[idx] >> 5) & 0x7FFFF
             self.assertEqual(idx + imm19, bypass_idx)
 
+    def test_relocate_unit_preserves_external_branch_target(self):
+        # Regression: an arena branch back to stock code (S2 -> 0x403852C8)
+        # must keep its absolute target after the unit moves to the new bank.
+        old_va, new_va = 0x401E4000, 0x409AB000
+        arena = bytearray(7600)
+        struct.pack_into('<I', arena, 0,
+                         spaf_mod._encode_b(old_va, 0x403852C8))
+        struct.pack_into('<I', arena, 0x100,
+                         spaf_mod._encode_b(old_va + 0x100, old_va + 0x40))
+        mappings = [
+            (0x401A0000, 0x401A0610, 0x409AA000),
+            (old_va, old_va + 7600, new_va),
+        ]
+        out = spaf_mod._relocate_unit(bytes(arena), old_va, new_va, mappings)
+        self.assertEqual(
+            spaf_mod._branch_target(struct.unpack_from('<I', out, 0)[0], new_va),
+            0x403852C8,
+        )
+        self.assertEqual(
+            spaf_mod._branch_target(struct.unpack_from('<I', out, 0x100)[0], new_va + 0x100),
+            new_va + 0x40,
+        )
+
     def test_lang35_ptr_conditional_apply(self):
         off = spaf_mod.LANG35_PTR_VA - spaf_mod.BASE
         stock_ptr = struct.pack('<Q', 0x43279498)

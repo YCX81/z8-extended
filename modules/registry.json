@@ -219,6 +219,17 @@
         { "name": "spaf_core", "lo": "0x40ADD000", "hi": "0x40AE0000" }
       ],
       "summary": "External compatibility adapter (NOT a fork) that reads an unmodified local checkout of South-Bridge/z8-single-point-subject-detection v36-lite, relocates its 1,552-byte menu/UI core and 7,600-byte arena into the alias-audited spaf_core bank (0x40ADD000..0x40AE0000), dynamically chains z8-extended's live_ui_menu_text and NFP Q3 hooks, gates the SPAF menu/producer/dual-box entries on safe bypass, and applies cleanly on a completed build."
+    },
+    "wav": {
+      "name": "Upstream card WAV shutter sound (PIPA12344/z8-card-wav) External Compatibility Layer",
+      "path": "compat/wav",
+      "upstream_repo": "https://github.com/PIPA12344/z8-card-wav",
+      "upstream_tag": "main",
+      "upstream_license": "GPL-3.0-only",
+      "optional": true,
+      "default_enabled": false,
+      "relocated_banks": [],
+      "summary": "External adapter (NOT a fork) that runs an unmodified local checkout of PIPA12344/z8-card-wav at build time to add CUSTOM_SOUND card WAV shutter sounds. The upstream builder appends its 19 KB adapter at 0x44F6C000 and grows the EG module by ~48 KiB; this adapter restores the stock 0x4032E130 preimage for the upstream build, re-chains the non-WAV menu text path to z8-extended's current text handler, and packs the grown EG into a valid Z_8 package."
     }
   },
   "profiles": {

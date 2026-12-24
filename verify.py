@@ -144,26 +144,27 @@ def audit_source_tree(root: Path = REPO_ROOT) -> dict:
     for profile in reg['profiles']:
         for with_nfp in (False, True):
             for with_spaf in (False, True):
-                for extra_en, extra_dis in (([], []), (['usb-diag'], []), ([], ['bird-af']), ([], ['lut-3d'])):
-                    prof_mods = (set(reg['profiles'][profile]['modules']) | set(extra_en)) - set(extra_dis)
-                    if with_nfp and 'bird-af' in prof_mods and 'lut-3d' in prof_mods:
-                        try:
-                            build_plan(profile=profile, enable=extra_en, disable=extra_dis,
-                                       with_nfp=with_nfp, with_spaf=with_spaf)
-                        except ValueError:
+                for with_wav in (False, True):
+                    for extra_en, extra_dis in (([], []), (['usb-diag'], []), ([], ['bird-af']), ([], ['lut-3d'])):
+                        prof_mods = (set(reg['profiles'][profile]['modules']) | set(extra_en)) - set(extra_dis)
+                        if with_nfp and 'bird-af' in prof_mods and 'lut-3d' in prof_mods:
+                            try:
+                                build_plan(profile=profile, enable=extra_en, disable=extra_dis,
+                                           with_nfp=with_nfp, with_spaf=with_spaf, with_wav=with_wav)
+                            except ValueError:
+                                continue
+                            violations.append(
+                                f'Expected NFP+bird-af+lut-3d conflict guard for '
+                                f'profile={profile} en={extra_en} dis={extra_dis}'
+                            )
                             continue
-                        violations.append(
-                            f'Expected NFP+bird-af+lut-3d conflict guard for '
-                            f'profile={profile} en={extra_en} dis={extra_dis}'
-                        )
-                        continue
-                    plan = build_plan(profile=profile, enable=extra_en, disable=extra_dis,
-                                      with_nfp=with_nfp, with_spaf=with_spaf)
-                    missing = check_paths_for_plan(plan)
-                    for m in missing:
-                        violations.append(
-                            f'Missing path for profile={profile} en={extra_en} dis={extra_dis} '
-                            f'nfp={with_nfp} spaf={with_spaf}: {m}')
+                        plan = build_plan(profile=profile, enable=extra_en, disable=extra_dis,
+                                          with_nfp=with_nfp, with_spaf=with_spaf, with_wav=with_wav)
+                        missing = check_paths_for_plan(plan)
+                        for m in missing:
+                            violations.append(
+                                f'Missing path for profile={profile} en={extra_en} dis={extra_dis} '
+                                f'nfp={with_nfp} spaf={with_spaf} wav={with_wav}: {m}')
 
     # Double-check NFP relocated ranges never overlap declared forbidden banks
     nfp_reloc_spans = []

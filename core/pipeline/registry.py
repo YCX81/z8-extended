@@ -145,6 +145,7 @@ def build_plan(
     disable: list[str] | None = None,
     with_nfp: bool = False,
     with_spaf: bool = False,
+    with_wav: bool = False,
     no_xm6: bool = False,
     skip_fontzh: bool = False,
 ) -> dict:
@@ -190,6 +191,7 @@ def build_plan(
         'bird_af_in_lut_banks': bird_af_in_lut_banks,
         'compat_nfp_enabled': with_nfp,
         'compat_spaf_enabled': with_spaf,
+        'compat_wav_enabled': with_wav,
         'xm6_dsp_enabled': not no_xm6,
         'font_cjk_enabled': not skip_fontzh,
         'total_bank_bytes': sum(s.size for s in spans),

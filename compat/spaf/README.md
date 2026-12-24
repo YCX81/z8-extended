@@ -57,8 +57,24 @@ Menu path:
 
 **Photo A (focus) → a16 → “a Active subject detection options” → Single-point AF**
 
+## Alternate bank (`D9` / usb-diag)
+
+`apply_spaf(..., bank_lo=..., bank_hi=...)` accepts an explicit 12 KiB
+page-aligned bank.  The default remains `0x40ADD000..0x40AE0000`; however D9
+Unified Diag enables usb-diag, whose `hil_lab` bank occupies
+`0x40ADD000..0x40AE6000`.  The D9 composition in
+[`../d9/`](../d9/README.md) therefore relocates SPAF to the verified free,
+executable code-region bank `0x409aa000..0x409ad000` (core `0x409aa000`, arena
+`0x409ab000`, shim `0x409acdd0`, gates
+`0x409ace00`/`0x409ace70`/`0x409acf00`).  The chosen bank is checked for zero
+content and `scan_physical_aliases_dual` hits before use.
+
 ## Dynamic compatibility
 
+- `_relocate_unit` re-encodes **every** B/BL/B.cond/ADR/ADRP against the new PC,
+  including calls/returns to stock addresses (e.g. the S2 stub's
+  `b 0x403852C8`).  Leaving external branches unchanged biases them by the
+  relocation delta and breaks menu/AF paths when SPAF is active.
 - The text handler target is decoded from the build's actual `0x4032E130` branch
   (`live_ui_menu_text`), then the SPAF miss block is chained to it; nothing is pinned
   to `0x401EE070`.
@@ -111,6 +127,10 @@ python3 -B build.py --stock /path/to/Z_8_0311.bin \
 
 - core/arena 重定位放进注册过的 `spaf_core` bank `0x40ADD000..0x40AE0000`，经过
   `registry` 重叠检查和 `scan_physical_aliases_dual` 物理别名门禁。
+- `apply_spaf` 也支持显式 `bank_lo`/`bank_hi`。D9 Unified Diag 的 usb-diag
+  `hil_lab` 占用了上述默认 bank，`compat/d9` 组合因此把 SPAF 重定位到
+  `0x409aa000..0x409ad000`（core `0x409aa000`、arena `0x409ab000`、shim
+  `0x409acdd0`、gates `0x409ace00/0x409ace70/0x409acf00`）。
 - 动态读取当前 `0x4032E130` 的 `live_ui_menu_text` 目标并串联；动态检测 NFP
   `Q3_CODE` 钩子并重定位；标题 message id 从 3137 改到 `0xFAD`。
 - 菜单文本、S1 producer、S2 双框入口加入 safe-bypass 门控；但上游原地改写的
