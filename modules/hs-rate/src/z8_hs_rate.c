@@ -86,6 +86,31 @@ uint32_t z8_hs_rate_post_count(const Z8HsRateState *st, const Z8HsRateInputs *in
     return (option + 1u) * frames_per_second(num);
 }
 
+int z8_hs_rate_c140_armed(const Z8HsRateState *st)
+{
+    if (!z8_hs_rate_state_valid(st))
+        return 0;
+    return st->c140_on == 1u &&
+           st->c140_num >= Z8_HS_RATE_C140_NUM_MIN &&
+           st->c140_num <= Z8_HS_RATE_C140_NUM_MAX;
+}
+
+int32_t z8_hs_rate_slowest_code(uint32_t step_mode, int c140_on)
+{
+    if (c140_on != 1)
+        return Z8_HS_RATE_SHUTTER_1_125;
+    if (step_mode == Z8_HS_RATE_EV_STEP_1_3)
+        return Z8_HS_RATE_SHUTTER_1_160;
+    if (step_mode == Z8_HS_RATE_EV_STEP_1_2)
+        return Z8_HS_RATE_SHUTTER_1_180;
+    return Z8_HS_RATE_SHUTTER_1_250;
+}
+
+int32_t z8_hs_rate_clamp_shutter(int32_t code, int32_t slowest)
+{
+    return (code < slowest) ? slowest : code;
+}
+
 uint32_t z8_hs_rate_bump(uint32_t *counter)
 {
     if (*counter != UINT32_MAX)

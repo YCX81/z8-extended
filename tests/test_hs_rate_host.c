@@ -244,6 +244,52 @@ static void test_post_count(void)
     assert(z8_hs_rate_post_count(&st, &in, 0, 2u) == 129u);
 }
 
+static void test_shutter_floor_and_clamp(void)
+{
+    Z8HsRateState st;
+
+    /* Stock C120: 1/125 s (0xA8) on all three b2 EV step grids. */
+    assert(z8_hs_rate_slowest_code(Z8_HS_RATE_EV_STEP_1_3, 0) == Z8_HS_RATE_SHUTTER_1_125);
+    assert(z8_hs_rate_slowest_code(Z8_HS_RATE_EV_STEP_1_2, 0) == Z8_HS_RATE_SHUTTER_1_125);
+    assert(z8_hs_rate_slowest_code(Z8_HS_RATE_EV_STEP_1_0, 0) == Z8_HS_RATE_SHUTTER_1_125);
+    assert(z8_hs_rate_slowest_code(99u, 0) == Z8_HS_RATE_SHUTTER_1_125);
+
+    /* C140 enabled: 1/160 (0xB0), 1/180 (0xB4), 1/250 (0xC0) by b2 step. */
+    assert(z8_hs_rate_slowest_code(Z8_HS_RATE_EV_STEP_1_3, 1) == Z8_HS_RATE_SHUTTER_1_160);
+    assert(z8_hs_rate_slowest_code(Z8_HS_RATE_EV_STEP_1_2, 1) == Z8_HS_RATE_SHUTTER_1_180);
+    assert(z8_hs_rate_slowest_code(Z8_HS_RATE_EV_STEP_1_0, 1) == Z8_HS_RATE_SHUTTER_1_250);
+    assert(z8_hs_rate_slowest_code(99u, 1) == Z8_HS_RATE_SHUTTER_1_250);
+
+    /* Non-1 enable word is treated as off. */
+    assert(z8_hs_rate_slowest_code(Z8_HS_RATE_EV_STEP_1_3, 2) == Z8_HS_RATE_SHUTTER_1_125);
+    assert(z8_hs_rate_slowest_code(Z8_HS_RATE_EV_STEP_1_3, -1) == Z8_HS_RATE_SHUTTER_1_125);
+
+    /* Clamp: APEX Tv * 24 increases with faster shutter; slower (< slowest) clamps up. */
+    assert(z8_hs_rate_clamp_shutter(-0x78, Z8_HS_RATE_SHUTTER_1_160) == Z8_HS_RATE_SHUTTER_1_160); /* 30 s */
+    assert(z8_hs_rate_clamp_shutter(0x90,  Z8_HS_RATE_SHUTTER_1_160) == Z8_HS_RATE_SHUTTER_1_160); /* 1/60 s */
+    assert(z8_hs_rate_clamp_shutter(0xA8,  Z8_HS_RATE_SHUTTER_1_160) == Z8_HS_RATE_SHUTTER_1_160); /* 1/125 s */
+    assert(z8_hs_rate_clamp_shutter(0xB0,  Z8_HS_RATE_SHUTTER_1_160) == 0xB0);                     /* 1/160 s */
+    assert(z8_hs_rate_clamp_shutter(0xC0,  Z8_HS_RATE_SHUTTER_1_160) == 0xC0);                     /* 1/250 s */
+    assert(z8_hs_rate_clamp_shutter(0x168, Z8_HS_RATE_SHUTTER_1_160) == 0x168);                    /* 1/32000 s */
+
+    /* Armed predicate checks magic, version, c140_on == 1, and numerator guard. */
+    assert(z8_hs_rate_c140_armed(NULL) == 0);
+    z8_hs_rate_state_init(&st);
+    assert(z8_hs_rate_c140_armed(&st) == 0);
+    st.c140_on = 1u;
+    assert(z8_hs_rate_c140_armed(&st) == 1);
+    st.c140_on = 2u;
+    assert(z8_hs_rate_c140_armed(&st) == 0);
+    st.c140_on = 1u;
+    st.c140_num = Z8_HS_RATE_C140_NUM_MIN - 1u;
+    assert(z8_hs_rate_c140_armed(&st) == 0);
+    st.c140_num = Z8_HS_RATE_C140_NUM_MAX + 1u;
+    assert(z8_hs_rate_c140_armed(&st) == 0);
+    st.c140_num = Z8_HS_RATE_C140_NUM_DEFAULT;
+    st.magic = 0u;
+    assert(z8_hs_rate_c140_armed(&st) == 0);
+}
+
 static void test_bump_saturates(void)
 {
     uint32_t c = 0u;
@@ -591,6 +637,33 @@ static void run_runtime_tests(void)
     printf("PASS: test_post_limit_redirects_when_engaged\n");
     test_frame_engaged_reads_the_frame_mode();
     printf("PASS: test_frame_engaged_reads_the_frame_mode\n");
+
+    /* Runtime shutter floor (0x40EF0248) and P/A AE denominator (0x40ED3108). */
+    cold_block();
+    assert(z8_hs_rate_shutter_floor_code() == (uint32_t)Z8_HS_RATE_SHUTTER_1_125);
+    assert(z8_hs_rate_ae_denom(1u, 120u) == 120u);
+
+    z8_hs_rate_hw_apply(1u, 0u);                        /* C40 only: C120 shutter stays stock */
+    assert(z8_hs_rate_shutter_floor_code() == (uint32_t)Z8_HS_RATE_SHUTTER_1_125);
+    assert(z8_hs_rate_ae_denom(1u, 120u) == 120u);
+
+    z8_hs_rate_hw_apply(0u, 1u);                        /* C140 on: 0xB0 floor, 160 denom for C120 only */
+    assert(z8_hs_rate_shutter_floor_code() == (uint32_t)Z8_HS_RATE_SHUTTER_1_160);
+    assert(z8_hs_rate_ae_denom(0u, 60u) == 60u);        /* C15 untouched */
+    assert(z8_hs_rate_ae_denom(1u, 120u) == 160u);      /* C120 -> 1/160 */
+    assert(z8_hs_rate_ae_denom(2u, 60u) == 60u);        /* C30 untouched */
+    assert(z8_hs_rate_ae_denom(3u, 60u) == 60u);        /* C60 untouched */
+
+    /* Illegal enable word (2): stock floor and stock denom stand. */
+    z8_hs_rate_host_state.c140_on = 2u;
+    assert(z8_hs_rate_shutter_floor_code() == (uint32_t)Z8_HS_RATE_SHUTTER_1_125);
+    assert(z8_hs_rate_ae_denom(1u, 120u) == 120u);
+
+    /* Turning C140 off restores stock floor and denom. */
+    z8_hs_rate_hw_apply(0u, 0u);
+    assert(z8_hs_rate_shutter_floor_code() == (uint32_t)Z8_HS_RATE_SHUTTER_1_125);
+    assert(z8_hs_rate_ae_denom(1u, 120u) == 120u);
+    printf("PASS: test_runtime_shutter_floor_and_ae_denom\n");
 }
 
 #else
@@ -613,6 +686,8 @@ int main(void)
     printf("PASS: test_gate_c140\n");
     test_post_count();
     printf("PASS: test_post_count\n");
+    test_shutter_floor_and_clamp();
+    printf("PASS: test_shutter_floor_and_clamp\n");
     test_bump_saturates();
     printf("PASS: test_bump_saturates\n");
 #ifdef V71R7_HOST_TEST

@@ -245,6 +245,24 @@ uint32_t z8_hs_rate_post_limit(uint32_t option)
     return count;
 }
 
+uint32_t z8_hs_rate_shutter_floor_code(void)
+{
+    Z8HsRateState cur;
+
+    if (load_settings(&cur) && z8_hs_rate_c140_armed(&cur))
+        return (uint32_t)Z8_HS_RATE_SHUTTER_1_160;
+    return (uint32_t)Z8_HS_RATE_SHUTTER_1_125;
+}
+
+uint32_t z8_hs_rate_ae_denom(uint32_t hs_idx, uint32_t stock_denom)
+{
+    Z8HsRateState cur;
+
+    if (hs_idx == 1u && load_settings(&cur) && z8_hs_rate_c140_armed(&cur))
+        return Z8_HS_RATE_AE_DENOM_C140;
+    return stock_denom;
+}
+
 void z8_hs_rate_hw_apply(uint32_t c30_rate, uint32_t c120_rate)
 {
     volatile Z8HsRateState *st = z8_hs_rate_state();

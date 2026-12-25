@@ -21,6 +21,8 @@ int main(void)
     assert(z8_hs_rate_c140_num(0u, 0u) == 0u);
     assert(z8_hs_rate_post_limit(0u) == 0u);
     assert(z8_hs_rate_post_limit(3u) == 0u);
+    assert(z8_hs_rate_shutter_floor_code() == (uint32_t)Z8_HS_RATE_SHUTTER_1_125);
+    assert(z8_hs_rate_ae_denom(1u, 120u) == 120u);
     assert(z8_hs_rate_state() == NULL);
 
     z8_hs_rate_hw_apply(1u, 1u);

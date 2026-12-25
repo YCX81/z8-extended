@@ -39,6 +39,17 @@ uint32_t z8_hs_rate_post_limit(uint32_t option)
     return 0u;
 }
 
+uint32_t z8_hs_rate_shutter_floor_code(void)
+{
+    return (uint32_t)Z8_HS_RATE_SHUTTER_1_125;
+}
+
+uint32_t z8_hs_rate_ae_denom(uint32_t hs_idx, uint32_t stock_denom)
+{
+    (void)hs_idx;
+    return stock_denom;
+}
+
 volatile Z8HsRateState *z8_hs_rate_state(void)
 {
     return NULL;

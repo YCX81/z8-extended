@@ -30,6 +30,22 @@ extern "C" {
 #define Z8_HS_RATE_C140_NUM_MIN     120000u
 #define Z8_HS_RATE_C140_NUM_MAX     146000u
 
+/* Shutter speed codes (DS 0x07000301, signed APEX Tv * 24; larger is faster).
+ * Verified on C 3.11 hardware via USB probe. */
+#define Z8_HS_RATE_SHUTTER_1_125    168   /* 0xA8: stock C120 slowest */
+#define Z8_HS_RATE_SHUTTER_1_160    176   /* 0xB0: C140 slowest at 1/3 EV */
+#define Z8_HS_RATE_SHUTTER_1_180    180   /* 0xB4: C140 slowest at 1/2 EV */
+#define Z8_HS_RATE_SHUTTER_1_250    192   /* 0xC0: C140 slowest at 1 EV */
+
+/* b2 EV step (DS 0x06001712, RAM 0xA03D6C6FC). */
+#define Z8_HS_RATE_EV_STEP_1_3      0u
+#define Z8_HS_RATE_EV_STEP_1_2      1u
+#define Z8_HS_RATE_EV_STEP_1_0      2u
+
+/* P/A auto-exposure high-speed shutter denominator table (0xA02A61340). */
+#define Z8_HS_RATE_AE_DENOM_C120    120u
+#define Z8_HS_RATE_AE_DENOM_C140    160u
+
 typedef struct Z8HsRateState {
     /* settings, +0x00..+0x3F: written by the menu side */
     uint32_t magic;              /* +0x00: Z8_HS_RATE_MAGIC */
@@ -78,6 +94,15 @@ uint32_t z8_hs_rate_num(const Z8HsRateState *st, const Z8HsRateInputs *in, int i
 uint32_t z8_hs_rate_post_count(const Z8HsRateState *st, const Z8HsRateInputs *in,
                                int is_c140, uint32_t option);
 
+/* 1 when C140 is enabled in a valid state block with an in-range numerator. */
+int z8_hs_rate_c140_armed(const Z8HsRateState *st);
+
+/* Slowest allowed shutter code (signed APEX Tv * 24) for C120 at b2 step_mode. */
+int32_t z8_hs_rate_slowest_code(uint32_t step_mode, int c140_on);
+
+/* Clamp a shutter code so it is never slower than slowest (larger is faster). */
+int32_t z8_hs_rate_clamp_shutter(int32_t code, int32_t slowest);
+
 /* Add one to a counter; 0xFFFFFFFF stays. Returns the new value. */
 uint32_t z8_hs_rate_bump(uint32_t *counter);
 
@@ -112,6 +137,15 @@ uint32_t z8_hs_rate_c140_num(uint32_t kind, uint32_t idx);
  * and the option is below Max, else the stock count. The trampoline
  * z8_hs_rate_post_limit_entry calls it. */
 uint32_t z8_hs_rate_post_limit(uint32_t option);
+
+/* C120 slowest shutter floor for the stock capability calculator (0x40EF0248):
+ * 0xB0 (1/160 s) when C140 is armed, else stock 0xA8 (1/125 s). The stock
+ * filter loop at 0x40EF0354 picks 1/160, 1/180 or 1/250 by b2 step. */
+uint32_t z8_hs_rate_shutter_floor_code(void);
+
+/* P/A auto-exposure high-speed shutter denominator (0x40ED3108): 160 when
+ * hs_idx == 1 (C120) and C140 is armed, else stock_denom unchanged. */
+uint32_t z8_hs_rate_ae_denom(uint32_t hs_idx, uint32_t stock_denom);
 
 /* The state block. NULL without an address (the stub). */
 volatile Z8HsRateState *z8_hs_rate_state(void);
