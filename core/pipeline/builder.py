@@ -240,6 +240,7 @@ BIRD_AF_HOOKS = (
     (0x4103C954, '5ee10194', 'z8_bird_window', True),
     (0x40E11440, '88f8ff97', 'z8_bird_lens',   True),
 )
+HS_RATE_UNITS = ('src/z8_hs_rate.c', 'src/z8_hs_rate_runtime.c', 'src/z8_hs_rate_hooks.S')
 
 
 def _verify_bird_layout(bounds: dict[str, tuple[int, int]], linked: bytes | bytearray, final: bytes) -> None:
@@ -458,6 +459,13 @@ def required_paths_for_plan(plan: dict) -> list[Path]:
     else:
         req += [
             r / 'modules/bird-af/stub/bird_af_stub.c',
+        ]
+    if plan.get('hs_rate_enabled'):
+        req += [r / 'modules/hs-rate' / name for name in (*HS_RATE_UNITS, 'include/z8_hs_rate_abi.h', 'stock_sites.py')]
+    else:
+        req += [
+            r / 'modules/hs-rate/stub/z8_hs_rate_stub.c',
+            r / 'modules/hs-rate/include/z8_hs_rate_abi.h',
         ]
     if plan['compat_nfp_enabled']:
         req += [
@@ -1087,7 +1095,7 @@ SECTIONS {
     print(f'  [Stage 0 DONE] stage0.main SHA-256 = {sha256_bytes(img)}', flush=True)
 
     # ── Stage 1: Modular Pure-EL1 Payload (LUT enabled OR zero-overhead stub) ──
-    print(f"=== [Stage 1] Compiling modular EL1 payload (lut-3d={'ON' if plan['lut_3d_enabled'] else 'STUB'}, usb-diag={'ON' if plan.get('usb_diag_enabled') else 'OFF/STUB'}) ===", flush=True)
+    print(f"=== [Stage 1] Compiling modular EL1 payload (lut-3d={'ON' if plan['lut_3d_enabled'] else 'STUB'}, usb-diag={'ON' if plan.get('usb_diag_enabled') else 'OFF/STUB'}, hs-rate={'ON' if plan.get('hs_rate_enabled') else 'STUB'}) ===", flush=True)
     s1 = out / 'stage1'
     obj = s1 / 'objects'
     obj.mkdir(parents=True, exist_ok=True)
@@ -1228,6 +1236,7 @@ SECTIONS {
         '-I', str(fp_src / 'xm6_neupro'), '-I', str(fp_src / 'reid_engine'),
         '-I', str(fp_src / 'a1a'), '-I', str(fp_ui),
         '-I', str(aio_src), '-I', str(aio_inc), '-I', str(aio_m1),
+        '-I', str(REPO_ROOT / 'modules/hs-rate/include'),
     ]
     # The optional NFP patch changes the video row order and event addresses.
     # Compile the tables from this build's Stage 0, never from another profile.
@@ -1253,12 +1262,14 @@ SECTIONS {
         sq_tables,
         fp_src / 'integration/z8_xm6_c2_probe.c',
         *([] if plan.get('bird_af_enabled') else [REPO_ROOT / 'modules/bird-af/stub/bird_af_stub.c']),
+        *([] if plan.get('hs_rate_enabled') else [REPO_ROOT / 'modules/hs-rate/stub/z8_hs_rate_stub.c']),
     ]
     for src_p in ext_c_srcs:
         o = obj / f'v71nf_ext_{src_p.name}.o'
         ext_objs.append(o)
         bird = ['-DZ8_BIRD_AF'] if src_p.name == 'ext_menu_ui.c' and plan.get('bird_af_enabled') else []          # the row of modules/bird-af
-        cc_pool.add([live_clang, *ext_flags, *bird, '-c', str(src_p), '-o', str(o)], o)
+        hs_rate_flag = ['-DZ8_HS_RATE'] if src_p.name == 'ext_menu_ui.c' and plan.get('hs_rate_enabled') else []
+        cc_pool.add([live_clang, *ext_flags, *bird, *hs_rate_flag, '-c', str(src_p), '-o', str(o)], o)
     ext_asm_srcs = [sq_src_dir / 'sq_hooks.S']
     if plan.get('usb_diag_enabled'):
         ext_asm_srcs.insert(0, ptp_src_dir / 'z8_nf_ptp_trampoline.S')
@@ -1411,6 +1422,20 @@ SECTIONS {
             '-c', str(REPO_ROOT / 'modules/bird-af' / name), '-o', str(o),
         ], o)
 
+    hs_rate_inc = REPO_ROOT / 'modules/hs-rate/include'
+    hs_rate_objs: list[Path] = []
+    for name in HS_RATE_UNITS if plan.get('hs_rate_enabled') else ():
+        src_p = REPO_ROOT / 'modules/hs-rate' / name
+        o = obj / f'v71nf_hsrate_{src_p.name}.o'
+        hs_rate_objs.append(o)
+        if src_p.suffix == '.S':
+            cc_pool.add([live_clang, '--target=aarch64-none-elf', '-mcpu=cortex-a53', '-c', str(src_p), '-o', str(o)], o)
+        else:
+            cc_pool.add([
+                live_clang, '-Oz', '-mgeneral-regs-only', *aio_common,
+                '-I', str(hs_rate_inc), '-c', str(src_p), '-o', str(o),
+            ], o)
+
     fp_neon_common = [f for f in fp_common if f != '-moutline'] + ['-mno-outline']
     bodynp_objs: list[Path] = []
     for src_p, flags_u in [
@@ -1548,6 +1573,22 @@ SECTIONS {
   }
   ASSERT(. <= 0x40948000, "bird_af bank 0x4093E000..0x40948000 exhausted")
 """
+    hs_rate_section = ''
+    if plan.get('hs_rate_enabled'):
+        hs_banks = [b for b in plan['banks'] if b['owner'] == 'module:hs-rate' and b['name'] == 'hs_rate']
+        if len(hs_banks) != 1:
+            raise ValueError(f'Expected 1 hs_rate bank in plan, got {len(hs_banks)}')
+        hs_lo, hs_hi = int(hs_banks[0]['lo'], 16), int(hs_banks[0]['hi'], 16)
+        if any(stage0_bytes[hs_lo - BASE:hs_hi - BASE]):
+            raise ValueError(f'hs_rate bank {hs_lo:#x}..{hs_hi:#x} occupied before linking')
+        hs_rate_section = f"""
+  .hs_rate {hs_lo:#x} : {{
+    *v71nf_hsrate_*.o(.text*)
+    . = ALIGN(16);
+    *v71nf_hsrate_*.o(.rodata*)
+  }}
+  ASSERT(. <= {hs_hi:#x}, "hs_rate bank {hs_lo:#x}..{hs_hi:#x} exhausted")
+"""
 
     ld1_body = f"""
 ENTRY(live_ui_system_dispatch)
@@ -1567,6 +1608,7 @@ SECTIONS {{
   }}
   ASSERT(. <= 0x40195000, "core2_hd bank 0x4018E000..0x40195000 exhausted")
 {bird_af_section}
+{hs_rate_section}
   /* Series 41 + j10/k1..k5 dedicated placement in zero-collision reserve banks
    * (MUST follow .core2_hd 0x4018e000 so lowest VMA 0x4018e000 anchors ELF file offsets!) */
   .reserve_font_a 0x4094b000 : {{
@@ -2004,7 +2046,7 @@ SECTIONS {{
         live_objs + filmsim_objs + b1_objs + b2_objs + ext_objs
         + fpf2_objs + reid_p0_objs + aicore_objs + aiext_objs
         + r10_objs + r10m_objs + enrux_objs + fv_objs + core2_hd_objs
-        + bodynp_objs + face_c2_zoom_objs + uxgrid_objs + p0ux_objs + bird_objs
+        + bodynp_objs + face_c2_zoom_objs + uxgrid_objs + p0ux_objs + bird_objs + hs_rate_objs
     )
     exports_s1 = {
         # Live v37 + compose + review + duplex shutter + hangfix ROM hooks
@@ -2069,6 +2111,11 @@ SECTIONS {{
         exports_s1.update({'z8_nf_ptp_lookup', 'z8_nf_ptp_session', 'z8_nf_ptp_operations'})
     if plan.get('bird_af_enabled'):
         exports_s1.update({'z8_bird_hits', 'z8_bird_window', 'z8_bird_lens'})
+    if plan.get('hs_rate_enabled'):
+        exports_s1.update({
+            'z8_hs_rate_c40_fraction', 'z8_hs_rate_post_limit_entry',
+            'z8_hs_rate_hw_apply', 'z8_hs_rate_engaged', 'z8_hs_rate_frame_engaged',
+        })
     defined_g = {
         r.split()[-1]
         for r in subprocess.check_output(['llvm-nm', '--defined-only', '-g', *map(str, all_s1_objs)], text=True).splitlines()
@@ -2146,6 +2193,8 @@ SECTIONS {{
     }
     if plan.get('bird_af_enabled'):
         bounds.update({b['name']: (int(b['lo'], 16), int(b['hi'], 16)) for b in plan['banks'] if b['owner'] == 'module:bird-af'})
+    if plan.get('hs_rate_enabled'):
+        bounds.update({b['name']: (int(b['lo'], 16), int(b['hi'], 16)) for b in plan['banks'] if b['owner'] == 'module:hs-rate'})
     symbols: dict[str, int] = {}
     regions: dict[str, list] = {k: [] for k in bounds}
     for name, h in zip(sec_names, hdrs):
@@ -2423,6 +2472,16 @@ SECTIONS {
         (0x40FF033C, '327d8052', 'z8_cv_thresh_s1_trampoline', True),
         (0x40FF1194, '1f2d0094', 'z8_cv_thresh_s2_trampoline', True),
         *(BIRD_AF_HOOKS if plan.get('bird_af_enabled') else ()),
+        *(
+            (lambda hs_sites: [
+                (hs_sites.C40_FRACTION_VA, hs_sites.C40_FRACTION_STOCK.hex(), 'z8_hs_rate_c40_fraction', False),
+                *[
+                    (va, struct.pack('<I', word).hex(), 'z8_hs_rate_post_limit_entry', True)
+                    for va, word in hs_sites.POST_LIMIT_CALLS
+                ],
+            ])(load_mod('z8ext_hs_rate_sites', REPO_ROOT / 'modules/hs-rate/stock_sites.py'))
+            if plan.get('hs_rate_enabled') else []
+        ),
     ]:
         if sname != 'live_writer_wrap':
             assert s1_img[at - BASE:at - BASE + 4].hex() == exp_hex, (hex(at), sname)
@@ -2557,6 +2616,8 @@ SECTIONS {
     if any(main_bytes[guard_lo - BASE:guard_hi - BASE]):
         raise ValueError('NFP Log recording workspace must be zero in final MAIN')
     _verify_bird_layout(bounds, s1_img, main_bytes)
+    if 'hs_rate' in bounds and main_bytes[bounds['hs_rate'][0] - BASE:bounds['hs_rate'][1] - BASE] != s1_img[bounds['hs_rate'][0] - BASE:bounds['hs_rate'][1] - BASE]:
+        raise ValueError('hs_rate bank modified after linking')
     gen_sq.verify_video_parent(main_bytes, stage0_bytes, plan['compat_nfp_enabled'])
     core2_meta = core2.verify(main_bytes, plan['xm6_dsp_enabled'])
     start = CS_PATHS - BASE
