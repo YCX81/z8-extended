@@ -2563,8 +2563,10 @@ void ext_cfg_snapshot(ExtSnapshot *out) {
     {
         const volatile Z8HsRateState *hs = z8_hs_rate_state();
         if (hs && hs->magic == Z8_HS_RATE_MAGIC && hs->version == Z8_HS_RATE_VERSION) {
-            out->hs_c40_overrides   = __atomic_load_n(&hs->c40_overrides, __ATOMIC_RELAXED);
-            out->hs_c40_gate_misses = __atomic_load_n(&hs->c40_gate_misses, __ATOMIC_RELAXED);
+            out->hs_c40_overrides    = __atomic_load_n(&hs->c40_overrides, __ATOMIC_RELAXED);
+            out->hs_c40_gate_misses  = __atomic_load_n(&hs->c40_gate_misses, __ATOMIC_RELAXED);
+            out->hs_c140_overrides   = __atomic_load_n(&hs->c140_overrides, __ATOMIC_RELAXED);
+            out->hs_c140_gate_misses = __atomic_load_n(&hs->c140_gate_misses, __ATOMIC_RELAXED);
         }
     }
     out->af_birds = af_birds(af, af_mode());

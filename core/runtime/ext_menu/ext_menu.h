@@ -297,11 +297,13 @@ typedef struct {
     uint32_t af_bird_on;
     uint32_t af_c2_submits;
 
-    /* High-Speed Burst Rate (C30 at 40 fps) */
+    /* High-Speed Burst Rate (C30 at 40 fps, C120 at 140 fps) */
     uint32_t hs_c30_rate;
     uint32_t hs_c120_rate;
     uint32_t hs_c40_overrides;
     uint32_t hs_c40_gate_misses;
+    uint32_t hs_c140_overrides;
+    uint32_t hs_c140_gate_misses;
 } ExtSnapshot;
 
 #define EXT_LP_FMT_APPLE   0u

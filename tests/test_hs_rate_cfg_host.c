@@ -32,6 +32,21 @@ int main(void)
     assert(cfg.c120_rate == 0u);
     assert(ext_hsrate_cfg_valid(&cfg) == 1);
 
+    /* Valid 140 fps alone and 40+140 fps together round-trip after finalize. */
+    cfg.c30_rate = 0u;
+    cfg.c120_rate = 1u;
+    ext_hsrate_cfg_finalize(&cfg, 70u);
+    assert(cfg.c30_rate == 0u);
+    assert(cfg.c120_rate == 1u);
+    assert(ext_hsrate_cfg_valid(&cfg) == 1);
+
+    cfg.c30_rate = 1u;
+    cfg.c120_rate = 1u;
+    ext_hsrate_cfg_finalize(&cfg, 71u);
+    assert(cfg.c30_rate == 1u);
+    assert(cfg.c120_rate == 1u);
+    assert(ext_hsrate_cfg_valid(&cfg) == 1);
+
     /* Out-of-range c30_rate (2) fails valid; finalize clamps >1 to 1. */
     cfg.c30_rate = 2u;
     assert(ext_hsrate_cfg_valid(&cfg) == 0);

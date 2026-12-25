@@ -182,6 +182,7 @@ static const ExtLabel4 k_r_afopt     = LABEL4("AF Strategy", "对焦策略", "�
 #ifdef Z8_HS_RATE
 static const ExtLabel4 k_r_hsrate    = LABEL4("Burst speed", "连拍速度", "連拍速度", "連写速度");
 static const ExtLabel4 k_hs_c30      = LABEL4("C30 speed", "C30 速度", "C30 速度", "C30 速度");
+static const ExtLabel4 k_hs_c120     = LABEL4("C120 speed", "C120 速度", "C120 速度", "C120 速度");
 static const ExtLabel4 k_hs_status   = LABEL4("Status", "状态", "狀態", "状態");
 #endif
 static const ExtLabel4 k_r_diag      = LABEL4("Diagnostics & Reset", "诊断与恢复默认", "系統與恢復預設", "情報と初期化");
@@ -450,7 +451,7 @@ static uint32_t view_row_count(uint32_t view, const ExtSnapshot *s) {
     case VIEW_PHOTO_SOURCE: return 3u;
     case VIEW_AF_OPT:      return sizeof(af_main_rows);
     case VIEW_AF_MORE:     return sizeof(af_more_rows);
-    case VIEW_HS_RATE:     return 3u;
+    case VIEW_HS_RATE:     return 4u;
     case VIEW_DIAG:        return 6u;
     default:               return 1u;
     }
@@ -934,7 +935,10 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
         }
 #ifdef Z8_HS_RATE
         else if (row == EXT_ROOT_HS_RATE_ROW) {
-            wb_kv_a(b, &k_r_hsrate, s->hs_c30_rate ? "40 fps" : "30 fps", lang);
+            const char *hs_val = s->hs_c30_rate
+                ? (s->hs_c120_rate ? "40/140 fps" : "40/120 fps")
+                : (s->hs_c120_rate ? "30/140 fps" : "30/120 fps");
+            wb_kv_a(b, &k_r_hsrate, hs_val, lang);
         }
 #endif
         else if (row == EXT_ROOT_DIAG_ROW) wb_cat_w(b, pick4(&k_r_diag, lang));
@@ -1323,10 +1327,13 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
     case VIEW_HS_RATE:
         if (row == 0u) wb_cat_w(b, pick4(&k_back_up, lang));
         else if (row == 1u) wb_kv_a(b, &k_hs_c30, s->hs_c30_rate ? "40 fps" : "30 fps", lang);
+        else if (row == 2u) wb_kv_a(b, &k_hs_c120, s->hs_c120_rate ? "140 fps" : "120 fps", lang);
         else {
             wb_cat_w(b, pick4(&k_hs_status, lang));
-            wb_cat_a(b, ": OK "); wb_cat_u32(b, s->hs_c40_overrides);
+            wb_cat_a(b, ": "); wb_cat_u32(b, s->hs_c40_overrides);
+            wb_cat_a(b, "/"); wb_cat_u32(b, s->hs_c140_overrides);
             wb_cat_a(b, " BLK "); wb_cat_u32(b, s->hs_c40_gate_misses);
+            wb_cat_a(b, "/"); wb_cat_u32(b, s->hs_c140_gate_misses);
         }
         break;
 #endif
@@ -2030,6 +2037,8 @@ int ext_menu_activate(void *action_arg) {
     case VIEW_HS_RATE:
         if (row == 1u && !s.safe_bypass) {
             ext_cfg_apply_hs_rate(s.hs_c30_rate ? 0u : 1u, s.hs_c120_rate);
+        } else if (row == 2u && !s.safe_bypass) {
+            ext_cfg_apply_hs_rate(s.hs_c30_rate, s.hs_c120_rate ? 0u : 1u);
         }
         break;
 #endif
