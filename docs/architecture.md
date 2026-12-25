@@ -112,7 +112,7 @@ When built with `--profile core-no-lut` or `--disable lut-3d`:
 
 ## How `bird-af` Runs and How It Is Left Out
 
-`modules/bird-af/` replaces what the stock firmware does with birds in photo mode. It needs no setting: it works while the subject is `Birds`.
+`modules/bird-af/` runs in photo mode while the subject is `Birds`. A target can override the camera only if its area matches a consistent snapshot of the latest window request. Either a single-point request or the single-point photo setting immediately leaves the window, candidates, subject packet and focus decision to the camera. This lets the optional SPAF adapter use the camera's detection path while the worker retires the previous target.
 
 | Where | File | What it does |
 | :--- | :--- | :--- |

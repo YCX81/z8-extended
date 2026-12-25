@@ -705,6 +705,7 @@ echo "Host ASan+UBSan: modules/bird-af rules, math, focus, motion & fail-closed 
 "$CC" -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror \
   -I"$ROOT/core/include" \
   -I"$ROOT/modules/bird-af" \
+  -I"$ROOT/modules/face-priority/include" \
   "$ROOT/tests/test_bird_af_host.c" \
   -lm \
   -o "$TMPDIR_TESTS/test_bird_af_host"

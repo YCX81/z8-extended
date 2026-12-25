@@ -27,7 +27,7 @@ int z8_bird_af_packet(z8_af_subject_packet_t *pkt)
     struct bird_target t;
     z8_af_subject_entry_t *e = pkt->entries;
 
-    if (!m || !bird_runs_m(m) || !bird_get(&t, &m->target, sizeof t) || !t.area)
+    if (!m || !bird_runs_m(m) || !bird_get(&t, &m->target, sizeof t) || !bird_area_current(m, t.area))
         return 0;
     pkt->entry_count = t.shown != 0;
     if (!t.shown)
