@@ -14,6 +14,14 @@ C40_FRACTION_VA = 0x41174B34
 C40_FRACTION_STOCK = struct.pack('<I', 0x29402508)
 C40_FRACTION_RESUME = 0x41174B38
 
+# The kind 14 rate branch (C120). `ands w9, w3, #0xff` at 0x41174A10 becomes
+# `b z8_hs_rate_c140_fraction`. The trampoline replays `ldp w8, w10, [x8]`
+# (0x41174A14) and `ands w9, w3, #0xff`, then resumes at 0x41174A18 with NZCV
+# intact for `b.eq` at 0x41174A1C.
+C140_FRACTION_VA = 0x41174A10
+C140_FRACTION_STOCK = struct.pack('<I', 0x72001C69)
+C140_FRACTION_RESUME = 0x41174A18
+
 # The stock post-release count. Six BLs call it. Each becomes
 # `BL z8_hs_rate_post_limit_entry`.
 STOCK_POST_LIMIT = 0x40F96584

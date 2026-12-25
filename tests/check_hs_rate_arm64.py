@@ -53,6 +53,10 @@ z8_hs_rate_c40_num:
     ldr     x9, [sp], #16
     ret     x9
 
+    .globl z8_hs_rate_c140_num
+z8_hs_rate_c140_num:
+    b       z8_hs_rate_c40_num
+
     .globl z8_hs_rate_post_limit
 z8_hs_rate_post_limit:
     b       z8_hs_rate_c40_num
@@ -93,6 +97,7 @@ def spec():
 def check(args):
     sites = spec()
     resume = sites.C40_FRACTION_RESUME
+    resume_c140 = sites.C140_FRACTION_RESUME
     code, sym = build(args, Path(tempfile.mkdtemp(prefix='hs-rate-arm64-')))
     cpu = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
     cpu.mem_map(CODE, 0x1000)
@@ -104,7 +109,7 @@ def check(args):
     def stop(uc, pc, size, data):
         uc.emu_stop()
 
-    for at in (resume, RET_TO):
+    for at in (resume, resume_c140, RET_TO):
         cpu.hook_add(UC_HOOK_CODE, stop, begin=at, end=at)
     # (sp, x0, x1) at each entry of the callee: the frame the trampoline took and the words it passed.
     at_callee = []
@@ -140,6 +145,30 @@ def check(args):
         # are scratch registers of a call, as the stock code expects.
         assert cpu.reg_read(X[8]) == want8 and cpu.reg_read(X[9]) == want9, (result, hex(cpu.reg_read(X[8])))
         assert at_callee == [(SP0 - 64, 2, 4)], at_callee
+
+    # 1b. z8_hs_rate_c140_fraction: replays ldp w8, w10, [x8] and ands w9, w3, #0xff (with NZCV).
+    for result, w3_in, want8, want10, want9, want_z in (
+        (0,      0x100, 0xAAAAAAAA, 0xBBBBBBBB, 0x00, 1),
+        (0,      0x102, 0xAAAAAAAA, 0xBBBBBBBB, 0x02, 0),
+        (140000, 0x100, 140000,     1001,       0x00, 1),
+        (140000, 0x104, 140000,     1001,       0x04, 0),
+    ):
+        cpu.mem_write(DATA, struct.pack('<II', 0xAAAAAAAA, 0xBBBBBBBB))
+        cpu.mem_write(CELL, struct.pack('<I', result))
+        regs_in = {i: 0x1000 + i for i in range(19)}
+        regs_in.update({0: 14, 1: 0, 3: w3_in, 8: DATA})
+        write(regs_in, RET_TO)
+        at_callee.clear()
+        cpu.emu_start(sym['z8_hs_rate_c140_fraction'], resume_c140, count=1000)
+        assert cpu.reg_read(PC) == resume_c140
+        assert cpu.reg_read(SP) == SP0
+        assert cpu.reg_read(X[30]) == RET_TO
+        kept(regs_in, (0, 1, 2, 3, 4))
+        assert cpu.reg_read(X[8]) == want8 and cpu.reg_read(X[10]) == want10
+        assert cpu.reg_read(X[9]) == want9
+        nzcv = cpu.reg_read(regs.UC_ARM64_REG_NZCV)
+        assert ((nzcv >> 30) & 1) == want_z, (result, hex(w3_in), hex(nzcv))
+        assert at_callee == [(SP0 - 64, 14, 0)], at_callee
 
     # 2. z8_hs_rate_post_limit_entry: x0 in, the count out, all else as it was.
     for option, result in ((0, 40), (3, 27)):

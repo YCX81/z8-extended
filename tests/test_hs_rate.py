@@ -20,6 +20,10 @@ ROOT = Path(__file__).resolve().parents[1]
 C40_FRACTION_VA = 0x41174B34
 C40_FRACTION_WORD = 0x29402508              # ldp w8, w9, [x8]
 C40_FRACTION_RESUME = 0x41174B38            # the instruction after the load
+C140_FRACTION_VA = 0x41174A10
+C140_FRACTION_WORD = 0x72001C69             # ands w9, w3, #0xff
+C140_FRACTION_REPLAY_WORD = 0x29402908      # ldp w8, w10, [x8] at 0x41174A14
+C140_FRACTION_RESUME = 0x41174A18           # stp w8, w10, [x4]; b.eq ...
 STOCK_POST_LIMIT = 0x40F96584               # the stock post-release count
 
 # (site of the BL, stock 32-bit word), in address order.
@@ -78,12 +82,32 @@ class StockSitesTest(unittest.TestCase):
             self.assertEqual(builder.enc_branch(va, STOCK_POST_LIMIT, link=True),
                              struct.pack('<I', word))
 
+    def test_c140_fraction_site_is_ands_and_replays_ldp_w8_w10(self):
+        s = self.sites
+        self.assertEqual(s.C140_FRACTION_VA, C140_FRACTION_VA)
+        self.assertEqual(s.C140_FRACTION_STOCK, struct.pack('<I', C140_FRACTION_WORD))
+        self.assertEqual(s.C140_FRACTION_RESUME, C140_FRACTION_RESUME)
+        self.assertEqual(s.C140_FRACTION_RESUME, s.C140_FRACTION_VA + 8)
+        w = struct.unpack('<I', s.C140_FRACTION_STOCK)[0]
+        self.assertEqual(w >> 22, 0x1C8)          # sf=0, opc=11 (ANDS), 100100, N=0
+        self.assertEqual((w >> 10) & 0x3F, 7)     # imms=7 -> #0xff
+        self.assertEqual((w >> 5) & 0x1F, 3)      # Rn = w3
+        self.assertEqual(w & 0x1F, 9)             # Rd = w9
+        r = C140_FRACTION_REPLAY_WORD
+        self.assertEqual(r >> 23, 0x52)           # sf=0, opc=01 (LDP), 1001, V=0
+        self.assertEqual((r >> 15) & 0x7F, 0)     # offset 0: [x8]
+        self.assertEqual((r >> 10) & 0x1F, 10)    # Rt2 = w10
+        self.assertEqual((r >> 5) & 0x1F, 8)      # Rn = x8
+        self.assertEqual(r & 0x1F, 8)             # Rt = w8
+
     def test_sites_are_distinct(self):
         s = self.sites
         calls = [va for va, _ in s.POST_LIMIT_CALLS]
         self.assertEqual(calls, sorted(calls))      # the table is in address order
         self.assertEqual(len(set(calls)), 6)
         self.assertNotIn(s.C40_FRACTION_VA, calls)
+        self.assertNotIn(s.C140_FRACTION_VA, calls)
+        self.assertNotEqual(s.C40_FRACTION_VA, s.C140_FRACTION_VA)
 
 
 PROFILES = ('full', 'core-no-lut', 'bird-only')
