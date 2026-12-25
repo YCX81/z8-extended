@@ -60,6 +60,15 @@ z8_hs_rate_c140_num:
     .globl z8_hs_rate_post_limit
 z8_hs_rate_post_limit:
     b       z8_hs_rate_c40_num
+
+    .globl z8_hs_rate_shutter_floor_code
+z8_hs_rate_shutter_floor_code:
+    cmp     x0, x0                 /* clobber NZCV inside callee */
+    b       z8_hs_rate_c40_num
+
+    .globl z8_hs_rate_ae_denom
+z8_hs_rate_ae_denom:
+    b       z8_hs_rate_c40_num
 """
 
 
@@ -98,18 +107,21 @@ def check(args):
     sites = spec()
     resume = sites.C40_FRACTION_RESUME
     resume_c140 = sites.C140_FRACTION_RESUME
+    resume_floor = sites.SHUTTER_FLOOR_RESUME
+    resume_ae = sites.AE_DENOM_RESUME
     code, sym = build(args, Path(tempfile.mkdtemp(prefix='hs-rate-arm64-')))
     cpu = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
     cpu.mem_map(CODE, 0x1000)
     cpu.mem_write(CODE, code)
-    cpu.mem_map(resume & ~0xFFF, 0x1000)             # the page of the resume address and of RET_TO
+    for page in sorted({a & ~0xFFF for a in (resume, resume_c140, resume_floor, resume_ae, RET_TO)}):
+        cpu.mem_map(page, 0x1000)
     cpu.mem_map(STACK, 0x10000)
     cpu.mem_map(DATA, 0x1000)
 
     def stop(uc, pc, size, data):
         uc.emu_stop()
 
-    for at in (resume, resume_c140, RET_TO):
+    for at in (resume, resume_c140, resume_floor, resume_ae, RET_TO):
         cpu.hook_add(UC_HOOK_CODE, stop, begin=at, end=at)
     # (sp, x0, x1) at each entry of the callee: the frame the trampoline took and the words it passed.
     at_callee = []
@@ -185,7 +197,39 @@ def check(args):
         kept(regs_in, range(1, 19))
         assert at_callee == [(SP0 - 160, option, regs_in[1])], at_callee
 
-    print('PASS: hs-rate trampolines keep the caller registers (c40_fraction, post_limit_entry)')
+    # 3. z8_hs_rate_shutter_floor: w13 out, preserves NZCV and all caller regs except w13/x16.
+    for result, nzcv_in in ((0xA8, 0x40000000), (0xB0, 0xA0000000), (0xB0, 0x00000000)):
+        cpu.mem_write(CELL, struct.pack('<I', result))
+        regs_in = {i: 0x2000 + i for i in range(19)}
+        write(regs_in, RET_TO)
+        cpu.reg_write(regs.UC_ARM64_REG_NZCV, nzcv_in)
+        at_callee.clear()
+        cpu.emu_start(sym['z8_hs_rate_shutter_floor'], resume_floor, count=1000)
+        assert cpu.reg_read(PC) == resume_floor
+        assert cpu.reg_read(SP) == SP0
+        assert cpu.reg_read(X[30]) == RET_TO
+        assert cpu.reg_read(X[13]) == result
+        assert cpu.reg_read(regs.UC_ARM64_REG_NZCV) == nzcv_in, hex(cpu.reg_read(regs.UC_ARM64_REG_NZCV))
+        kept(regs_in, (*range(0, 13), 14, 15, 17, 18))
+
+    # 4. z8_hs_rate_ae_denom_entry: replays ldr w8, [x8, w28, sxtw #2], passes (w28, w8), w8 out.
+    cpu.mem_write(DATA, struct.pack('<4I', 60, 120, 60, 60))
+    for hs_idx, stock_v, result in ((0, 60, 60), (1, 120, 160), (2, 60, 60)):
+        cpu.mem_write(CELL, struct.pack('<I', result))
+        regs_in = {i: 0x3000 + i for i in range(29)}
+        regs_in[8] = DATA
+        regs_in[28] = hs_idx
+        write(regs_in, RET_TO)
+        at_callee.clear()
+        cpu.emu_start(sym['z8_hs_rate_ae_denom_entry'], resume_ae, count=1000)
+        assert cpu.reg_read(PC) == resume_ae
+        assert cpu.reg_read(SP) == SP0
+        assert cpu.reg_read(X[30]) == RET_TO
+        assert cpu.reg_read(X[8]) == result
+        kept(regs_in, (*range(0, 8), *range(9, 16), 17, 18, 28))
+        assert at_callee == [(SP0 - 144, hs_idx, stock_v)], at_callee
+
+    print('PASS: hs-rate trampolines keep the caller registers (c40, c140, post_limit, shutter_floor, ae_denom)')
 
 
 if __name__ == '__main__':

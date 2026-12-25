@@ -24,6 +24,12 @@ C140_FRACTION_VA = 0x41174A10
 C140_FRACTION_WORD = 0x72001C69             # ands w9, w3, #0xff
 C140_FRACTION_REPLAY_WORD = 0x29402908      # ldp w8, w10, [x8] at 0x41174A14
 C140_FRACTION_RESUME = 0x41174A18           # stp w8, w10, [x4]; b.eq ...
+SHUTTER_FLOOR_VA = 0x40EF0248
+SHUTTER_FLOOR_WORD = 0x5280150D             # mov w13, #0xa8
+SHUTTER_FLOOR_RESUME = 0x40EF024C           # csel w12, w13, w12, eq
+AE_DENOM_VA = 0x40ED3108
+AE_DENOM_WORD = 0xB87CD908                  # ldr w8, [x8, w28, sxtw #2]
+AE_DENOM_RESUME = 0x40ED310C                # add x1, sp, #0x10
 STOCK_POST_LIMIT = 0x40F96584               # the stock post-release count
 
 # (site of the BL, stock 32-bit word), in address order.
@@ -100,14 +106,41 @@ class StockSitesTest(unittest.TestCase):
         self.assertEqual((r >> 5) & 0x1F, 8)      # Rn = x8
         self.assertEqual(r & 0x1F, 8)             # Rt = w8
 
+    def test_shutter_floor_site_is_mov_w13_0xa8(self):
+        s = self.sites
+        self.assertEqual(s.SHUTTER_FLOOR_VA, SHUTTER_FLOOR_VA)
+        self.assertEqual(s.SHUTTER_FLOOR_STOCK, struct.pack('<I', SHUTTER_FLOOR_WORD))
+        self.assertEqual(s.SHUTTER_FLOOR_RESUME, SHUTTER_FLOOR_RESUME)
+        self.assertEqual(s.SHUTTER_FLOOR_RESUME, s.SHUTTER_FLOOR_VA + 4)
+        w = struct.unpack('<I', s.SHUTTER_FLOOR_STOCK)[0]
+        self.assertEqual(w >> 21, 0x294)          # sf=0, opc=10 (MOVZ), 100101, hw=00
+        self.assertEqual((w >> 5) & 0xFFFF, 0xA8) # imm16 = 0xA8 (1/125 s)
+        self.assertEqual(w & 0x1F, 13)            # Rd = w13
+
+    def test_ae_denom_site_is_ldr_w8_x8_w28_sxtw2(self):
+        s = self.sites
+        self.assertEqual(s.AE_DENOM_VA, AE_DENOM_VA)
+        self.assertEqual(s.AE_DENOM_STOCK, struct.pack('<I', AE_DENOM_WORD))
+        self.assertEqual(s.AE_DENOM_RESUME, AE_DENOM_RESUME)
+        self.assertEqual(s.AE_DENOM_RESUME, s.AE_DENOM_VA + 4)
+        w = struct.unpack('<I', s.AE_DENOM_STOCK)[0]
+        self.assertEqual(w >> 21, 0x5C3)          # 32-bit LDR (register)
+        self.assertEqual((w >> 16) & 0x1F, 28)    # Rm = w28
+        self.assertEqual((w >> 13) & 0x7, 6)      # option = 110 (SXTW)
+        self.assertEqual((w >> 12) & 0x1, 1)      # S = 1 (scale by 4)
+        self.assertEqual((w >> 5) & 0x1F, 8)      # Rn = x8
+        self.assertEqual(w & 0x1F, 8)             # Rt = w8
+
     def test_sites_are_distinct(self):
         s = self.sites
         calls = [va for va, _ in s.POST_LIMIT_CALLS]
         self.assertEqual(calls, sorted(calls))      # the table is in address order
         self.assertEqual(len(set(calls)), 6)
-        self.assertNotIn(s.C40_FRACTION_VA, calls)
-        self.assertNotIn(s.C140_FRACTION_VA, calls)
-        self.assertNotEqual(s.C40_FRACTION_VA, s.C140_FRACTION_VA)
+        all_sites = [
+            s.C40_FRACTION_VA, s.C140_FRACTION_VA,
+            s.SHUTTER_FLOOR_VA, s.AE_DENOM_VA, *calls,
+        ]
+        self.assertEqual(len(set(all_sites)), len(all_sites))
 
 
 PROFILES = ('full', 'core-no-lut', 'bird-only')

@@ -2116,6 +2116,7 @@ SECTIONS {{
     if plan.get('hs_rate_enabled'):
         exports_s1.update({
             'z8_hs_rate_c40_fraction', 'z8_hs_rate_c140_fraction', 'z8_hs_rate_post_limit_entry',
+            'z8_hs_rate_shutter_floor', 'z8_hs_rate_ae_denom_entry',
             'z8_hs_rate_hw_apply', 'z8_hs_rate_engaged', 'z8_hs_rate_frame_engaged',
         })
     defined_g = {
@@ -2478,6 +2479,8 @@ SECTIONS {
             (lambda hs_sites: [
                 (hs_sites.C40_FRACTION_VA, hs_sites.C40_FRACTION_STOCK.hex(), 'z8_hs_rate_c40_fraction', False),
                 (hs_sites.C140_FRACTION_VA, hs_sites.C140_FRACTION_STOCK.hex(), 'z8_hs_rate_c140_fraction', False),
+                (hs_sites.SHUTTER_FLOOR_VA, hs_sites.SHUTTER_FLOOR_STOCK.hex(), 'z8_hs_rate_shutter_floor', False),
+                (hs_sites.AE_DENOM_VA, hs_sites.AE_DENOM_STOCK.hex(), 'z8_hs_rate_ae_denom_entry', False),
                 *[
                     (va, struct.pack('<I', word).hex(), 'z8_hs_rate_post_limit_entry', True)
                     for va, word in hs_sites.POST_LIMIT_CALLS

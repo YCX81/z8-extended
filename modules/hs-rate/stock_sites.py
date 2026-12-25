@@ -22,6 +22,23 @@ C140_FRACTION_VA = 0x41174A10
 C140_FRACTION_STOCK = struct.pack('<I', 0x72001C69)
 C140_FRACTION_RESUME = 0x41174A18
 
+# Shutter capability calculator (0x40EEFCC8, DS 0x07000301). `mov w13, #0xa8`
+# at 0x40EF0248 loads the stock C120 slowest shutter (1/125 s) before
+# `csel w12, w13, w12, eq` at 0x40EF024C. Replaced with
+# `b z8_hs_rate_shutter_floor`, which preserves NZCV and loads 0xB0 (1/160 s)
+# while C140 is armed.
+SHUTTER_FLOOR_VA = 0x40EF0248
+SHUTTER_FLOOR_STOCK = struct.pack('<I', 0x5280150D)
+SHUTTER_FLOOR_RESUME = 0x40EF024C
+
+# P/A auto-exposure high-speed shutter denominator (0x40ED2E8C). `ldr w8,
+# [x8, w28, sxtw #2]` at 0x40ED3108 reads {60, 120, 60, 60} from 0xA02A61340.
+# Replaced with `b z8_hs_rate_ae_denom_entry`, which raises index 1 (C120)
+# from 120 to 160 while C140 is armed.
+AE_DENOM_VA = 0x40ED3108
+AE_DENOM_STOCK = struct.pack('<I', 0xB87CD908)
+AE_DENOM_RESUME = 0x40ED310C
+
 # The stock post-release count. Six BLs call it. Each becomes
 # `BL z8_hs_rate_post_limit_entry`.
 STOCK_POST_LIMIT = 0x40F96584

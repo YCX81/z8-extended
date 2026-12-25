@@ -93,3 +93,70 @@ z8_hs_rate_post_limit_entry:
     ldp     x1, x2, [sp], #160
     ret
 .size z8_hs_rate_post_limit_entry, . - z8_hs_rate_post_limit_entry
+
+.global z8_hs_rate_shutter_floor
+.type z8_hs_rate_shutter_floor, %function
+z8_hs_rate_shutter_floor:
+    /* Preserve caller-saved registers (except w13 output and dead x16) and
+     * NZCV: 0x40EF024C (csel w12, w13, w12, eq) reads NZCV from 0x40EF0244. */
+    stp     x0, x1, [sp, #-160]!
+    stp     x2, x3, [sp, #16]
+    stp     x4, x5, [sp, #32]
+    stp     x6, x7, [sp, #48]
+    stp     x8, x9, [sp, #64]
+    stp     x10, x11, [sp, #80]
+    stp     x12, x14, [sp, #96]
+    stp     x15, x17, [sp, #112]
+    stp     x18, x30, [sp, #128]
+    mrs     x16, nzcv
+    str     x16, [sp, #144]
+    bl      z8_hs_rate_shutter_floor_code
+    mov     w13, w0                 /* 0xB0 (1/160 s) when C140 armed, else 0xA8 */
+    ldr     x16, [sp, #144]
+    msr     nzcv, x16
+    ldp     x18, x30, [sp, #128]
+    ldp     x15, x17, [sp, #112]
+    ldp     x12, x14, [sp, #96]
+    ldp     x10, x11, [sp, #80]
+    ldp     x8, x9, [sp, #64]
+    ldp     x6, x7, [sp, #48]
+    ldp     x4, x5, [sp, #32]
+    ldp     x2, x3, [sp, #16]
+    ldp     x0, x1, [sp], #160
+    movz    x16, #0x024c
+    movk    x16, #0x40ef, lsl #16   /* 0x40EF024C: csel w12, w13, w12, eq */
+    br      x16
+.size z8_hs_rate_shutter_floor, . - z8_hs_rate_shutter_floor
+
+.global z8_hs_rate_ae_denom_entry
+.type z8_hs_rate_ae_denom_entry, %function
+z8_hs_rate_ae_denom_entry:
+    /* Replay 0x40ED3108 (ldr w8, [x8, w28, sxtw #2]), then ask
+     * z8_hs_rate_ae_denom(w28, w8) whether to raise C120 (w28 == 1) to 160. */
+    ldr     w8, [x8, w28, sxtw #2]
+    stp     x0, x1, [sp, #-144]!
+    stp     x2, x3, [sp, #16]
+    stp     x4, x5, [sp, #32]
+    stp     x6, x7, [sp, #48]
+    stp     x9, x10, [sp, #64]
+    stp     x11, x12, [sp, #80]
+    stp     x13, x14, [sp, #96]
+    stp     x15, x17, [sp, #112]
+    stp     x18, x30, [sp, #128]
+    mov     w0, w28
+    mov     w1, w8
+    bl      z8_hs_rate_ae_denom
+    mov     w8, w0
+    ldp     x18, x30, [sp, #128]
+    ldp     x15, x17, [sp, #112]
+    ldp     x13, x14, [sp, #96]
+    ldp     x11, x12, [sp, #80]
+    ldp     x9, x10, [sp, #64]
+    ldp     x6, x7, [sp, #48]
+    ldp     x4, x5, [sp, #32]
+    ldp     x2, x3, [sp, #16]
+    ldp     x0, x1, [sp], #144
+    movz    x16, #0x310c
+    movk    x16, #0x40ed, lsl #16   /* 0x40ED310C: add x1, sp, #0x10 */
+    br      x16
+.size z8_hs_rate_ae_denom_entry, . - z8_hs_rate_ae_denom_entry
