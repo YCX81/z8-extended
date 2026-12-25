@@ -1699,10 +1699,7 @@ SECTIONS {{
     *v71nf_ext_ext_menu_ui.c.o(.text.ext_menu_activate)
     *live_runtime.c.o(.text.live_event_wrap)
     *v71nf_aiext_z8_ai_async_loader.c.o(.text.ldr_parse_first_chunk_hdr)
-    *v71nf_ext_z8_xm6_c2_probe.c.o(.r463_ext)
     *v71nf_uxgrid_z8_face_inspector.c.o(.text.z8_face_insp_is_active)
-    *v71nf_reid_p0_reid_body_fsm.c.o(.face_c2_zoom.text.p0b_shadow_anchor_xy)
-    *filmsim_14-filmsim_runtime.c.o(.r463_ext.stillbusy)
     *v71nf_ext_z8_nf_ptp.c.o(.text.z8_nf_ptp_init .text.z8_nf_ptp_disconnect .text.z8_nf_ptp_enable .text.z8_nf_ptp_hello .text.z8_nf_ptp_submit .text.z8_nf_ptp_fetch .text.z8_nf_ptp_control .text.z8_nf_ptp_extend_operations .rodata*)
     *(.menu_aux.c2vid .menu_aux.c2vid.*)
     *(.menu_aux.mp .menu_aux.mp.*)
@@ -1728,6 +1725,17 @@ SECTIONS {{
     *(.menu_help.index)
   }}
   ASSERT(. <= 0x401b0000, "AI core bank 0x401A3000..0x401B0000 exhausted")
+
+  .core2_hd_ext 0x40af3000 : {{
+    *v71nf_c2hd_z8_c2_hd.c.o(.core2_hd.text.bhaf_ppl .core2_hd*)
+    *v71nf_c2hd_z8_m1_u384_arm64.c.o(.core2_hd_ext*)
+    *v71nf_fc2z_z8_people_async_coord.c.o(.face_c2_zoom.text.z8_fhb1_publish_p0_body_telem)
+    *v71nf_ext_ext_cfg.c.o(.text.ext_hsrate_cfg_* .text.ext_cfg_apply_hs_rate .text.ext_cfg_apply_faceprio .text.ext_cfg_apply_lut .text.ext_cfg_apply_live .text.ext_cfg_apply_filmsim .text.ext_cfg_apply_af_opt .text.ext_cfg_apply_sq_reset_all)
+    *v71nf_ext_z8_hs_rate_stub.c.o(.text*)
+    . = ALIGN(16);
+    *v71nf_c2hd_z8_c2_hd.c.o(.rodata*)
+  }}
+  ASSERT(. <= 0x40af4000, "core2_hd_ext bank 0x40AF3000..0x40AF4000 exhausted")
 
   .ext_menu ALIGN(0x401b0000 + SIZEOF(.shared_helpers), 16) : {{
     *filmsim_17-photo_hooks.c.o(.r463_ext)
@@ -1905,6 +1913,9 @@ SECTIONS {{
 
   .birdnp_v2 0x40a42000 : {{
     *v71nf_ext_z8_xm6_c2_probe.c.o(.r463_ext)
+    *v71nf_reid_p0_reid_body_fsm.c.o(.face_c2_zoom.text.p0b_shadow_anchor_xy)
+    *filmsim_14-filmsim_runtime.c.o(.r463_ext.stillbusy)
+    *v71nf_ext_z8_xm6_c2_probe.c.o(.r463_ext)
     *v71nf_c2hd_z8_c2_hd.c.o(.r463_ext.bhaf)
     *(.enroll_ux.r110*)
     *v71nf_aicore_z8_faceprio_worker.c.o(.face_vault .face_vault.*)
@@ -1922,15 +1933,6 @@ SECTIONS {{
     *(.rodata.pbf462*)
   }}
   ASSERT(. <= 0x40a50000, "birdnp_v2 bank exhausted")
-
-  .core2_hd_ext 0x40af3000 : {{
-    *v71nf_c2hd_z8_c2_hd.c.o(.core2_hd.text.bhaf_ppl .core2_hd*)
-    *v71nf_c2hd_z8_m1_u384_arm64.c.o(.core2_hd_ext*)
-    *v71nf_fc2z_z8_people_async_coord.c.o(.face_c2_zoom.text.z8_fhb1_publish_p0_body_telem)
-    . = ALIGN(16);
-    *v71nf_c2hd_z8_c2_hd.c.o(.rodata*)
-  }}
-  ASSERT(. <= 0x40af4000, "core2_hd_ext bank 0x40AF3000..0x40AF4000 exhausted")
 
   .face_ux_grid 0x40afa000 : {{
     *v71nf_uxgrid_*.o(.text*)
