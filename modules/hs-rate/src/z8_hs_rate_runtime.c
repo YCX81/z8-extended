@@ -72,14 +72,7 @@ static int in_dram(uint64_t va)
 #else
 volatile Z8HsRateState *z8_hs_rate_state(void)
 {
-#ifdef Z8_NF_HS_RATE_STATE_VA
     return (volatile Z8HsRateState *)(uintptr_t)Z8_NF_HS_RATE_STATE_VA;
-#else
-    /* The fixed address waits for its confirmation upstream
-     * (YCX81/z8-extended, issue 9). Until then every entry point sees no
-     * block, and the module leaves the stock rates alone. */
-    return NULL;
-#endif
 }
 
 static Z8HsRateInputs z8_hs_rate_inputs(void)
