@@ -185,7 +185,7 @@ extern "C" {
 
 /* C2L3 reserved[16] slot assignments (zero ABI breakage, zero .data/.bss) */
 #define Z8_C2_RES_REQ_FGEN         0u  /* Card reload epoch for M1DIAG.REQ / SAFE.FLAG */
-#define Z8_C2_RES_HANDOFF_STATE    1u  /* [3:0]=owner (0=idle,1=stock,2=active), [4]=stock_wait */
+#define Z8_C2_RES_HANDOFF_STATE    1u  /* [3:0]=owner, [4]=stock_wait, bytes 1/2=deferred clears */
 #define Z8_C2_RES_STRIP_H          2u  /* AutoHD strip_h (4/8/16) */
 #define Z8_C2_RES_STRIP_MEM        3u  /* AutoHD strip_mem (0=Pool0, 1=arena) */
 #define Z8_C2_RES_WS_VA_LO         4u  /* Pool 0 cached workspace VA low32 */

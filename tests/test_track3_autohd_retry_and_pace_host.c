@@ -1017,6 +1017,86 @@ static void *tb_stock_async_thread(void *arg) {
     return NULL;
 }
 
+static void tb_wait_one_ms(void *u) {
+    sim_advance_us((sim_env_t *)u, 1000u);
+}
+
+static void tb_pause_stock_in_lock(sim_env_t *e) {
+    e->mid_s36_hook = NULL;
+    assert(e->c2_ext.reserved[Z8_C2_RES_HANDOFF_STATE] == Z8_M1_HO_ACTIVE_WORKER);
+    e->c2_ext.reserved[Z8_C2_RES_HO_TICKET_0] = 1u;
+}
+
+static void tb_pause_active_in_lock(void *u) {
+    sim_env_t *e = (sim_env_t *)u;
+    assert(e->c2_ext.reserved[Z8_C2_RES_HANDOFF_STATE] ==
+           (Z8_M1_HO_ACTIVE_WORKER | Z8_M1_HO_STOCK_WAIT_BIT));
+    e->c2_ext.reserved[Z8_C2_RES_HO_TICKET_1] = 1u;
+    tb_wait_one_ms(u);
+}
+
+static void test_stock_handoff_priority(void) {
+    sim_env_t env;
+    sim_env_init(&env);
+    env.ops.handoff_wait_step = tb_wait_one_ms;
+    uint32_t sleep_ms = 0u;
+    assert(z8_m1_u384_active_tick(&sleep_ms) == 1);
+
+    /* Worker released Core 2, but the waiting submitter hasn't run again.
+     * Keep it descheduled past eight yields, still within its 65 ms budget. */
+    env.c2_ext.reserved[Z8_C2_RES_HANDOFF_STATE] = Z8_M1_HO_STOCK_WAIT_BIT;
+    uint32_t ticks = env.c2_ext.reserved[Z8_C2_RES_ACTIVE_TICKS_OK];
+    uint64_t start = sim_now(&env);
+    assert(z8_m1_u384_active_tick(&sleep_ms) == 0);
+    assert(sleep_ms == 1u && sim_now(&env) - start <= 35000u);
+    assert(env.c2_ext.reserved[Z8_C2_RES_ACTIVE_TICKS_OK] == ticks);
+    assert(env.c2_ext.reserved[Z8_C2_RES_HANDOFF_STATE] == Z8_M1_HO_STOCK_WAIT_BIT);
+    assert(sim_run_stock_slot_cycle(&env, 31u) == Z8_M1_CORE2_SLOT_ID);
+    assert(env.c2_ext.reserved[Z8_C2_RES_HANDOFF_STATE] == Z8_M1_HO_IDLE);
+    assert(z8_m1_u384_active_tick(&sleep_ms) == 1);
+
+    /* Pause stock between reading the current owner and storing its wait
+     * bit. The worker must leave that byte alone until stock unlocks. */
+    env.mid_s36_hook = tb_pause_stock_in_lock;
+    assert(z8_m1_u384_active_tick(&sleep_ms) == 1);
+    uint32_t *state = &env.c2_ext.reserved[Z8_C2_RES_HANDOFF_STATE];
+    assert((*state & 0xffu) == Z8_M1_HO_ACTIVE_WORKER);
+    *state |= Z8_M1_HO_STOCK_WAIT_BIT;
+    env.c2_ext.reserved[Z8_C2_RES_HO_TICKET_0] = 0u;
+    assert(z8_m1_u384_active_tick(&sleep_ms) == 0);
+    assert(*state == Z8_M1_HO_STOCK_WAIT_BIT);
+    assert(sim_run_stock_slot_cycle(&env, 32u) == Z8_M1_CORE2_SLOT_ID);
+    assert(*state == Z8_M1_HO_IDLE);
+
+    /* An actual timeout must cancel only the reservation, without changing
+     * the current owner's state. Probe submit without executing the slot. */
+    *state = Z8_M1_HO_ACTIVE_WORKER;
+    uint8_t rq[64] = {0};
+    wr_u32_le(rq + 0x08u, 32u);
+    uint32_t last_err = env.m1_st.last_err;
+    start = sim_now(&env);
+    pb_m1_on_submit(rq);
+    assert(sim_now(&env) - start == 65000u);
+    assert(rd_u32_le(rq + 0x08u) == 32u);
+    assert(*state == Z8_M1_HO_ACTIVE_WORKER);
+    assert(env.m1_st.last_err == last_err);
+
+    /* Also time out with the peer holding the lock. Finish its interrupted
+     * release and ensure the next tick drains the abandoned reservation. */
+    env.ops.handoff_wait_step = tb_pause_active_in_lock;
+    start = sim_now(&env);
+    pb_m1_on_submit(rq);
+    assert(sim_now(&env) - start == 65000u);
+    assert((*state & 0xffu) == (Z8_M1_HO_ACTIVE_WORKER | Z8_M1_HO_STOCK_WAIT_BIT));
+    *state &= ~Z8_M1_HO_OWNER_MASK;
+    env.c2_ext.reserved[Z8_C2_RES_HO_TICKET_1] = 0u;
+    env.ops.handoff_wait_step = tb_wait_one_ms;
+    assert(z8_m1_u384_active_tick(&sleep_ms) == 1);
+    assert(*state == Z8_M1_HO_IDLE);
+    assert(env.rg.quarantine_trips == 0u);
+    sim_env_destroy(&env);
+}
+
 static void run_test_b_5000_concurrent_stress(track3_metrics_t *m) {
     sim_env_t env;
     sim_env_init(&env);
@@ -1081,6 +1161,7 @@ static void run_test_b_5000_concurrent_stress(track3_metrics_t *m) {
     assert(env.rg.m1_quarantine_active == 0u);
     assert(m->tb_overlap_errors == 0u);
     assert(m->tb_frames_err == 0u);
+    assert(env.c2_ext.reserved[Z8_C2_RES_HANDOFF_STATE] == Z8_M1_HO_IDLE);
     assert(env.rg.owner_lease[Z8_AI_OWN_C2_M1] == 0u);
     assert(eff_hz >= 28.0);
     /* Verify coalesced stock PINGs actually delivered valid cached Animal & Vehicle boxes */
@@ -1390,6 +1471,7 @@ int main(int argc, char **argv) {
     memset(&m, 0, sizeof(m));
 
     run_test_a_g05_60s(&m);
+    test_stock_handoff_priority();
     run_test_b_5000_concurrent_stress(&m);
     run_test_c_lossless_scheme_a(&m);
     test_slot29_deferred_restore();

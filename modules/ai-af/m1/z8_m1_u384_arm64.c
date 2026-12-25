@@ -339,6 +339,43 @@ static void m1_ho_mutex_unlock(Z8Core2LoaderExtTelem *ext, uint32_t me) {
     z8_rg_dmb_ish();
 }
 
+/* Keep C2L3 owner and stock_wait in their original low byte. If a peer
+ * stalls inside the Bakery lock, never race its read/modify/write. Each
+ * participant can post a cancellation/release mask in its own spare byte.
+ * The next locked operation drains it before any new claim by either side.
+ * One request per participant can be outstanding. A new request by that
+ * participant must pass through this same lock before posting another. */
+static uint8_t *m1_ho_state(Z8Core2LoaderExtTelem *ext) {
+    return (uint8_t *)&ext->reserved[Z8_C2_RES_HANDOFF_STATE];
+}
+
+static uint8_t m1_ho_locked_state(Z8Core2LoaderExtTelem *ext) {
+    uint8_t *state = m1_ho_state(ext);
+    uint8_t hs = __atomic_load_n(state, __ATOMIC_SEQ_CST);
+    for (uint32_t part = 0; part < 2u; ++part) {
+        uint8_t *pending = state + 1u + part;
+        uint8_t mask = __atomic_load_n(pending, __ATOMIC_SEQ_CST);
+        if (mask) {
+            hs &= ~mask;
+            __atomic_store_n(state, hs, __ATOMIC_SEQ_CST);
+            __atomic_store_n(pending, 0u, __ATOMIC_SEQ_CST);
+        }
+    }
+    return hs;
+}
+
+static void m1_ho_clear(Z8Core2LoaderExtTelem *ext, uint32_t part, uint8_t mask) {
+    if (!ext) return;
+    uint8_t *state = m1_ho_state(ext);
+    if (!m1_ho_mutex_lock(ext, part)) {
+        __atomic_store_n(state + 1u + part, mask, __ATOMIC_SEQ_CST);
+        return;
+    }
+    uint8_t hs = m1_ho_locked_state(ext);
+    __atomic_store_n(state, hs & ~mask, __ATOMIC_SEQ_CST);
+    m1_ho_mutex_unlock(ext, part);
+}
+
 /* Claim ownership for async stock Slot 31/32 path.
  * Returns:  1 = acquired (caller owns until m1_ho_release_stock)
  *          -1 = genuine stock-on-stock async overlap (enter RG45 quarantine)
@@ -346,76 +383,47 @@ static void m1_ho_mutex_unlock(Z8Core2LoaderExtTelem *ext, uint32_t me) {
 __attribute__((noinline))
 static int m1_ho_claim_stock(Z8Core2LoaderExtTelem *ext) {
     if (!ext) return 0;
-    uint64_t t0 = m1_now_us();
-    int counted_defer = 0;
+    int waiting = 0;
+    uint64_t t0 = 0u;
 
     for (uint32_t iter = 0u; iter < Z8_M1_HO_WAIT_MAX_ITERS; ++iter) {
-        if (!m1_ho_mutex_lock(ext, Z8_M1_HO_PART_STOCK)) return 0;
-
-        uint32_t hs  = __atomic_load_n(&ext->reserved[Z8_C2_RES_HANDOFF_STATE], __ATOMIC_SEQ_CST);
-        uint32_t own = hs & Z8_M1_HO_OWNER_MASK;
-
-        if (own == Z8_M1_HO_IDLE) {
-            __atomic_store_n(&ext->reserved[Z8_C2_RES_HANDOFF_STATE],
-                             Z8_M1_HO_STOCK_ASYNC, __ATOMIC_SEQ_CST);
+        if (m1_ho_mutex_lock(ext, Z8_M1_HO_PART_STOCK)) {
+            uint8_t hs = m1_ho_locked_state(ext);
+            uint32_t own = hs & Z8_M1_HO_OWNER_MASK;
+            if (own == Z8_M1_HO_IDLE) {
+                __atomic_store_n(m1_ho_state(ext), Z8_M1_HO_STOCK_ASYNC, __ATOMIC_SEQ_CST);
+                m1_ho_mutex_unlock(ext, Z8_M1_HO_PART_STOCK);
+                return 1;
+            }
+            if (own == Z8_M1_HO_STOCK_ASYNC) {
+                m1_ho_mutex_unlock(ext, Z8_M1_HO_PART_STOCK);
+                return -1;
+            }
+            if (!waiting) {
+                __atomic_store_n(m1_ho_state(ext), hs | Z8_M1_HO_STOCK_WAIT_BIT, __ATOMIC_SEQ_CST);
+                ext->reserved[Z8_C2_RES_HANDOFF_DEFERS]++;
+                waiting = 1;
+            }
             m1_ho_mutex_unlock(ext, Z8_M1_HO_PART_STOCK);
-            return 1;
         }
-        if (own == Z8_M1_HO_STOCK_ASYNC) {
-            m1_ho_mutex_unlock(ext, Z8_M1_HO_PART_STOCK);
-            return -1;
-        }
-        /* Active 30 Hz worker owns Core 2 Slot 36 -> signal wait bit and wait cleanly */
-        __atomic_store_n(&ext->reserved[Z8_C2_RES_HANDOFF_STATE],
-                         hs | Z8_M1_HO_STOCK_WAIT_BIT, __ATOMIC_SEQ_CST);
-        if (!counted_defer) {
-            ext->reserved[Z8_C2_RES_HANDOFF_DEFERS]++;
-            counted_defer = 1;
-        }
-        m1_ho_mutex_unlock(ext, Z8_M1_HO_PART_STOCK);
-
-        if (m1_elapsed_us(t0) >= Z8_M1_HO_STOCK_WAIT_US) {
-            break;
-        }
+        /* Start the single wait budget at the first contention, including
+         * a failed lock attempt. Preemption before the first probe is free. */
+        if (iter == 0u) t0 = m1_now_us();
+        else if (m1_elapsed_us(t0) >= Z8_M1_HO_STOCK_WAIT_US) break;
         m1_handoff_wait_step();
     }
-
-    /* Clear wait bit on timeout */
-    if (m1_ho_mutex_lock(ext, Z8_M1_HO_PART_STOCK)) {
-        uint32_t hs = __atomic_load_n(&ext->reserved[Z8_C2_RES_HANDOFF_STATE], __ATOMIC_SEQ_CST);
-        __atomic_store_n(&ext->reserved[Z8_C2_RES_HANDOFF_STATE],
-                         hs & ~Z8_M1_HO_STOCK_WAIT_BIT, __ATOMIC_SEQ_CST);
-        m1_ho_mutex_unlock(ext, Z8_M1_HO_PART_STOCK);
-    }
+    if (waiting) m1_ho_clear(ext, Z8_M1_HO_PART_STOCK, Z8_M1_HO_STOCK_WAIT_BIT);
     return 0;
 }
 
-static void m1_ho_release_owner(Z8Core2LoaderExtTelem *ext, uint32_t part, uint32_t expect_owner) {
-    if (!ext) return;
-    /* Retry the Zero-LL/SC Bakery lock across brief scheduler yields so a
-     * preempted peer always exits its ~20-instruction critical section first. */
-    int locked = 0;
-    for (uint32_t tries = 0u; tries < 8u; ++tries) {
-        locked = m1_ho_mutex_lock(ext, part);
-        if (locked) break;
-        m1_handoff_wait_step();
-    }
-    uint32_t hs = __atomic_load_n(&ext->reserved[Z8_C2_RES_HANDOFF_STATE], __ATOMIC_SEQ_CST);
-    if ((hs & Z8_M1_HO_OWNER_MASK) == expect_owner) {
-        __atomic_store_n(&ext->reserved[Z8_C2_RES_HANDOFF_STATE],
-                         hs & ~Z8_M1_HO_OWNER_MASK, __ATOMIC_SEQ_CST);
-    }
-    if (locked) m1_ho_mutex_unlock(ext, part);
-}
-
 static void m1_ho_release_stock(Z8Core2LoaderExtTelem *ext) {
-    m1_ho_release_owner(ext, Z8_M1_HO_PART_STOCK, Z8_M1_HO_STOCK_ASYNC);
+    m1_ho_clear(ext, Z8_M1_HO_PART_STOCK, Z8_M1_HO_STOCK_ASYNC);
 }
 
 static void m1_ho_force_reset(Z8Core2LoaderExtTelem *ext) {
-    if (!ext) return;
     if (!m1_ho_mutex_lock(ext, Z8_M1_HO_PART_STOCK)) return;
-    __atomic_store_n(&ext->reserved[Z8_C2_RES_HANDOFF_STATE], Z8_M1_HO_IDLE, __ATOMIC_SEQ_CST);
+    (void)m1_ho_locked_state(ext);
+    __atomic_store_n(m1_ho_state(ext), Z8_M1_HO_IDLE, __ATOMIC_SEQ_CST);
     m1_ho_mutex_unlock(ext, Z8_M1_HO_PART_STOCK);
 }
 
@@ -426,37 +434,22 @@ static int m1_ho_claim_active(Z8Core2LoaderExtTelem *ext) {
     if (!ext) return 0;
     uint64_t t0 = m1_now_us();
     int counted_defer = 0;
-    uint32_t wait_bit_yields = 0u;
 
     for (uint32_t iter = 0u; iter < Z8_M1_HO_WAIT_MAX_ITERS; ++iter) {
-        if (!m1_ho_mutex_lock(ext, Z8_M1_HO_PART_ACTIVE)) return 0;
-
-        uint32_t hs  = __atomic_load_n(&ext->reserved[Z8_C2_RES_HANDOFF_STATE], __ATOMIC_SEQ_CST);
-        uint32_t own = hs & Z8_M1_HO_OWNER_MASK;
-
-        if (own == Z8_M1_HO_IDLE) {
-            if ((hs & Z8_M1_HO_STOCK_WAIT_BIT) == 0u || wait_bit_yields >= 8u) {
-                __atomic_store_n(&ext->reserved[Z8_C2_RES_HANDOFF_STATE],
-                                 Z8_M1_HO_ACTIVE_WORKER, __ATOMIC_SEQ_CST);
+        if (m1_ho_mutex_lock(ext, Z8_M1_HO_PART_ACTIVE)) {
+            /* Yielding doesn't guarantee that a waiting submitter ran. Defer
+             * this tick if our budget ends, even when the owner is idle. */
+            if (m1_ho_locked_state(ext) == Z8_M1_HO_IDLE) {
+                __atomic_store_n(m1_ho_state(ext), Z8_M1_HO_ACTIVE_WORKER, __ATOMIC_SEQ_CST);
                 m1_ho_mutex_unlock(ext, Z8_M1_HO_PART_ACTIVE);
                 return 1;
             }
-            /* Starvation-free yield: let waiting stock async PING/restore run first */
-            wait_bit_yields++;
             if (!counted_defer) {
                 ext->reserved[Z8_C2_RES_HANDOFF_DEFERS]++;
                 counted_defer = 1;
             }
             m1_ho_mutex_unlock(ext, Z8_M1_HO_PART_ACTIVE);
-            m1_handoff_wait_step();
-            continue;
         }
-
-        if (!counted_defer) {
-            ext->reserved[Z8_C2_RES_HANDOFF_DEFERS]++;
-            counted_defer = 1;
-        }
-        m1_ho_mutex_unlock(ext, Z8_M1_HO_PART_ACTIVE);
 
         if (m1_elapsed_us(t0) >= Z8_M1_HO_ACTIVE_WAIT_US) {
             break;
@@ -467,7 +460,7 @@ static int m1_ho_claim_active(Z8Core2LoaderExtTelem *ext) {
 }
 
 static void m1_ho_release_active(Z8Core2LoaderExtTelem *ext) {
-    m1_ho_release_owner(ext, Z8_M1_HO_PART_ACTIVE, Z8_M1_HO_ACTIVE_WORKER);
+    m1_ho_clear(ext, Z8_M1_HO_PART_ACTIVE, Z8_M1_HO_ACTIVE_WORKER);
 }
 
 static uint32_t m1_rd_u32_le(const uint8_t *p) {
@@ -2403,10 +2396,8 @@ void pb_m1_on_submit(void *req_ptr) {
         st_raw->last_err = Z8_M1_LERR_BUSY_SKIP;
         return;
     }
-    if (ho_rc == 0) {
-        st_raw->last_err = Z8_M1_LERR_BUSY_SKIP;
-        return;
-    }
+    /* Without ownership even last_err belongs to the running worker. */
+    if (ho_rc == 0) return;
 
     int safe_now = m1_is_safe_bypass_raw();
     Z8M1U384ArmState *st = st_raw;
