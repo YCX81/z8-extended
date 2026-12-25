@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include <assert.h>
 #define Z8_BIRD_AF
+#define Z8_HS_RATE
 #include "ext_menu_ui.c"
 
 int sq_native_lookup_text(int32_t lang, uint32_t id, const uint16_t **text, uint32_t *bytes) {
@@ -13,7 +14,7 @@ int main(void) {
     unsigned char used[H_COUNT] = {0};
     for (unsigned safe = 0; safe <= 2; ++safe) {
         snap.safe_bypass = !!safe;
-        for (unsigned view = 0; view <= VIEW_LIVE_FORMAT; ++view) {
+        for (unsigned view = 0; view <= VIEW_HS_RATE; ++view) {
             for (unsigned n = 0; n <= Z8_ENROLL_MAX_UI_PERSONS; ++n) {
                 snap.fp_person_count = n;
                 snap.c64_used_slots = n;
@@ -33,6 +34,15 @@ int main(void) {
     assert(help_for_row(VIEW_AF_OPT, 4, 0, 0) == &help_labels[H_scene]);
     assert(help_for_row(VIEW_AF_OPT, 5, 0, 0) == &help_labels[H_style]);
     assert(help_for_row(VIEW_AF_MORE, 1, 0, 0) == &help_labels[H_lock]);
+    snap.safe_bypass = 0u;
+    assert(view_row_count(VIEW_ROOT, &snap) == 11u);
+    assert(help_for_row(VIEW_ROOT, 8, 0, 0) == &help_labels[H_hsrate]);
+    assert(help_for_row(VIEW_ROOT, 9, 0, 0) == &help_labels[H_diag]);
+    assert(help_for_row(VIEW_ROOT, 10, 0, 0) == &help_labels[H_back]);
+    assert(view_row_count(VIEW_HS_RATE, &snap) == 3u);
+    assert(help_for_row(VIEW_HS_RATE, 0, 0, 0) == &help_labels[H_back]);
+    assert(help_for_row(VIEW_HS_RATE, 1, 0, 0) == &help_labels[H_hs_c30]);
+    assert(help_for_row(VIEW_HS_RATE, 2, 0, 0) == &help_labels[H_hs_status]);
     for (unsigned l = 0; l < 4; ++l) {
         for (unsigned id = 0x1f54; id <= 0x1f5a; ++id) {
             const uint16_t *text;

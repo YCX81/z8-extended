@@ -2560,6 +2560,13 @@ void ext_cfg_snapshot(ExtSnapshot *out) {
     out->af_bird_on = af_bird_on(af);
     out->hs_c30_rate  = (!out->safe_bypass && af) ? af->hs_cfg.c30_rate : 0u;
     out->hs_c120_rate = (!out->safe_bypass && af) ? af->hs_cfg.c120_rate : 0u;
+    {
+        const volatile Z8HsRateState *hs = z8_hs_rate_state();
+        if (hs && hs->magic == Z8_HS_RATE_MAGIC && hs->version == Z8_HS_RATE_VERSION) {
+            out->hs_c40_overrides   = __atomic_load_n(&hs->c40_overrides, __ATOMIC_RELAXED);
+            out->hs_c40_gate_misses = __atomic_load_n(&hs->c40_gate_misses, __ATOMIC_RELAXED);
+        }
+    }
     out->af_birds = af_birds(af, af_mode());
     uint64_t request = af ? __atomic_load_n(&af->af_request, __ATOMIC_ACQUIRE) : 0;
     if (request) {
