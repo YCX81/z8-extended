@@ -1915,7 +1915,6 @@ SECTIONS {{
     *v71nf_ext_z8_xm6_c2_probe.c.o(.r463_ext)
     *v71nf_reid_p0_reid_body_fsm.c.o(.face_c2_zoom.text.p0b_shadow_anchor_xy)
     *filmsim_14-filmsim_runtime.c.o(.r463_ext.stillbusy)
-    *v71nf_ext_z8_xm6_c2_probe.c.o(.r463_ext)
     *v71nf_c2hd_z8_c2_hd.c.o(.r463_ext.bhaf)
     *(.enroll_ux.r110*)
     *v71nf_aicore_z8_faceprio_worker.c.o(.face_vault .face_vault.*)

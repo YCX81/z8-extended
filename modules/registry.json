@@ -140,7 +140,7 @@
       "summary": "Bird recognition and focus in photo mode: BIRDFIND.BIN finds birds in the whole picture (main path), BIRDEXAM.BIN looks closer (Core 2, Slot 35), one set of rules holds the bird, and its distance is taken from the phase cells layer by layer. Runtime workspaces use lazy RAM heap allocation (zero NFP v0.5.2 pixelshift/log ROM bank overlap); without the files, or with --disable bird-af, birds are left to the stock firmware."
     },
     "hs-rate": {
-      "name": "High-Speed Burst Rate (C30 at 40 fps)",
+      "name": "High-Speed Burst Rate (C30 at 40 fps, C120 at 140 fps)",
       "path": "modules/hs-rate",
       "license": "GPL-3.0-only",
       "optional": true,
@@ -152,11 +152,11 @@
         {
           "name": "hs_rate",
           "lo": "0x40ADD000",
-          "hi": "0x40AE1000",
-          "purpose": "High-speed burst rate (C30 40 fps) state, gate, post-count logic, and stock-site trampolines (provisional bank)"
+          "hi": "0x40ADE000",
+          "purpose": "High-speed burst rate (C30 40 fps, C120 140 fps) state, gate, shutter floor, post-count logic, and stock-site trampolines (4 KiB; 3,296 bytes linked)"
         }
       ],
-      "summary": "Optional C30 release mode at 40 fps instead of 30, switched by the user in Z8 Extensions and off by default. The output goes through the RAW pre-capture pipeline of NikonFirmwarePatch v0.5.2, so the module exists only in a build with the NFP adapter (requires_compat); every other build links its zero-overhead stub and keeps the stock rates. Stage 2 adds C120 at 140 fps."
+      "summary": "Optional C30 at 40 fps and C120 at 140 fps (with 1/160 s slowest shutter floor), switched independently in Z8 Extensions and off by default. The output goes through the RAW pre-capture pipeline of NikonFirmwarePatch v0.5.2, so the module exists only in a build with the NFP adapter (requires_compat); every other build links its zero-overhead stub and keeps the stock rates."
     },
     "ai-af": {
       "name": "AI AF Policy v2, Hook B1, CVT1 Thresholds, FaceNP v3 & M1 U384",

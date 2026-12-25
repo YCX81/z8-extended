@@ -39,10 +39,11 @@ int main(void) {
     assert(help_for_row(VIEW_ROOT, 8, 0, 0) == &help_labels[H_hsrate]);
     assert(help_for_row(VIEW_ROOT, 9, 0, 0) == &help_labels[H_diag]);
     assert(help_for_row(VIEW_ROOT, 10, 0, 0) == &help_labels[H_back]);
-    assert(view_row_count(VIEW_HS_RATE, &snap) == 3u);
+    assert(view_row_count(VIEW_HS_RATE, &snap) == 4u);
     assert(help_for_row(VIEW_HS_RATE, 0, 0, 0) == &help_labels[H_back]);
     assert(help_for_row(VIEW_HS_RATE, 1, 0, 0) == &help_labels[H_hs_c30]);
-    assert(help_for_row(VIEW_HS_RATE, 2, 0, 0) == &help_labels[H_hs_status]);
+    assert(help_for_row(VIEW_HS_RATE, 2, 0, 0) == &help_labels[H_hs_c120]);
+    assert(help_for_row(VIEW_HS_RATE, 3, 0, 0) == &help_labels[H_hs_status]);
     for (unsigned l = 0; l < 4; ++l) {
         for (unsigned id = 0x1f54; id <= 0x1f5a; ++id) {
             const uint16_t *text;
