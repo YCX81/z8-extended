@@ -13,6 +13,7 @@ import unittest
 from pathlib import Path
 
 from core.pipeline import builder
+from core.pipeline.registry import build_plan, load_registry
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -83,6 +84,46 @@ class StockSitesTest(unittest.TestCase):
         self.assertEqual(calls, sorted(calls))      # the table is in address order
         self.assertEqual(len(set(calls)), 6)
         self.assertNotIn(s.C40_FRACTION_VA, calls)
+
+
+PROFILES = ('full', 'core-no-lut', 'bird-only')
+
+
+class BuildPlanTest(unittest.TestCase):
+    """modules/hs-rate exists only in a build with the NFP adapter."""
+
+    def test_hs_rate_is_registered_and_needs_nfp(self):
+        mod = load_registry()['modules']['hs-rate']
+        self.assertEqual(mod['requires_compat'], ['nfp'])
+        self.assertEqual(mod['depends'], ['core'])
+        self.assertTrue(mod['optional'])
+        self.assertTrue(mod['default_enabled'])
+        self.assertEqual(mod['stub_source'], 'modules/hs-rate/stub/z8_hs_rate_stub.c')
+        self.assertTrue((ROOT / mod['path']).is_dir())
+        self.assertTrue((ROOT / mod['stub_source']).is_file())
+        for profile in PROFILES:
+            self.assertIn('hs-rate', load_registry()['profiles'][profile]['modules'])
+
+    def test_hs_rate_is_disabled_without_nfp(self):
+        for profile in PROFILES:
+            plan = build_plan(profile=profile)
+            self.assertIn('hs-rate', plan['disabled_modules'], profile)
+            self.assertNotIn('hs-rate', plan['enabled_modules'], profile)
+            self.assertFalse(plan['hs_rate_enabled'], profile)
+            self.assertNotIn('module:hs-rate', [b['owner'] for b in plan['banks']], profile)
+
+    def test_hs_rate_is_enabled_with_nfp(self):
+        for profile in PROFILES:
+            plan = build_plan(profile=profile, with_nfp=True)
+            self.assertIn('hs-rate', plan['enabled_modules'], profile)
+            self.assertNotIn('hs-rate', plan['disabled_modules'], profile)
+            self.assertTrue(plan['hs_rate_enabled'], profile)
+
+    def test_hs_rate_follows_an_explicit_disable(self):
+        plan = build_plan(profile='full', with_nfp=True, disable=['hs-rate'])
+        self.assertFalse(plan['hs_rate_enabled'])
+        self.assertIn('hs-rate', plan['disabled_modules'])
+        self.assertNotIn('hs-rate', plan['enabled_modules'])
 
 
 if __name__ == '__main__':
