@@ -710,4 +710,12 @@ echo "Host ASan+UBSan: modules/bird-af rules, math, focus, motion & fail-closed 
   -o "$TMPDIR_TESTS/test_bird_af_host"
 "$TMPDIR_TESTS/test_bird_af_host"
 
-echo "ALL 23 HOST C11 ASAN+UBSAN+TSAN TESTS (BASE + LAYER0 + BIRD-AF + J10 + SERIES 41 TRACKS 1..5 + K1 MENU + K8 B1/L4 + C64 DEL/HIDE20 + XM6 C2 RUNTIME) PASSED!"
+echo "Host ASan+UBSan: modules/hs-rate state block, rate gate, post-release count and saturating counters (test_hs_rate_host.c)"
+"$CC" -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror \
+  -I"$ROOT/modules/hs-rate/include" \
+  "$ROOT/tests/test_hs_rate_host.c" \
+  "$ROOT/modules/hs-rate/src/z8_hs_rate.c" \
+  -o "$TMPDIR_TESTS/test_hs_rate_host"
+"$TMPDIR_TESTS/test_hs_rate_host"
+
+echo "ALL 24 HOST C11 ASAN+UBSAN+TSAN TESTS (BASE + LAYER0 + BIRD-AF + HS-RATE + J10 + SERIES 41 TRACKS 1..5 + K1 MENU + K8 B1/L4 + C64 DEL/HIDE20 + XM6 C2 RUNTIME) PASSED!"
