@@ -476,6 +476,21 @@ Expands Photo & Video Custom Picture Controls from 9 stock slots (`C-1..C-9`) up
 - **`still-photo-tools`**: 10-bit `SDR HEIF` (`.HIF` + in-camera HEIF retouch & movie badges), `4:3` / `2.39:1` / `65:24` still crops (+ Uncropped RAW FX, HLG develop, live overlay, shoot marks, retouch trim, C120 trim), and in-camera Pixel Shift merge.
 - **`raw-precapture`**: `C15 / C30` RAW Pre-Capture (FX/DX, HE/HE★).
 
+### High-Speed Burst Rate (`modules/hs-rate`, C30 at 40 fps)
+
+This option appears only in builds that include `--with-nfp` (or `--with-nfp-bundle`), because it uses the NFP `v0.5.2` RAW pre-capture pipeline. Builds without NFP link a zero-overhead stub and keep all stock burst rates.
+
+1. Open `Setup Menu → Z8 Extensions → Burst speed`.
+2. Select `C30 speed` to switch between `30 fps` (default) and `40 fps`. The setting saves to `FWEXT/HSRATE0.CFG` and `HSRATE1.CFG`.
+3. Select `Status` to read the live count of 40 fps overrides and gate misses since boot.
+
+Keep these limits in mind while `40 fps` is active:
+
+- Pre-release capture time options cover a shorter real-world duration than their nominal labels because the camera captures more frames per second.
+- Film Simulation, Optical HDF, Film Grain, and 3D LUT photo grading skip frames captured under the 40 fps override.
+- Burst length stays bounded by the camera buffer.
+- Both `FX` and `DX` image areas work.
+
 > [!CAUTION]
 > **Mandatory Stock Rollback Rule**: If you built with `--with-nfp` and used `4:3`, `2.39:1`, or `65:24` still crop ratios, you **MUST** switch `Photo Shooting Menu → Choose image area` back to **`FX`** before flashing official stock Nikon firmware (`Z_8_0311.bin` or newer)!
 
