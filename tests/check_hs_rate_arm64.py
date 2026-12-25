@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""Emulate the two stock-site trampolines of modules/hs-rate (manual check).
+
+This check is not part of CI. It needs clang, ld.lld, llvm-nm and
+llvm-objcopy, and the unicorn package:
+
+    python3 tests/check_hs_rate_arm64.py [--llvm-bin DIR]
+
+The check assembles modules/hs-rate/src/z8_hs_rate_hooks.S next to a callee
+that spoils every caller register. It then runs each trampoline and compares
+the registers with the rule that the trampoline must keep.
+"""
+import argparse
+import importlib.util
+import struct
+import subprocess
+import tempfile
+from pathlib import Path
+
+import unicorn.arm64_const as regs
+from unicorn import Uc, UC_ARCH_ARM64, UC_MODE_ARM, UC_HOOK_CODE
+
+ROOT = Path(__file__).resolve().parents[1]
+
+CODE = 0x40000000                 # link base of the trampolines and the test callee
+STACK = 0x50000000                # 64 KiB of stack for the stock caller
+SP0 = STACK + 0x8000
+DATA = 0x50020000                 # the stock pair table and the cell of the callee
+CELL = DATA + 0x10
+RET_TO = 0x41174100               # where a BL in stock code would continue
+
+X = [getattr(regs, f'UC_ARM64_REG_X{i}') for i in range(29)] + [regs.UC_ARM64_REG_FP, regs.UC_ARM64_REG_LR]
+SP, PC = regs.UC_ARM64_REG_SP, regs.UC_ARM64_REG_PC
+
+# The test callee answers with the word at CELL, then spoils x1..x18 and x30.
+SPOIL = '\n'.join(f'    mov     x{i}, x1' for i in range(2, 19))
+
+CALLEE = f"""
+    .section .text, "ax", %progbits
+    .globl z8_hs_rate_c40_num
+z8_hs_rate_c40_num:
+    str     x30, [sp, #-16]!
+    movz    x10, #{CELL & 0xFFFF}
+    movk    x10, #{CELL >> 16 & 0xFFFF}, lsl #16
+    ldr     w0, [x10]
+    movz    x1, #0x1111
+    movk    x1, #0x1111, lsl #16
+    movk    x1, #0x1111, lsl #32
+    movk    x1, #0x1111, lsl #48
+{SPOIL}
+    mov     x30, x1
+    ldr     x9, [sp], #16
+    ret     x9
+
+    .globl z8_hs_rate_post_limit
+z8_hs_rate_post_limit:
+    b       z8_hs_rate_c40_num
+"""
+
+
+def tool(args, name):
+    if args.llvm_bin:
+        return str(Path(args.llvm_bin) / name)
+    return name
+
+
+def build(args, work):
+    (work / 'callee.S').write_text(CALLEE, encoding='utf-8')
+    for src in (ROOT / 'modules/hs-rate/src/z8_hs_rate_hooks.S', work / 'callee.S'):
+        subprocess.run([tool(args, 'clang'), '--target=aarch64-none-elf', '-mcpu=cortex-a53',
+                        '-c', str(src), '-o', str(work / (src.stem + '.o'))], check=True)
+    elf = work / 'trampolines.elf'
+    subprocess.run([tool(args, 'ld.lld'), f'-Ttext={CODE:#x}', '--entry=z8_hs_rate_c40_fraction',
+                    str(work / 'z8_hs_rate_hooks.o'), str(work / 'callee.o'), '-o', str(elf)], check=True)
+    subprocess.run([tool(args, 'llvm-objcopy'), '-O', 'binary', str(elf), str(work / 'trampolines.bin')], check=True)
+    symbols = {}
+    for line in subprocess.check_output([tool(args, 'llvm-nm'), '--defined-only', str(elf)], text=True).splitlines():
+        fields = line.split()
+        if len(fields) == 3:
+            symbols[fields[2]] = int(fields[0], 16)
+    return (work / 'trampolines.bin').read_bytes(), symbols
+
+
+def spec():
+    loader = importlib.util.spec_from_file_location(
+        'z8ext_hs_rate_stock_sites', str(ROOT / 'modules/hs-rate/stock_sites.py'))
+    mod = importlib.util.module_from_spec(loader)
+    loader.loader.exec_module(mod)
+    return mod
+
+
+def check(args):
+    sites = spec()
+    resume = sites.C40_FRACTION_RESUME
+    code, sym = build(args, Path(tempfile.mkdtemp(prefix='hs-rate-arm64-')))
+    cpu = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
+    cpu.mem_map(CODE, 0x1000)
+    cpu.mem_write(CODE, code)
+    cpu.mem_map(resume & ~0xFFF, 0x1000)             # the page of the resume address and of RET_TO
+    cpu.mem_map(STACK, 0x10000)
+    cpu.mem_map(DATA, 0x1000)
+
+    def stop(uc, pc, size, data):
+        uc.emu_stop()
+
+    for at in (resume, RET_TO):
+        cpu.hook_add(UC_HOOK_CODE, stop, begin=at, end=at)
+    # (sp, x0, x1) at each entry of the callee: the frame the trampoline took and the words it passed.
+    at_callee = []
+    callee = sym['z8_hs_rate_c40_num']
+    cpu.hook_add(UC_HOOK_CODE,
+                 lambda uc, pc, size, data: at_callee.append((uc.reg_read(SP), uc.reg_read(X[0]), uc.reg_read(X[1]))),
+                 begin=callee, end=callee)
+
+    def write(regs_in, lr):
+        cpu.reg_write(SP, SP0)
+        cpu.reg_write(X[30], lr)
+        for i in range(30):
+            cpu.reg_write(X[i], regs_in.get(i, 0))
+
+    def kept(regs_in, indexes):
+        for i in indexes:
+            assert cpu.reg_read(X[i]) == regs_in[i], f'x{i} changed'
+
+    # 1. z8_hs_rate_c40_fraction: the replaced load, or the numerator and 1001.
+    for result, want8, want9 in ((0, 0xAAAAAAAA, 0xBBBBBBBB), (40000, 40000, 1001)):
+        cpu.mem_write(DATA, struct.pack('<II', 0xAAAAAAAA, 0xBBBBBBBB))
+        cpu.mem_write(CELL, struct.pack('<I', result))
+        regs_in = {i: 0x1000 + i for i in range(19)}
+        regs_in.update({0: 2, 1: 4, 8: DATA})        # kind, index, the stock pair table
+        write(regs_in, RET_TO)
+        at_callee.clear()
+        cpu.emu_start(sym['z8_hs_rate_c40_fraction'], resume, count=1000)
+        assert cpu.reg_read(PC) == resume
+        assert cpu.reg_read(SP) == SP0
+        assert cpu.reg_read(X[30]) == RET_TO
+        kept(regs_in, (0, 1, 2, 3, 4))                # x4 is the output pointer of the stock code
+        # x8 and x9 are the destination pair of the replaced load. x16 and x17
+        # are scratch registers of a call, as the stock code expects.
+        assert cpu.reg_read(X[8]) == want8 and cpu.reg_read(X[9]) == want9, (result, hex(cpu.reg_read(X[8])))
+        assert at_callee == [(SP0 - 64, 2, 4)], at_callee
+
+    # 2. z8_hs_rate_post_limit_entry: x0 in, the count out, all else as it was.
+    for option, result in ((0, 40), (3, 27)):
+        cpu.mem_write(CELL, struct.pack('<I', result))
+        regs_in = {i: 0x1000 + i for i in range(19)}
+        regs_in[0] = option
+        write(regs_in, RET_TO)
+        at_callee.clear()
+        cpu.emu_start(sym['z8_hs_rate_post_limit_entry'], RET_TO, count=1000)
+        assert cpu.reg_read(PC) == RET_TO
+        assert cpu.reg_read(SP) == SP0
+        assert cpu.reg_read(X[30]) == RET_TO
+        assert cpu.reg_read(X[0]) == result
+        kept(regs_in, range(1, 19))
+        assert at_callee == [(SP0 - 160, option, regs_in[1])], at_callee
+
+    print('PASS: hs-rate trampolines keep the caller registers (c40_fraction, post_limit_entry)')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
+    parser.add_argument('--llvm-bin', type=Path, help='directory of clang, ld.lld, llvm-nm and llvm-objcopy')
+    check(parser.parse_args())
