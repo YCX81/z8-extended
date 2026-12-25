@@ -26,6 +26,13 @@ uint32_t z8_hs_rate_c40_num(uint32_t kind, uint32_t idx)
     return 0u;
 }
 
+uint32_t z8_hs_rate_c140_num(uint32_t kind, uint32_t idx)
+{
+    (void)kind;
+    (void)idx;
+    return 0u;
+}
+
 uint32_t z8_hs_rate_post_limit(uint32_t option)
 {
     (void)option;

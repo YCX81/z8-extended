@@ -20,9 +20,11 @@
 #define Z8_HS_RATE_DS_218C_VA     UINT64_C(0xA03D7C79C)   /* must be 0 */
 #define Z8_HS_RATE_POST_LIMIT_VA  UINT64_C(0x40F96584)    /* the stock post-release count */
 
-/* The rate query that carries the C30 rate. */
+/* The rate queries that carry the C30 and the C120 rate. */
 #define Z8_HS_RATE_C40_KIND       2u
 #define Z8_HS_RATE_C40_IDX        4u
+#define Z8_HS_RATE_C140_KIND      14u
+#define Z8_HS_RATE_C140_IDX       0u
 
 #define Z8_HS_RATE_MODE_C30       3u
 #define Z8_HS_RATE_MODE_C120      4u
@@ -200,6 +202,29 @@ uint32_t z8_hs_rate_c40_num(uint32_t kind, uint32_t idx)
     return num;
 }
 
+uint32_t z8_hs_rate_c140_num(uint32_t kind, uint32_t idx)
+{
+    volatile Z8HsRateState *st = z8_hs_rate_state();
+    Z8HsRateState cur;
+    Z8HsRateInputs in;
+    uint32_t num;
+
+    if (st == NULL || kind != Z8_HS_RATE_C140_KIND || idx != Z8_HS_RATE_C140_IDX)
+        return 0u;
+    if (!load_settings(&cur))
+        return 0u;
+    (void)count_up(&st->c140_queries);
+    in = z8_hs_rate_inputs();
+    num = z8_hs_rate_num(&cur, &in, 1);
+    if (num != 0u) {
+        (void)count_up(&st->c140_overrides);
+        __atomic_store_n(&st->last_override_tick, counter_low(), __ATOMIC_RELAXED);
+    } else {
+        (void)count_up(&st->c140_gate_misses);
+    }
+    return num;
+}
+
 uint32_t z8_hs_rate_post_limit(uint32_t option)
 {
     volatile Z8HsRateState *st = z8_hs_rate_state();
@@ -210,6 +235,8 @@ uint32_t z8_hs_rate_post_limit(uint32_t option)
     if (st != NULL && load_settings(&cur)) {
         in = z8_hs_rate_inputs();
         count = z8_hs_rate_post_count(&cur, &in, 0, option);
+        if (count == 0u)
+            count = z8_hs_rate_post_count(&cur, &in, 1, option);
         if (count != 0u)
             (void)count_up(&st->post_redirects);
     }

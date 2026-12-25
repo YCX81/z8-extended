@@ -308,7 +308,7 @@ static void test_hw_apply_publishes_the_settings(void)
     assert(z8_hs_rate_state_valid(&z8_hs_rate_host_state));
     assert(z8_hs_rate_host_state.c40_on == 1u && z8_hs_rate_host_state.c140_on == 0u);
     assert(z8_hs_rate_host_state.c40_num == 40000u && z8_hs_rate_host_state.c140_num == 140000u);
-    for (i = 0x40u; i < sizeof(z8_hs_rate_host_state); i++)
+    for (i = 0x40u; i < sizeof(z8_hs_rate_host_state); i += 4u)
         assert(counter_at(i) == 0u);                    /* the counters start at zero at power-on */
 
     z8_hs_rate_hw_apply(0u, 1u);
@@ -398,11 +398,55 @@ static void test_c40_num_counts_the_c30_queries(void)
     assert(z8_hs_rate_host_state.c40_overrides == 2u);
     assert(z8_hs_rate_host_state.c40_gate_misses == 1u);
 
-    /* C140 stays unused in stage 1. */
+    /* C40 queries do not touch the C140 counters. */
     assert(z8_hs_rate_host_state.c140_queries == 0u);
     assert(z8_hs_rate_host_state.c140_overrides == 0u);
     assert(z8_hs_rate_host_state.c140_gate_misses == 0u);
     assert(z8_hs_rate_host_state.pre_redirects == 0u);
+}
+
+static void test_c140_num_counts_the_c120_queries(void)
+{
+    cold_block();
+    set_inputs(1u, 4u, 4u, 0u);
+    assert(z8_hs_rate_c140_num(14u, 0u) == 0u);         /* no valid block yet */
+    assert(z8_hs_rate_host_state.c140_queries == 0xA5A5A5A5u);
+
+    z8_hs_rate_hw_apply(0u, 1u);
+    assert(z8_hs_rate_c140_num(14u, 0u) == 140000u);
+    assert(z8_hs_rate_c140_num(14u, 0u) == 140000u);
+    assert(z8_hs_rate_host_state.c140_queries == 2u);
+    assert(z8_hs_rate_host_state.c140_overrides == 2u);
+    assert(z8_hs_rate_host_state.c140_gate_misses == 0u);
+
+    /* Other kinds and indexes are not ours: they do not even count. */
+    assert(z8_hs_rate_c140_num(14u, 2u) == 0u);
+    assert(z8_hs_rate_c140_num(2u, 4u) == 0u);
+    assert(z8_hs_rate_c140_num(0u, 0u) == 0u);
+    assert(z8_hs_rate_host_state.c140_queries == 2u);
+
+    set_inputs(0u, 4u, 4u, 0u);                         /* gate refuses: photo == 0 */
+    assert(z8_hs_rate_c140_num(14u, 0u) == 0u);
+    assert(z8_hs_rate_host_state.c140_queries == 3u);
+    assert(z8_hs_rate_host_state.c140_overrides == 2u);
+    assert(z8_hs_rate_host_state.c140_gate_misses == 1u);
+
+    set_inputs(1u, 3u, 3u, 0u);                         /* gate refuses: dial on C30 */
+    assert(z8_hs_rate_c140_num(14u, 0u) == 0u);
+    assert(z8_hs_rate_host_state.c140_queries == 4u);
+    assert(z8_hs_rate_host_state.c140_gate_misses == 2u);
+
+    /* Illegal enable word (2) must not engage. */
+    set_inputs(1u, 4u, 4u, 0u);
+    z8_hs_rate_host_state.c140_on = 2u;
+    assert(z8_hs_rate_c140_num(14u, 0u) == 0u);
+    assert(z8_hs_rate_host_state.c140_queries == 5u);
+    assert(z8_hs_rate_host_state.c140_gate_misses == 3u);
+
+    /* C140 queries do not touch the C40 counters. */
+    assert(z8_hs_rate_host_state.c40_queries == 0u);
+    assert(z8_hs_rate_host_state.c40_overrides == 0u);
+    assert(z8_hs_rate_host_state.c40_gate_misses == 0u);
 }
 
 static void test_post_limit_redirects_when_engaged(void)
@@ -435,6 +479,28 @@ static void test_post_limit_redirects_when_engaged(void)
     z8_hs_rate_hw_apply(0u, 0u);                        /* bypass: the stock count */
     assert(z8_hs_rate_post_limit(2u) == 1002u);
     assert(stock_calls == 4u);
+
+    /* C140: 1 s, 2 s, 3 s return 140, 280, 420; Max falls through to stock. */
+    set_inputs(1u, 4u, 4u, 0u);
+    z8_hs_rate_hw_apply(0u, 1u);
+    assert(z8_hs_rate_post_limit(0u) == 140u);
+    assert(z8_hs_rate_post_limit(1u) == 280u);
+    assert(z8_hs_rate_post_limit(2u) == 420u);
+    assert(stock_calls == 4u);
+    assert(z8_hs_rate_host_state.post_redirects == 3u);
+
+    assert(z8_hs_rate_post_limit(3u) == 1003u);
+    assert(stock_calls == 5u);
+    assert(z8_hs_rate_host_state.post_redirects == 3u);
+
+    set_inputs(0u, 4u, 4u, 0u);                         /* gate closed: stock count */
+    assert(z8_hs_rate_post_limit(0u) == 1000u);
+    assert(stock_calls == 6u);
+
+    z8_hs_rate_hw_apply(0u, 0u);                        /* bypass: stock count */
+    set_inputs(1u, 4u, 4u, 0u);
+    assert(z8_hs_rate_post_limit(1u) == 1001u);
+    assert(stock_calls == 7u);
 }
 
 static void test_frame_engaged_reads_the_frame_mode(void)
@@ -519,6 +585,8 @@ static void run_runtime_tests(void)
     printf("PASS: test_engaged_follows_the_gate\n");
     test_c40_num_counts_the_c30_queries();
     printf("PASS: test_c40_num_counts_the_c30_queries\n");
+    test_c140_num_counts_the_c120_queries();
+    printf("PASS: test_c140_num_counts_the_c120_queries\n");
     test_post_limit_redirects_when_engaged();
     printf("PASS: test_post_limit_redirects_when_engaged\n");
     test_frame_engaged_reads_the_frame_mode();

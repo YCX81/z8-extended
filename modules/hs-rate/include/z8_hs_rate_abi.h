@@ -103,6 +103,11 @@ int z8_hs_rate_frame_engaged(uint64_t step_ctx);
  * The trampoline z8_hs_rate_c40_fraction calls it. */
 uint32_t z8_hs_rate_c40_num(uint32_t kind, uint32_t idx);
 
+/* The rate numerator of the C120 kind of query (kind 14, index 0): 0 for
+ * every other query and while the override does not engage. Counts the
+ * query. The trampoline z8_hs_rate_c140_fraction calls it. */
+uint32_t z8_hs_rate_c140_num(uint32_t kind, uint32_t idx);
+
 /* The post-release count of a time option: ours while the override engages
  * and the option is below Max, else the stock count. The trampoline
  * z8_hs_rate_post_limit_entry calls it. */
