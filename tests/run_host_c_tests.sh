@@ -95,8 +95,10 @@ echo "Host ASan+UBSan: Nikon MakerNote Tag 0x006B Film Grain metadata (photo_hoo
   -I"$ROOT/modules/filmsim-hdf/src/xm6" \
   -I"$ROOT/modules/lut-3d/lut_core" \
   -I"$ROOT/modules/live-photo/src" \
+  -I"$ROOT/modules/hs-rate/include" \
   "$ROOT/tests/test_mn_film_grain_host.c" \
   "$ROOT/modules/filmsim-hdf/src/photo/photo_hooks.c" \
+  "$ROOT/modules/hs-rate/stub/z8_hs_rate_stub.c" \
   -o "$TMPDIR_TESTS/test_mn_film_grain_host"
 "$TMPDIR_TESTS/test_mn_film_grain_host"
 

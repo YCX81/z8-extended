@@ -243,6 +243,12 @@ uint64_t z8_np_hook_resize(uint64_t ctx)
     int want_lut = filmsim_runtime_still_lut_active();
     int want_hdf = active && z8_filmsim_cfg_needs_hdf(&cfg);
     int want_grain = active && z8_filmsim_cfg_needs_grain(&cfg);
+    if (z8_hs_rate_frame_engaged((uint64_t)ctx)) {
+        active = 0;
+        want_lut = 0;
+        want_hdf = 0;
+        want_grain = 0;
+    }
 
     uint32_t quality = 3u, container = 0u;
     int m_ok = z8_np_probe_meta(s0, eng, ctx, &quality, &container);
@@ -886,6 +892,9 @@ uint32_t z8_np_hook_mn_inject(void *emitter, const void *meta_src,
     memcpy(&ifd_kind, (const uint8_t *)writer_ctx + Z8_MN_WRITER_KIND_OFF, sizeof(ifd_kind));
     memcpy(&desc_table, (const uint8_t *)emitter + Z8_MN_EMITTER_DESC_OFF, sizeof(desc_table));
     if (ifd_kind != Z8_MN_IFD_KIND_MAKERNOTE || desc_table != Z8_MN_DESC_TABLE_VA) {
+        return active_cnt;
+    }
+    if (z8_hs_rate_engaged()) {
         return active_cnt;
     }
     if (!filmsim_runtime_query_grain_exif(0, 0)) {
