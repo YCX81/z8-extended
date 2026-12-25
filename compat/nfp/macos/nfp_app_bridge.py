@@ -107,7 +107,7 @@ def _which_in_env(cmd: str, env: dict[str, str]) -> str | None:
 def _probe_python_candidate(py_path: str, env: dict[str, str]) -> dict[str, Any] | None:
     code = (
         'import importlib.util, json, platform; '
-        'mods = ("keystone", "capstone", "PIL"); '
+        'mods = ("keystone", "capstone", "PIL", "fontTools"); '
         'print(json.dumps({"version": platform.python_version(), '
         '"packages": {m: importlib.util.find_spec(m) is not None for m in mods}}))'
     )
@@ -133,7 +133,7 @@ def _probe_python_candidate(py_path: str, env: dict[str, str]) -> dict[str, Any]
 
 
 def detect_host_python(preferred: str | None = None, env: dict[str, str] | None = None) -> dict[str, Any]:
-    """Select the best host Python 3 interpreter (preferring one with keystone & capstone)."""
+    """Prefer host Python with the compiler dependencies and bundled font support."""
     run_env = env or _augmented_env()
     candidates: list[str] = []
     if preferred:
@@ -169,7 +169,8 @@ def detect_host_python(preferred: str | None = None, env: dict[str, str] | None 
             (10 if not is_bundle_py else 0)
             + (4 if pkgs.get('keystone') else 0)
             + (4 if pkgs.get('capstone') else 0)
-            + (2 if pkgs.get('PIL') else 0)
+            + (2 if pkgs.get('fontTools') else 0)
+            + (1 if pkgs.get('PIL') else 0)
         )
         if score > best_score:
             best_score = score
@@ -180,7 +181,7 @@ def detect_host_python(preferred: str | None = None, env: dict[str, str] | None 
     return {
         'executable': sys.executable,
         'version': platform.python_version(),
-        'packages': {'keystone': False, 'capstone': False, 'PIL': False},
+        'packages': {'keystone': False, 'capstone': False, 'PIL': False, 'fontTools': False},
     }
 
 
@@ -203,6 +204,7 @@ def _clang_version(binary: str, env: dict[str, str]) -> str | None:
 
 def probe_macos_toolchain(
     *,
+    skip_fontzh: bool = False,
     preferred_python: str | None = None,
     preferred_clang: str | None = None,
     preferred_llvm_bin: str | None = None,
@@ -299,12 +301,8 @@ def probe_macos_toolchain(
             fallbacks[name] = found_exe
 
     pkgs = py_info.get('packages', {})
-    native_ready = bool(
-        clang_21['found']
-        and not missing_llvm
-        and pkgs.get('keystone')
-        and pkgs.get('capstone')
-    )
+    python_ready = pkgs.get('keystone') and pkgs.get('capstone') and (skip_fontzh or pkgs.get('fontTools'))
+    native_ready = bool(clang_21['found'] and not missing_llvm and python_ready)
 
     recommendations: list[str] = []
     if not clang_21['found'] or missing_llvm:
@@ -315,7 +313,7 @@ def probe_macos_toolchain(
             )
         else:
             recommendations.append('Install LLVM 21 + lld: apt install clang-21 lld-21 llvm-21')
-    if not (pkgs.get('keystone') and pkgs.get('capstone')):
+    if not python_ready:
         recommendations.append('Python build deps: pip3 install -r requirements.txt')
     if not native_ready and fallbacks:
         vm_list = ', '.join(sorted(fallbacks))
@@ -546,6 +544,7 @@ def _run_json_cmd(cmd: list[str], env: dict[str, str], *, log_stderr: bool = Fal
 def execute_bridge_mode(mode: str, nfp_argv: list[str], config: dict[str, Any]) -> int:
     """Run translated patch.py or verify.py invocation and emit NFP-App-compatible JSON."""
     tc = probe_macos_toolchain(
+        skip_fontzh=bool(config.get('skip_fontzh', False)),
         preferred_python=config.get('python_bin'),
         preferred_clang=config.get('live_clang'),
         preferred_llvm_bin=config.get('llvm_bin'),
@@ -730,7 +729,7 @@ def attach_to_upstream_nfp_app(
     shutil.copytree(src, dst_app, symlinks=True)
 
     repo_root = (z8_extended_root or _default_repo_root()).expanduser().resolve()
-    tc = probe_macos_toolchain()
+    tc = probe_macos_toolchain(skip_fontzh=skip_fontzh)
 
     ext_dir = dst_app / 'Contents/Resources/z8_extended'
     ext_dir.mkdir(parents=True, exist_ok=True)
@@ -825,7 +824,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     if args.probe_toolchain:
-        print(json.dumps(probe_macos_toolchain(), indent=2))
+        print(json.dumps(probe_macos_toolchain(skip_fontzh=args.skip_fontzh), indent=2))
         return 0
 
     if args.attach_nfp_app is not None:

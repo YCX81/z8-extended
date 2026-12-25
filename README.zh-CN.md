@@ -104,7 +104,7 @@
 ```bash
 git clone https://github.com/YCX81/z8-extended.git && cd z8-extended
 
-# 探测本机工具链（Python、Clang 21、LLVM 工具、字体与容器兜底）
+# 探测本机工具链（Python、Clang 21、LLVM 工具、内置字体与容器兜底）
 python3 -B compat/nfp/packager.py --probe-toolchain
 
 # 列出模块、配置档与无冲突 ROM Bank 规划
@@ -120,7 +120,9 @@ bash tests/run_host_c_tests.sh
 
 ### 2. 基于官方 `Z_8_0311.bin` 从源码编译（macOS 原生 LLVM 21 或 Linux / WSL2）
 
-macOS 通过 Homebrew 安装原生 LLVM 21（`brew install llvm@21` + `pip3 install -r requirements.txt`）即可直接编译，无需 Linux 虚拟机。既可直接调用 `build.py`，也可使用 NFP 兼容命令行打包器 `compat/nfp/packager.py`：
+macOS 可用 `brew install llvm@21` 安装 LLVM 21。各平台请在打包所用的 Python 环境中运行 `python3 -m pip install -r requirements.txt`。
+
+`build.py` 和 `compat/nfp/packager.py` 默认使用[仓库内置的 Noto Sans SC](third_party/noto-sans-sc/)，字重为 380。构建时由 `fonttools` 离线读取字体，不搜索系统字体。可用 `--font 路径` 指定其他 TrueType 字体，或用 `--skip-fontzh` 跳过字库叠加。自选字体仍须通过 ROM 容量和字符覆盖率检查。
 
 ```bash
 # 校验官方 Nikon Z8 C 3.11 固件包
@@ -228,13 +230,14 @@ python3 modules/usb-diag/host/z8_nf_probe.py snap --count 5 --interval 1.0 --out
 
 ## 开源协议与署名要求
 
-本仓库整体采用 **`GPL-3.0-only`** 开源协议（详见 [LICENSE](LICENSE) 与 [NOTICE.md](NOTICE.md)）。依据 GPLv3 第 5 条与第 7(b) 条，任何基于本仓库的二次分发、衍生项目、固件打包工具或修改版**必须**：
+本项目代码采用 **`GPL-3.0-only`** 开源协议（详见 [LICENSE](LICENSE) 与 [NOTICE.md](NOTICE.md)）。依据 GPLv3 第 5 条与第 7(b) 条，任何基于本仓库的二次分发、衍生项目、固件打包工具或修改版**必须**：
 
 1. 清晰保留原始版权声明与来源署名（`YCX81/z8-extended`）；
 2. 显著标注修改内容与修改日期；
 3. 以同样的 **`GPL-3.0-only`** 协议公开全部对应源代码（禁止闭源二次打包分发）。
 
 上游致谢与协议边界：
+- 内置的 Noto Sans SC 字体采用 [SIL Open Font License 1.1](third_party/noto-sans-sc/OFL.txt)。
 - `core/layer0/` 与 `modules/lut-3d/` 改编自 PIPA 的 `GPL-3.0-only` LUT 预览与 `.cube` 调色模块（`Fenestra-Z8-C311-source`），用于纯 EL1 静态集成；
 - `compat/nfp/` 面向外部原版 [`XinmiaoZhao/NikonFirmwarePatch`](https://github.com/XinmiaoZhao/NikonFirmwarePatch)（`v0.5.2`，`GPL-3.0-only`）提供非 Fork 动态重定位兼容层，仓库内零内置上游文件。
 - `compat/spaf/` 提供 South-Bridge [`z8-single-point-subject-detection`](https://github.com/South-Bridge/z8-single-point-subject-detection) `v36-lite` 的 GPL-3.0 兼容叠加层；原始数据/功能为 GPL-3.0，默认模块配置不启用。

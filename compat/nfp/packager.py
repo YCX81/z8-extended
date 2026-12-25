@@ -51,7 +51,8 @@ from core.package.z8_package import (
     sha256_bytes,
     sha256_file,
 )
-from core.pipeline.builder import check_paths_for_plan, find_default_font
+from core.pipeline.builder import BUNDLED_CJK_FONT, check_paths_for_plan, cjk_font_path
+from core.pipeline.builder import find_default_font as detect_default_cjk_font
 from core.pipeline.registry import build_plan, load_nfp_manifest, load_registry
 
 NFP_CANONICAL_GROUPS: tuple[str, ...] = (
@@ -80,27 +81,6 @@ HOMEBREW_LLVM_DIRS: tuple[str, ...] = (
     '/usr/local/opt/llvm@21/bin',
     '/usr/local/opt/llvm/bin',
 )
-
-
-MACOS_FALLBACK_CJK_FONTS: tuple[str, ...] = (
-    '/System/Library/Fonts/PingFang.ttc',
-    '/System/Library/Fonts/STHeiti Medium.ttc',
-    '/System/Library/Fonts/STHeiti Light.ttc',
-    '/System/Library/Fonts/Hiragino Sans GB.ttc',
-    '/System/Library/Fonts/Supplemental/Songti.ttc',
-)
-
-
-def detect_default_cjk_font() -> Path | None:
-    """Detect a system CJK TrueType/TTC font across Linux, WSL, and macOS 14+."""
-    found = find_default_font()
-    if found is not None:
-        return found
-    for raw in MACOS_FALLBACK_CJK_FONTS:
-        p = Path(raw)
-        if p.is_file():
-            return p
-    return None
 
 
 def _decode_public_version_words(main_bytes: bytes) -> str | None:
@@ -464,7 +444,7 @@ def _probe_python_modules(python_bin: str) -> dict[str, bool]:
     """Check whether optional build-time Python packages are importable."""
     code = (
         'import importlib.util, json; '
-        'mods = ("keystone", "capstone", "PIL"); '
+        'mods = ("keystone", "capstone", "PIL", "fontTools"); '
         'print(json.dumps({m: importlib.util.find_spec(m) is not None for m in mods}))'
     )
     try:
@@ -479,11 +459,13 @@ def _probe_python_modules(python_bin: str) -> dict[str, bool]:
             return json.loads(proc.stdout.strip())
     except (OSError, ValueError, subprocess.SubprocessError):
         pass
-    return {'keystone': False, 'capstone': False, 'PIL': False}
+    return {'keystone': False, 'capstone': False, 'PIL': False, 'fontTools': False}
 
 
 def probe_toolchain(
     *,
+    font: Path | None = None,
+    skip_fontzh: bool = False,
     live_clang: str | None = None,
     movie_clang: str | None = None,
     llvm_bin: Path | None = None,
@@ -497,7 +479,8 @@ def probe_toolchain(
     c21 = _find_clang_major(21, live_clang)
     c18 = _find_clang_major(18, movie_clang)
     lbin = _find_llvm_bin_dir(c21['path'], llvm_bin)
-    font = detect_default_cjk_font()
+    default_font = detect_default_cjk_font()
+    use_bundled_font = not skip_fontzh and cjk_font_path(font) == BUNDLED_CJK_FONT
 
     fallbacks = {
         name: shutil.which(cmd)
@@ -524,14 +507,17 @@ def probe_toolchain(
     missing_py = [m for m in ('keystone', 'capstone') if not py_mods.get(m)]
     if missing_py:
         hints.append('Install Python build dependencies: pip3 install -r requirements.txt')
-    if not py_mods.get('PIL'):
-        hints.append('Pillow not found (optional if building with --skip-fontzh; install via pip3 install Pillow).')
+    if use_bundled_font and not default_font:
+        hints.append('Restore the bundled Noto Sans SC font from the repository.')
+    if use_bundled_font and not py_mods.get('fontTools'):
+        hints.append('Install fonttools for the bundled Noto Sans SC font: python3 -m pip install -r requirements.txt')
 
     native_ready = bool(
         c21['found']
         and lbin['found']
         and py_mods.get('keystone')
         and py_mods.get('capstone')
+        and (not use_bundled_font or (default_font and py_mods.get('fontTools')))
     )
 
     return {
@@ -546,7 +532,7 @@ def probe_toolchain(
         'clang_21': c21,
         'clang_18': c18,
         'llvm_bin': lbin,
-        'default_cjk_font': str(font) if font else None,
+        'default_cjk_font': str(default_font) if default_font else None,
         'native_build_ready': native_ready,
         'container_fallbacks': {k: v for k, v in fallbacks.items() if v},
         'hints': hints,
@@ -797,7 +783,7 @@ def build_packager_plan(
         no_xm6=no_xm6,
         skip_fontzh=skip_fontzh,
     )
-    missing_paths = check_paths_for_plan(plan)
+    missing_paths = check_paths_for_plan(plan, font_path=font)
 
     stock_status: dict[str, Any]
     if stock is None:
@@ -813,6 +799,8 @@ def build_packager_plan(
         }
 
     tc = probe_toolchain(
+        font=font,
+        skip_fontzh=skip_fontzh,
         live_clang=live_clang,
         movie_clang=movie_clang,
         llvm_bin=llvm_bin,
@@ -853,12 +841,10 @@ def build_packager_plan(
     if output is not None:
         target_dir = str(output.expanduser().resolve().parent / '.z8ext_stage') if out_is_bin else str(output.expanduser().resolve())
         cmd.extend(['--output-dir', target_dir])
-    if font is not None:
-        cmd.extend(['--font', str(Path(font).expanduser().resolve())])
-    elif not skip_fontzh and tc.get('default_cjk_font'):
-        cmd.extend(['--font', tc['default_cjk_font']])
     if skip_fontzh:
         cmd.append('--skip-fontzh')
+    else:
+        cmd.extend(['--font', str(cjk_font_path(font))])
     if no_xm6:
         cmd.append('--no-xm6')
     if main_only:
@@ -1139,7 +1125,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     # Firmware identity & build options
     ap.add_argument('--version', default='04.71', help='Public firmware version NN.NN (default: 04.71)')
     ap.add_argument('--tag', default='p3', help='Internal 2-char build tag [a-z][0-9] (default: p3)')
-    ap.add_argument('--font', type=Path, default=None, help='CJK TrueType font (.ttc/.ttf) for Stage 3')
+    ap.add_argument('--font', type=Path, default=None, help='Override the bundled Noto Sans SC font with a TrueType .ttc/.ttf')
     ap.add_argument('--skip-fontzh', action='store_true', help='Skip Stage 3 CJK font overlay (English UI only)')
     ap.add_argument('--no-xm6', action='store_true', help='Skip CEVA-XM6 DSP coexist overlay (pure ARM NEON)')
     ap.add_argument('--main-only', action='store_true', help='Emit raw main.main only (skip .bin packaging)')
@@ -1169,6 +1155,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.probe_toolchain:
         tc = probe_toolchain(
+            font=args.font,
+            skip_fontzh=args.skip_fontzh,
             live_clang=args.live_clang,
             movie_clang=args.movie_clang,
             llvm_bin=args.llvm_bin,

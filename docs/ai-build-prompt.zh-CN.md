@@ -45,7 +45,7 @@ git clone https://github.com/YCX81/z8-extended.git
 cd z8-extended
 
 # 自动探测 Python 3、Clang 21、LLVM 工具链（ld.lld / llvm-nm / llvm-objcopy / llvm-objdump / llvm-readelf）、
-# Python 构建依赖、macOS 系统中文字体以及容器兜底（docker / orb / limactl / podman / wsl）：
+# Python 构建依赖、仓库内置的 Noto Sans SC以及容器兜底（docker / orb / limactl / podman / wsl）：
 python3 -B compat/nfp/packager.py --probe-toolchain
 ```
 
@@ -65,7 +65,7 @@ python3 -B compat/nfp/packager.py --probe-toolchain
 - **容器兜底（若宿主机不便装 LLVM 21）**：
   若 `packager.py --probe-toolchain` 检测到 `docker`、`orb`（OrbStack）、`limactl` 或 `podman`，可在挂载工作目录的 Ubuntu 24.04 容器中安装 LLVM 21 与 `requirements.txt` 执行编译。
 
-重新运行 `python3 -B compat/nfp/packager.py --probe-toolchain`，确认 `clang 21`、`ld.lld`、`llvm-nm`、`llvm-objcopy`、`llvm-objdump`、`llvm-readelf`、`keystone`、`capstone`、`PIL`（未跳过中文字库时）全部就绪。
+重新运行 `python3 -B compat/nfp/packager.py --probe-toolchain`，确认 `clang 21`、`ld.lld`、`llvm-nm`、`llvm-objcopy`、`llvm-objdump`、`llvm-readelf`、`keystone`、`capstone`、`fontTools`（使用内置字体时）全部就绪。
 
 ---
 

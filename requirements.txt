@@ -3,3 +3,5 @@
 keystone-engine>=0.9.2
 capstone>=5.0.0
 Pillow>=10.0.0
+# Instantiate the bundled Noto Sans SC variable font at wght=380.
+fonttools>=4.25.0
