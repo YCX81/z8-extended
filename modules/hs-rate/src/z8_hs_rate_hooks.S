@@ -160,3 +160,75 @@ z8_hs_rate_ae_denom_entry:
     movk    x16, #0x40ed, lsl #16   /* 0x40ED310C: add x1, sp, #0x10 */
     br      x16
 .size z8_hs_rate_ae_denom_entry, . - z8_hs_rate_ae_denom_entry
+
+.global z8_hs_rate_exp_lv_floor
+.type z8_hs_rate_exp_lv_floor, %function
+z8_hs_rate_exp_lv_floor:
+    /* Replay 0x40D8309C (csel w22, w10, w11, eq) while NZCV from 0x40D83094
+     * is intact, then raise w22 to 1/160..1/250 in photo C120 while C140 is
+     * armed. Preserves x0..x15, x17, x18, x30 (x8/w9 stay live for 0x40D830A0). */
+    csel    w22, w10, w11, eq
+    stp     x0, x1, [sp, #-160]!
+    stp     x2, x3, [sp, #16]
+    stp     x4, x5, [sp, #32]
+    stp     x6, x7, [sp, #48]
+    stp     x8, x9, [sp, #64]
+    stp     x10, x11, [sp, #80]
+    stp     x12, x13, [sp, #96]
+    stp     x14, x15, [sp, #112]
+    stp     x17, x18, [sp, #128]
+    str     x30, [sp, #144]
+    mov     w0, w22
+    bl      z8_hs_rate_exp_lv_tv192
+    mov     w22, w0
+    ldr     x30, [sp, #144]
+    ldp     x17, x18, [sp, #128]
+    ldp     x14, x15, [sp, #112]
+    ldp     x12, x13, [sp, #96]
+    ldp     x10, x11, [sp, #80]
+    ldp     x8, x9, [sp, #64]
+    ldp     x6, x7, [sp, #48]
+    ldp     x4, x5, [sp, #32]
+    ldp     x2, x3, [sp, #16]
+    ldp     x0, x1, [sp], #160
+    movz    x16, #0x30a0
+    movk    x16, #0x40d8, lsl #16   /* 0x40D830A0: str w9, [x8] */
+    br      x16
+.size z8_hs_rate_exp_lv_floor, . - z8_hs_rate_exp_lv_floor
+
+.global z8_hs_rate_exp_hs_floor
+.type z8_hs_rate_exp_hs_floor, %function
+z8_hs_rate_exp_hs_floor:
+    /* Replay 0x40D849EC (ldr w21, [x9, w8, sxtw #2]) reading 0xA029E6B10
+     * ({0x46e, 0x52e, 0x46e, 0x46e}). w8 == 1 is C120; override w21 with
+     * z8_hs_rate_exp_hs_tv192(w21) when C140 is armed. Resumes at 0x40D849F8. */
+    ldr     w21, [x9, w8, sxtw #2]
+    cmp     w8, #1
+    b.ne    1f
+    stp     x0, x1, [sp, #-160]!
+    stp     x2, x3, [sp, #16]
+    stp     x4, x5, [sp, #32]
+    stp     x6, x7, [sp, #48]
+    stp     x8, x9, [sp, #64]
+    stp     x10, x11, [sp, #80]
+    stp     x12, x13, [sp, #96]
+    stp     x14, x15, [sp, #112]
+    stp     x17, x18, [sp, #128]
+    str     x30, [sp, #144]
+    mov     w0, w21
+    bl      z8_hs_rate_exp_hs_tv192
+    mov     w21, w0
+    ldr     x30, [sp, #144]
+    ldp     x17, x18, [sp, #128]
+    ldp     x14, x15, [sp, #112]
+    ldp     x12, x13, [sp, #96]
+    ldp     x10, x11, [sp, #80]
+    ldp     x8, x9, [sp, #64]
+    ldp     x6, x7, [sp, #48]
+    ldp     x4, x5, [sp, #32]
+    ldp     x2, x3, [sp, #16]
+    ldp     x0, x1, [sp], #160
+1:  movz    x16, #0x49f8
+    movk    x16, #0x40d8, lsl #16   /* 0x40D849F8: ldr x8, [x23] */
+    br      x16
+.size z8_hs_rate_exp_hs_floor, . - z8_hs_rate_exp_hs_floor

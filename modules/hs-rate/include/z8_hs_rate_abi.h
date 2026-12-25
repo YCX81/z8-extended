@@ -147,6 +147,13 @@ uint32_t z8_hs_rate_shutter_floor_code(void);
  * hs_idx == 1 (C120) and C140 is armed, else stock_denom unchanged. */
 uint32_t z8_hs_rate_ae_denom(uint32_t hs_idx, uint32_t stock_denom);
 
+/* Exposure-engine Tv * 192 C120 shutter floor (0x40D8309C liveview 120 fps
+ * branch and 0x40D849EC HSFC P/S/A/M table 0xA029E6B10): raises stock 0x52E
+ * (1/120 s) to 0x580 (1/160), 0x5A0 (1/180) or 0x600 (1/250) by b2 EV step
+ * while C140 is armed in photo mode, else returns stock_tv192 unchanged. */
+int32_t z8_hs_rate_exp_lv_tv192(int32_t stock_tv192);
+int32_t z8_hs_rate_exp_hs_tv192(int32_t stock_tv192);
+
 /* The state block. NULL without an address (the stub). */
 volatile Z8HsRateState *z8_hs_rate_state(void);
 

@@ -312,11 +312,17 @@ static void test_bump_saturates(void)
 static Z8HsRateInputs host_inputs;
 Z8HsRateState z8_hs_rate_host_state;
 uint64_t z8_hs_rate_host_dram[2];
+static uint32_t host_ev_step;
 static uint32_t stock_calls;
 
 Z8HsRateInputs z8_hs_rate_inputs(void)
 {
     return host_inputs;
+}
+
+uint32_t z8_hs_rate_ev_step(void)
+{
+    return host_ev_step;
 }
 
 uint32_t z8_hs_rate_stock_post_limit(uint32_t option)
@@ -659,10 +665,33 @@ static void run_runtime_tests(void)
     assert(z8_hs_rate_shutter_floor_code() == (uint32_t)Z8_HS_RATE_SHUTTER_1_125);
     assert(z8_hs_rate_ae_denom(1u, 120u) == 120u);
 
-    /* Turning C140 off restores stock floor and denom. */
+    /* Exposure-engine Tv*192 floors (0x40D8309C & 0x40D849EC). */
+    z8_hs_rate_hw_apply(0u, 1u);
+    set_inputs(1u, 4u, 4u, 0u);                         /* photo + C120 */
+    host_ev_step = Z8_HS_RATE_EV_STEP_1_3;
+    assert(z8_hs_rate_exp_lv_tv192(0x52E) == 0x580);
+    assert(z8_hs_rate_exp_hs_tv192(0x52E) == 0x580);
+    host_ev_step = Z8_HS_RATE_EV_STEP_1_2;
+    assert(z8_hs_rate_exp_lv_tv192(0x52E) == 0x5A0);
+    assert(z8_hs_rate_exp_hs_tv192(0x52E) == 0x5A0);
+    host_ev_step = Z8_HS_RATE_EV_STEP_1_0;
+    assert(z8_hs_rate_exp_lv_tv192(0x52E) == 0x600);
+    assert(z8_hs_rate_exp_hs_tv192(0x52E) == 0x600);
+    host_ev_step = Z8_HS_RATE_EV_STEP_1_3;
+
+    set_inputs(0u, 4u, 4u, 0u);                         /* video mode: untouched */
+    assert(z8_hs_rate_exp_lv_tv192(0x52E) == 0x52E);
+    assert(z8_hs_rate_exp_hs_tv192(0x52E) == 0x52E);
+    set_inputs(1u, 3u, 3u, 0u);                         /* C30: lv floor untouched */
+    assert(z8_hs_rate_exp_lv_tv192(0x52E) == 0x52E);
+
+    /* Turning C140 off restores stock floor, denom and Tv*192 floors. */
+    set_inputs(1u, 4u, 4u, 0u);
     z8_hs_rate_hw_apply(0u, 0u);
     assert(z8_hs_rate_shutter_floor_code() == (uint32_t)Z8_HS_RATE_SHUTTER_1_125);
     assert(z8_hs_rate_ae_denom(1u, 120u) == 120u);
+    assert(z8_hs_rate_exp_lv_tv192(0x52E) == 0x52E);
+    assert(z8_hs_rate_exp_hs_tv192(0x52E) == 0x52E);
     printf("PASS: test_runtime_shutter_floor_and_ae_denom\n");
 }
 

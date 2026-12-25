@@ -50,6 +50,16 @@ uint32_t z8_hs_rate_ae_denom(uint32_t hs_idx, uint32_t stock_denom)
     return stock_denom;
 }
 
+int32_t z8_hs_rate_exp_lv_tv192(int32_t stock_tv192)
+{
+    return stock_tv192;
+}
+
+int32_t z8_hs_rate_exp_hs_tv192(int32_t stock_tv192)
+{
+    return stock_tv192;
+}
+
 volatile Z8HsRateState *z8_hs_rate_state(void)
 {
     return NULL;

@@ -18,6 +18,7 @@
 #define Z8_HS_RATE_REL_MODE_VA    UINT64_C(0xA03D7C7A4)   /* the release dial: 3 is C30, 4 is C120 */
 #define Z8_HS_RATE_HSFC_MODE_VA   UINT64_C(0xA03BC6BC8)   /* high-speed frame capture: 3 is C30, 4 is C120 */
 #define Z8_HS_RATE_DS_218C_VA     UINT64_C(0xA03D7C79C)   /* must be 0 */
+#define Z8_HS_RATE_EV_STEP_VA     UINT64_C(0xA03D6C6FC)   /* b2 EV step: 0=1/3, 1=1/2, 2=1 EV */
 #define Z8_HS_RATE_POST_LIMIT_VA  UINT64_C(0x40F96584)    /* the stock post-release count */
 
 /* The rate queries that carry the C30 and the C120 rate. */
@@ -53,6 +54,7 @@ static uint64_t read_u64(uint64_t va)
 #ifdef V71R7_HOST_TEST
 /* The host test supplies the stock words, the block and the stock count. */
 Z8HsRateInputs z8_hs_rate_inputs(void);
+uint32_t z8_hs_rate_ev_step(void);
 uint32_t z8_hs_rate_stock_post_limit(uint32_t option);
 extern Z8HsRateState z8_hs_rate_host_state;
 extern uint64_t z8_hs_rate_host_dram[2];   /* lo and hi of the window the test names */
@@ -86,6 +88,11 @@ static Z8HsRateInputs z8_hs_rate_inputs(void)
     in.hsfc_mode = read_u32(Z8_HS_RATE_HSFC_MODE_VA);
     in.ds_218c = read_u32(Z8_HS_RATE_DS_218C_VA);
     return in;
+}
+
+static uint32_t z8_hs_rate_ev_step(void)
+{
+    return read_u32(Z8_HS_RATE_EV_STEP_VA);
 }
 
 static uint32_t z8_hs_rate_stock_post_limit(uint32_t option)
@@ -261,6 +268,30 @@ uint32_t z8_hs_rate_ae_denom(uint32_t hs_idx, uint32_t stock_denom)
     if (hs_idx == 1u && load_settings(&cur) && z8_hs_rate_c140_armed(&cur))
         return Z8_HS_RATE_AE_DENOM_C140;
     return stock_denom;
+}
+
+int32_t z8_hs_rate_exp_lv_tv192(int32_t stock_tv192)
+{
+    Z8HsRateState cur;
+    Z8HsRateInputs in;
+
+    if (!load_settings(&cur) || !z8_hs_rate_c140_armed(&cur))
+        return stock_tv192;
+    in = z8_hs_rate_inputs();
+    if (in.photo != 1u || in.rel_mode != Z8_HS_RATE_MODE_C120)
+        return stock_tv192;
+    return z8_hs_rate_slowest_code(z8_hs_rate_ev_step(), 1) * 8;
+}
+
+int32_t z8_hs_rate_exp_hs_tv192(int32_t stock_tv192)
+{
+    Z8HsRateState cur;
+
+    if (!load_settings(&cur) || !z8_hs_rate_c140_armed(&cur))
+        return stock_tv192;
+    if (z8_hs_rate_inputs().photo != 1u)
+        return stock_tv192;
+    return z8_hs_rate_slowest_code(z8_hs_rate_ev_step(), 1) * 8;
 }
 
 void z8_hs_rate_hw_apply(uint32_t c30_rate, uint32_t c120_rate)

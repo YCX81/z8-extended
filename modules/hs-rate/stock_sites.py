@@ -39,6 +39,16 @@ AE_DENOM_VA = 0x40ED3108
 AE_DENOM_STOCK = struct.pack('<I', 0xB87CD908)
 AE_DENOM_RESUME = 0x40ED310C
 
+# Liveview 120 fps floor (0x40D8309C: `csel w22, w10, w11, eq`, stock w11 =
+# 0x52E = 1/120 s in Tv*192) and HSFC P/S/A/M floor table 0xA029E6B10
+# (0x40D849EC: `ldr w21, [x9, w8, sxtw #2]`, {0x46e, 0x52e, 0x46e, 0x46e}).
+EXP_LV_FLOOR_VA = 0x40D8309C
+EXP_LV_FLOOR_STOCK = struct.pack('<I', 0x1A8B0156)
+EXP_LV_FLOOR_RESUME = 0x40D830A0
+EXP_HS_FLOOR_VA = 0x40D849EC
+EXP_HS_FLOOR_STOCK = struct.pack('<I', 0xB868D935)
+EXP_HS_FLOOR_RESUME = 0x40D849F8
+
 # The stock post-release count. Six BLs call it. Each becomes
 # `BL z8_hs_rate_post_limit_entry`.
 STOCK_POST_LIMIT = 0x40F96584
