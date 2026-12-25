@@ -148,7 +148,14 @@
       "stub_source": "modules/hs-rate/stub/z8_hs_rate_stub.c",
       "depends": ["core"],
       "requires_compat": ["nfp"],
-      "banks": [],
+      "banks": [
+        {
+          "name": "hs_rate",
+          "lo": "0x40ADD000",
+          "hi": "0x40AE1000",
+          "purpose": "High-speed burst rate (C30 40 fps) state, gate, post-count logic, and stock-site trampolines (provisional bank)"
+        }
+      ],
       "summary": "Optional C30 release mode at 40 fps instead of 30, switched by the user in Z8 Extensions and off by default. The output goes through the RAW pre-capture pipeline of NikonFirmwarePatch v0.5.2, so the module exists only in a build with the NFP adapter (requires_compat); every other build links its zero-overhead stub and keeps the stock rates. Stage 2 adds C120 at 140 fps."
     },
     "ai-af": {

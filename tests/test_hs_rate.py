@@ -118,12 +118,17 @@ class BuildPlanTest(unittest.TestCase):
             self.assertIn('hs-rate', plan['enabled_modules'], profile)
             self.assertNotIn('hs-rate', plan['disabled_modules'], profile)
             self.assertTrue(plan['hs_rate_enabled'], profile)
+            hs_banks = [b for b in plan['banks'] if b['owner'] == 'module:hs-rate']
+            self.assertEqual(len(hs_banks), 1, profile)
+            self.assertEqual(hs_banks[0]['name'], 'hs_rate', profile)
+            self.assertEqual((hs_banks[0]['lo'], hs_banks[0]['hi']), ('0x40ADD000', '0x40AE1000'), profile)
 
     def test_hs_rate_follows_an_explicit_disable(self):
         plan = build_plan(profile='full', with_nfp=True, disable=['hs-rate'])
         self.assertFalse(plan['hs_rate_enabled'])
         self.assertIn('hs-rate', plan['disabled_modules'])
         self.assertNotIn('hs-rate', plan['enabled_modules'])
+        self.assertNotIn('module:hs-rate', [b['owner'] for b in plan['banks']])
 
 
 if __name__ == '__main__':
