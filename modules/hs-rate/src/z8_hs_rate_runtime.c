@@ -294,6 +294,16 @@ int32_t z8_hs_rate_exp_hs_tv192(int32_t stock_tv192)
     return z8_hs_rate_slowest_code(z8_hs_rate_ev_step(), 1) * 8;
 }
 
+int32_t z8_hs_rate_exp_pa_floor(void)
+{
+    return z8_hs_rate_exp_hs_tv192(Z8_HS_RATE_TV192_PA_STOCK);
+}
+
+int32_t z8_hs_rate_exp_pa_clamp(int32_t tv192)
+{
+    return z8_hs_rate_clamp_shutter(tv192, z8_hs_rate_exp_pa_floor());
+}
+
 void z8_hs_rate_hw_apply(uint32_t c30_rate, uint32_t c120_rate)
 {
     volatile Z8HsRateState *st = z8_hs_rate_state();

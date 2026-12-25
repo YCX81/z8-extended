@@ -46,6 +46,9 @@ extern "C" {
 #define Z8_HS_RATE_AE_DENOM_C120    120u
 #define Z8_HS_RATE_AE_DENOM_C140    160u
 
+/* P/A auto-exposure C120 shutter floor in Tv * 192 units (stock 1/120 s). */
+#define Z8_HS_RATE_TV192_PA_STOCK   0x52D
+
 typedef struct Z8HsRateState {
     /* settings, +0x00..+0x3F: written by the menu side */
     uint32_t magic;              /* +0x00: Z8_HS_RATE_MAGIC */
@@ -153,6 +156,13 @@ uint32_t z8_hs_rate_ae_denom(uint32_t hs_idx, uint32_t stock_denom);
  * while C140 is armed in photo mode, else returns stock_tv192 unchanged. */
 int32_t z8_hs_rate_exp_lv_tv192(int32_t stock_tv192);
 int32_t z8_hs_rate_exp_hs_tv192(int32_t stock_tv192);
+
+/* P/A auto-exposure C120 shutter floor & clamp in Tv * 192 units
+ * (0x40D77170, 0x40D79A18, 0x40D78278): raises stock 0x52D (1/120 s) to
+ * 0x580 (1/160), 0x5A0 (1/180) or 0x600 (1/250) by b2 EV step while C140 is
+ * armed in photo mode. */
+int32_t z8_hs_rate_exp_pa_floor(void);
+int32_t z8_hs_rate_exp_pa_clamp(int32_t tv192);
 
 /* The state block. NULL without an address (the stub). */
 volatile Z8HsRateState *z8_hs_rate_state(void);

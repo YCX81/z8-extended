@@ -49,6 +49,19 @@ EXP_HS_FLOOR_VA = 0x40D849EC
 EXP_HS_FLOOR_STOCK = struct.pack('<I', 0xB868D935)
 EXP_HS_FLOOR_RESUME = 0x40D849F8
 
+# P/A auto-exposure C120 shutter floors in Tv * 192 units (stock 0x52D = 1/120 s).
+# E1 (0x40D77170) clamps [x19, #0x2f0]; E2 (0x40D79A18) clamps [x20, #0x244];
+# E3 (0x40D78278) reads {0x480, 0x480, 0x480, 0x52D} at 0xA029E6AE0 into w23.
+EXP_PA_CLAMP1_VA = 0x40D77170
+EXP_PA_CLAMP1_STOCK = struct.pack('<I', 0x7114B11F)
+EXP_PA_CLAMP1_RESUME = 0x40D77180
+EXP_PA_CLAMP2_VA = 0x40D79A18
+EXP_PA_CLAMP2_STOCK = struct.pack('<I', 0x7114B11F)
+EXP_PA_CLAMP2_RESUME = 0x40D79A28
+EXP_PA_FLOOR_VA = 0x40D78278
+EXP_PA_FLOOR_STOCK = struct.pack('<I', 0xB868D937)
+EXP_PA_FLOOR_RESUME = 0x40D7827C
+
 # The stock post-release count. Six BLs call it. Each becomes
 # `BL z8_hs_rate_post_limit_entry`.
 STOCK_POST_LIMIT = 0x40F96584

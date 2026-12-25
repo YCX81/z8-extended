@@ -36,6 +36,15 @@ EXP_LV_FLOOR_RESUME = 0x40D830A0
 EXP_HS_FLOOR_VA = 0x40D849EC
 EXP_HS_FLOOR_WORD = 0xB868D935              # ldr w21, [x9, w8, sxtw #2]
 EXP_HS_FLOOR_RESUME = 0x40D849F8
+EXP_PA_CLAMP1_VA = 0x40D77170
+EXP_PA_CLAMP1_WORD = 0x7114B11F             # cmp w8, #0x52c
+EXP_PA_CLAMP1_RESUME = 0x40D77180
+EXP_PA_CLAMP2_VA = 0x40D79A18
+EXP_PA_CLAMP2_WORD = 0x7114B11F             # cmp w8, #0x52c
+EXP_PA_CLAMP2_RESUME = 0x40D79A28
+EXP_PA_FLOOR_VA = 0x40D78278
+EXP_PA_FLOOR_WORD = 0xB868D937              # ldr w23, [x9, w8, sxtw #2]
+EXP_PA_FLOOR_RESUME = 0x40D7827C
 STOCK_POST_LIMIT = 0x40F96584               # the stock post-release count
 
 # (site of the BL, stock 32-bit word), in address order.
@@ -146,6 +155,18 @@ class StockSitesTest(unittest.TestCase):
         self.assertEqual(s.EXP_HS_FLOOR_STOCK, struct.pack('<I', EXP_HS_FLOOR_WORD))
         self.assertEqual(s.EXP_HS_FLOOR_RESUME, EXP_HS_FLOOR_RESUME)
 
+    def test_exposure_engine_pa_0x52d_floor_sites(self):
+        s = self.sites
+        self.assertEqual(s.EXP_PA_CLAMP1_VA, EXP_PA_CLAMP1_VA)
+        self.assertEqual(s.EXP_PA_CLAMP1_STOCK, struct.pack('<I', EXP_PA_CLAMP1_WORD))
+        self.assertEqual(s.EXP_PA_CLAMP1_RESUME, EXP_PA_CLAMP1_RESUME)
+        self.assertEqual(s.EXP_PA_CLAMP2_VA, EXP_PA_CLAMP2_VA)
+        self.assertEqual(s.EXP_PA_CLAMP2_STOCK, struct.pack('<I', EXP_PA_CLAMP2_WORD))
+        self.assertEqual(s.EXP_PA_CLAMP2_RESUME, EXP_PA_CLAMP2_RESUME)
+        self.assertEqual(s.EXP_PA_FLOOR_VA, EXP_PA_FLOOR_VA)
+        self.assertEqual(s.EXP_PA_FLOOR_STOCK, struct.pack('<I', EXP_PA_FLOOR_WORD))
+        self.assertEqual(s.EXP_PA_FLOOR_RESUME, EXP_PA_FLOOR_RESUME)
+
     def test_sites_are_distinct(self):
         s = self.sites
         calls = [va for va, _ in s.POST_LIMIT_CALLS]
@@ -155,6 +176,7 @@ class StockSitesTest(unittest.TestCase):
             s.C40_FRACTION_VA, s.C140_FRACTION_VA,
             s.SHUTTER_FLOOR_VA, s.AE_DENOM_VA,
             s.EXP_LV_FLOOR_VA, s.EXP_HS_FLOOR_VA,
+            s.EXP_PA_CLAMP1_VA, s.EXP_PA_CLAMP2_VA, s.EXP_PA_FLOOR_VA,
             *calls,
         ]
         self.assertEqual(len(set(all_sites)), len(all_sites))

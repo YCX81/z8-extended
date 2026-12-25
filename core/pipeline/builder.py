@@ -2118,6 +2118,7 @@ SECTIONS {{
             'z8_hs_rate_c40_fraction', 'z8_hs_rate_c140_fraction', 'z8_hs_rate_post_limit_entry',
             'z8_hs_rate_shutter_floor', 'z8_hs_rate_ae_denom_entry',
             'z8_hs_rate_exp_lv_floor', 'z8_hs_rate_exp_hs_floor',
+            'z8_hs_rate_exp_pa_clamp1', 'z8_hs_rate_exp_pa_clamp2', 'z8_hs_rate_exp_pa_floor_entry',
             'z8_hs_rate_hw_apply', 'z8_hs_rate_engaged', 'z8_hs_rate_frame_engaged',
         })
     defined_g = {
@@ -2484,6 +2485,9 @@ SECTIONS {
                 (hs_sites.AE_DENOM_VA, hs_sites.AE_DENOM_STOCK.hex(), 'z8_hs_rate_ae_denom_entry', False),
                 (hs_sites.EXP_LV_FLOOR_VA, hs_sites.EXP_LV_FLOOR_STOCK.hex(), 'z8_hs_rate_exp_lv_floor', False),
                 (hs_sites.EXP_HS_FLOOR_VA, hs_sites.EXP_HS_FLOOR_STOCK.hex(), 'z8_hs_rate_exp_hs_floor', False),
+                (hs_sites.EXP_PA_CLAMP1_VA, hs_sites.EXP_PA_CLAMP1_STOCK.hex(), 'z8_hs_rate_exp_pa_clamp1', False),
+                (hs_sites.EXP_PA_CLAMP2_VA, hs_sites.EXP_PA_CLAMP2_STOCK.hex(), 'z8_hs_rate_exp_pa_clamp2', False),
+                (hs_sites.EXP_PA_FLOOR_VA, hs_sites.EXP_PA_FLOOR_STOCK.hex(), 'z8_hs_rate_exp_pa_floor_entry', False),
                 *[
                     (va, struct.pack('<I', word).hex(), 'z8_hs_rate_post_limit_entry', True)
                     for va, word in hs_sites.POST_LIMIT_CALLS

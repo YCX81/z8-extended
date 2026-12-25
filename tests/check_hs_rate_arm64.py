@@ -77,6 +77,14 @@ z8_hs_rate_exp_lv_tv192:
     .globl z8_hs_rate_exp_hs_tv192
 z8_hs_rate_exp_hs_tv192:
     b       z8_hs_rate_c40_num
+
+    .globl z8_hs_rate_exp_pa_clamp
+z8_hs_rate_exp_pa_clamp:
+    b       z8_hs_rate_c40_num
+
+    .globl z8_hs_rate_exp_pa_floor
+z8_hs_rate_exp_pa_floor:
+    b       z8_hs_rate_c40_num
 """
 
 
@@ -119,11 +127,14 @@ def check(args):
     resume_ae = sites.AE_DENOM_RESUME
     resume_lv = sites.EXP_LV_FLOOR_RESUME
     resume_hs = sites.EXP_HS_FLOOR_RESUME
+    resume_pa1 = sites.EXP_PA_CLAMP1_RESUME
+    resume_pa2 = sites.EXP_PA_CLAMP2_RESUME
+    resume_pa3 = sites.EXP_PA_FLOOR_RESUME
     code, sym = build(args, Path(tempfile.mkdtemp(prefix='hs-rate-arm64-')))
     cpu = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
     cpu.mem_map(CODE, 0x1000)
     cpu.mem_write(CODE, code)
-    for page in sorted({a & ~0xFFF for a in (resume, resume_c140, resume_floor, resume_ae, resume_lv, resume_hs, RET_TO)}):
+    for page in sorted({a & ~0xFFF for a in (resume, resume_c140, resume_floor, resume_ae, resume_lv, resume_hs, resume_pa1, resume_pa2, resume_pa3, RET_TO)}):
         cpu.mem_map(page, 0x1000)
     cpu.mem_map(STACK, 0x10000)
     cpu.mem_map(DATA, 0x1000)
@@ -131,7 +142,7 @@ def check(args):
     def stop(uc, pc, size, data):
         uc.emu_stop()
 
-    for at in (resume, resume_c140, resume_floor, resume_ae, resume_lv, resume_hs, RET_TO):
+    for at in (resume, resume_c140, resume_floor, resume_ae, resume_lv, resume_hs, resume_pa1, resume_pa2, resume_pa3, RET_TO):
         cpu.hook_add(UC_HOOK_CODE, stop, begin=at, end=at)
     # (sp, x0, x1) at each entry of the callee: the frame the trampoline took and the words it passed.
     at_callee = []
@@ -269,7 +280,50 @@ def check(args):
         kept(regs_in, (*range(0, 16), 17, 18))
         assert len(at_callee) == want_calls
 
-    print('PASS: all 7 hs-rate trampolines keep caller registers and NZCV')
+    # 7. z8_hs_rate_exp_pa_clamp1: clamps [x19, #0x2f0] from w8 and resumes at 0x40D77180.
+    cpu.mem_write(DATA + 0x2f0, struct.pack('<I', 0x480))
+    cpu.mem_write(CELL, struct.pack('<I', 0x580))
+    regs_in = {i: 0x6000 + i for i in range(29)}
+    regs_in[8] = 0x480
+    regs_in[19] = DATA
+    write(regs_in, RET_TO)
+    at_callee.clear()
+    cpu.emu_start(sym['z8_hs_rate_exp_pa_clamp1'], resume_pa1, count=1000)
+    assert cpu.reg_read(PC) == resume_pa1 and cpu.reg_read(SP) == SP0 and cpu.reg_read(X[30]) == RET_TO
+    assert struct.unpack('<I', cpu.mem_read(DATA + 0x2f0, 4))[0] == 0x580
+    kept(regs_in, (*range(0, 16), 17, 18, 19))
+    assert at_callee == [(SP0 - 160, 0x480, regs_in[1])], at_callee
+
+    # 8. z8_hs_rate_exp_pa_clamp2: clamps [x20, #0x244] from w8 and resumes at 0x40D79A28.
+    cpu.mem_write(DATA + 0x244, struct.pack('<I', 0x480))
+    cpu.mem_write(CELL, struct.pack('<I', 0x580))
+    regs_in = {i: 0x7000 + i for i in range(29)}
+    regs_in[8] = 0x480
+    regs_in[20] = DATA
+    write(regs_in, RET_TO)
+    at_callee.clear()
+    cpu.emu_start(sym['z8_hs_rate_exp_pa_clamp2'], resume_pa2, count=1000)
+    assert cpu.reg_read(PC) == resume_pa2 and cpu.reg_read(SP) == SP0 and cpu.reg_read(X[30]) == RET_TO
+    assert struct.unpack('<I', cpu.mem_read(DATA + 0x244, 4))[0] == 0x580
+    kept(regs_in, (*range(0, 16), 17, 18, 20))
+    assert at_callee == [(SP0 - 160, 0x480, regs_in[1])], at_callee
+
+    # 9. z8_hs_rate_exp_pa_floor_entry: table load for w8!=3, calls exp_pa_floor for w8==3 (C120).
+    cpu.mem_write(DATA, struct.pack('<4I', 0x480, 0x480, 0x480, 0x52D))
+    for idx, cell_v, want23, want_calls in ((0, 0x580, 0x480, 0), (1, 0x580, 0x480, 0), (3, 0x580, 0x580, 1), (3, 0x52D, 0x52D, 1)):
+        cpu.mem_write(CELL, struct.pack('<I', cell_v))
+        regs_in = {i: 0x8000 + i for i in range(29)}
+        regs_in[8] = idx
+        regs_in[9] = DATA
+        write(regs_in, RET_TO)
+        at_callee.clear()
+        cpu.emu_start(sym['z8_hs_rate_exp_pa_floor_entry'], resume_pa3, count=1000)
+        assert cpu.reg_read(PC) == resume_pa3 and cpu.reg_read(SP) == SP0 and cpu.reg_read(X[30]) == RET_TO
+        assert cpu.reg_read(X[23]) == want23
+        kept(regs_in, (*range(0, 16), 17, 18))
+        assert len(at_callee) == want_calls
+
+    print('PASS: all 10 hs-rate trampolines keep caller registers and NZCV')
 
 
 if __name__ == '__main__':

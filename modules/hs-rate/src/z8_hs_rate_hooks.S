@@ -232,3 +232,102 @@ z8_hs_rate_exp_hs_floor:
     movk    x16, #0x40d8, lsl #16   /* 0x40D849F8: ldr x8, [x23] */
     br      x16
 .size z8_hs_rate_exp_hs_floor, . - z8_hs_rate_exp_hs_floor
+
+.global z8_hs_rate_exp_pa_clamp1
+.type z8_hs_rate_exp_pa_clamp1, %function
+z8_hs_rate_exp_pa_clamp1:
+    /* Replaces 0x40D77170..0x40D7717C (P/A C120 clamp of [x19, #0x2f0]). */
+    stp     x0, x1, [sp, #-160]!
+    stp     x2, x3, [sp, #16]
+    stp     x4, x5, [sp, #32]
+    stp     x6, x7, [sp, #48]
+    stp     x8, x9, [sp, #64]
+    stp     x10, x11, [sp, #80]
+    stp     x12, x13, [sp, #96]
+    stp     x14, x15, [sp, #112]
+    stp     x17, x18, [sp, #128]
+    str     x30, [sp, #144]
+    mov     w0, w8
+    bl      z8_hs_rate_exp_pa_clamp
+    str     w0, [x19, #0x2f0]
+    ldr     x30, [sp, #144]
+    ldp     x17, x18, [sp, #128]
+    ldp     x14, x15, [sp, #112]
+    ldp     x12, x13, [sp, #96]
+    ldp     x10, x11, [sp, #80]
+    ldp     x8, x9, [sp, #64]
+    ldp     x6, x7, [sp, #48]
+    ldp     x4, x5, [sp, #32]
+    ldp     x2, x3, [sp, #16]
+    ldp     x0, x1, [sp], #160
+    movz    x16, #0x7180
+    movk    x16, #0x40d7, lsl #16   /* 0x40D77180: ldr w22, [x19, #0x344] */
+    br      x16
+.size z8_hs_rate_exp_pa_clamp1, . - z8_hs_rate_exp_pa_clamp1
+
+.global z8_hs_rate_exp_pa_clamp2
+.type z8_hs_rate_exp_pa_clamp2, %function
+z8_hs_rate_exp_pa_clamp2:
+    /* Replaces 0x40D79A18..0x40D79A24 (P/A C120 clamp of [x20, #0x244]). */
+    stp     x0, x1, [sp, #-160]!
+    stp     x2, x3, [sp, #16]
+    stp     x4, x5, [sp, #32]
+    stp     x6, x7, [sp, #48]
+    stp     x8, x9, [sp, #64]
+    stp     x10, x11, [sp, #80]
+    stp     x12, x13, [sp, #96]
+    stp     x14, x15, [sp, #112]
+    stp     x17, x18, [sp, #128]
+    str     x30, [sp, #144]
+    mov     w0, w8
+    bl      z8_hs_rate_exp_pa_clamp
+    str     w0, [x20, #0x244]
+    ldr     x30, [sp, #144]
+    ldp     x17, x18, [sp, #128]
+    ldp     x14, x15, [sp, #112]
+    ldp     x12, x13, [sp, #96]
+    ldp     x10, x11, [sp, #80]
+    ldp     x8, x9, [sp, #64]
+    ldp     x6, x7, [sp, #48]
+    ldp     x4, x5, [sp, #32]
+    ldp     x2, x3, [sp, #16]
+    ldp     x0, x1, [sp], #160
+    movz    x16, #0x9a28
+    movk    x16, #0x40d7, lsl #16   /* 0x40D79A28: ldr x8, [x23] */
+    br      x16
+.size z8_hs_rate_exp_pa_clamp2, . - z8_hs_rate_exp_pa_clamp2
+
+.global z8_hs_rate_exp_pa_floor_entry
+.type z8_hs_rate_exp_pa_floor_entry, %function
+z8_hs_rate_exp_pa_floor_entry:
+    /* Replaces 0x40D78278 (ldr w23, [x9, w8, sxtw #2]) reading 0xA029E6AE0.
+     * w8 == 3 is C120; override w23 with z8_hs_rate_exp_pa_floor(). */
+    ldr     w23, [x9, w8, sxtw #2]
+    cmp     w8, #3
+    b.ne    1f
+    stp     x0, x1, [sp, #-160]!
+    stp     x2, x3, [sp, #16]
+    stp     x4, x5, [sp, #32]
+    stp     x6, x7, [sp, #48]
+    stp     x8, x9, [sp, #64]
+    stp     x10, x11, [sp, #80]
+    stp     x12, x13, [sp, #96]
+    stp     x14, x15, [sp, #112]
+    stp     x17, x18, [sp, #128]
+    str     x30, [sp, #144]
+    bl      z8_hs_rate_exp_pa_floor
+    mov     w23, w0
+    ldr     x30, [sp, #144]
+    ldp     x17, x18, [sp, #128]
+    ldp     x14, x15, [sp, #112]
+    ldp     x12, x13, [sp, #96]
+    ldp     x10, x11, [sp, #80]
+    ldp     x8, x9, [sp, #64]
+    ldp     x6, x7, [sp, #48]
+    ldp     x4, x5, [sp, #32]
+    ldp     x2, x3, [sp, #16]
+    ldp     x0, x1, [sp], #160
+1:  movz    x16, #0x827c
+    movk    x16, #0x40d7, lsl #16   /* 0x40D7827C: ldrb w8, [x19, #0x3f5] */
+    br      x16
+.size z8_hs_rate_exp_pa_floor_entry, . - z8_hs_rate_exp_pa_floor_entry

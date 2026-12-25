@@ -60,6 +60,16 @@ int32_t z8_hs_rate_exp_hs_tv192(int32_t stock_tv192)
     return stock_tv192;
 }
 
+int32_t z8_hs_rate_exp_pa_floor(void)
+{
+    return Z8_HS_RATE_TV192_PA_STOCK;
+}
+
+int32_t z8_hs_rate_exp_pa_clamp(int32_t tv192)
+{
+    return (tv192 < Z8_HS_RATE_TV192_PA_STOCK) ? Z8_HS_RATE_TV192_PA_STOCK : tv192;
+}
+
 volatile Z8HsRateState *z8_hs_rate_state(void)
 {
     return NULL;

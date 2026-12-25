@@ -671,12 +671,17 @@ static void run_runtime_tests(void)
     host_ev_step = Z8_HS_RATE_EV_STEP_1_3;
     assert(z8_hs_rate_exp_lv_tv192(0x52E) == 0x580);
     assert(z8_hs_rate_exp_hs_tv192(0x52E) == 0x580);
+    assert(z8_hs_rate_exp_pa_floor() == 0x580);
+    assert(z8_hs_rate_exp_pa_clamp(0x480) == 0x580);
+    assert(z8_hs_rate_exp_pa_clamp(0x600) == 0x600);
     host_ev_step = Z8_HS_RATE_EV_STEP_1_2;
     assert(z8_hs_rate_exp_lv_tv192(0x52E) == 0x5A0);
     assert(z8_hs_rate_exp_hs_tv192(0x52E) == 0x5A0);
+    assert(z8_hs_rate_exp_pa_floor() == 0x5A0);
     host_ev_step = Z8_HS_RATE_EV_STEP_1_0;
     assert(z8_hs_rate_exp_lv_tv192(0x52E) == 0x600);
     assert(z8_hs_rate_exp_hs_tv192(0x52E) == 0x600);
+    assert(z8_hs_rate_exp_pa_floor() == 0x600);
     host_ev_step = Z8_HS_RATE_EV_STEP_1_3;
 
     set_inputs(0u, 4u, 4u, 0u);                         /* video mode: untouched */
@@ -692,6 +697,8 @@ static void run_runtime_tests(void)
     assert(z8_hs_rate_ae_denom(1u, 120u) == 120u);
     assert(z8_hs_rate_exp_lv_tv192(0x52E) == 0x52E);
     assert(z8_hs_rate_exp_hs_tv192(0x52E) == 0x52E);
+    assert(z8_hs_rate_exp_pa_floor() == Z8_HS_RATE_TV192_PA_STOCK);
+    assert(z8_hs_rate_exp_pa_clamp(0x480) == Z8_HS_RATE_TV192_PA_STOCK);
     printf("PASS: test_runtime_shutter_floor_and_ae_denom\n");
 }
 

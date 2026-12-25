@@ -25,6 +25,8 @@ int main(void)
     assert(z8_hs_rate_ae_denom(1u, 120u) == 120u);
     assert(z8_hs_rate_exp_lv_tv192(0x52E) == 0x52E);
     assert(z8_hs_rate_exp_hs_tv192(0x52E) == 0x52E);
+    assert(z8_hs_rate_exp_pa_floor() == Z8_HS_RATE_TV192_PA_STOCK);
+    assert(z8_hs_rate_exp_pa_clamp(0x480) == Z8_HS_RATE_TV192_PA_STOCK);
     assert(z8_hs_rate_state() == NULL);
 
     z8_hs_rate_hw_apply(1u, 1u);
