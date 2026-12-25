@@ -2485,6 +2485,7 @@ SECTIONS {
                 (hs_sites.AE_DENOM_VA, hs_sites.AE_DENOM_STOCK.hex(), 'z8_hs_rate_ae_denom_entry', False),
                 (hs_sites.EXP_LV_FLOOR_VA, hs_sites.EXP_LV_FLOOR_STOCK.hex(), 'z8_hs_rate_exp_lv_floor', False),
                 (hs_sites.EXP_HS_FLOOR_VA, hs_sites.EXP_HS_FLOOR_STOCK.hex(), 'z8_hs_rate_exp_hs_floor', False),
+                (hs_sites.EXP_LV_TV_VA, hs_sites.EXP_LV_TV_STOCK.hex(), 'z8_hs_rate_exp_lv_tv_entry', False),
                 (hs_sites.EXP_PA_CLAMP1_VA, hs_sites.EXP_PA_CLAMP1_STOCK.hex(), 'z8_hs_rate_exp_pa_clamp1', False),
                 (hs_sites.EXP_PA_CLAMP2_VA, hs_sites.EXP_PA_CLAMP2_STOCK.hex(), 'z8_hs_rate_exp_pa_clamp2', False),
                 (hs_sites.EXP_PA_FLOOR_VA, hs_sites.EXP_PA_FLOOR_STOCK.hex(), 'z8_hs_rate_exp_pa_floor_entry', False),

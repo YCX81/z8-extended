@@ -36,6 +36,9 @@ EXP_LV_FLOOR_RESUME = 0x40D830A0
 EXP_HS_FLOOR_VA = 0x40D849EC
 EXP_HS_FLOOR_WORD = 0xB868D935              # ldr w21, [x9, w8, sxtw #2]
 EXP_HS_FLOOR_RESUME = 0x40D849F8
+EXP_LV_TV_VA = 0x40D83CBC
+EXP_LV_TV_WORD = 0x786DD960                 # ldrh w0, [x11, w13, sxtw #1]
+EXP_LV_TV_RESUME = 0x40D83CC0
 EXP_PA_CLAMP1_VA = 0x40D77170
 EXP_PA_CLAMP1_WORD = 0x7114B11F             # cmp w8, #0x52c
 EXP_PA_CLAMP1_RESUME = 0x40D77180
@@ -154,6 +157,9 @@ class StockSitesTest(unittest.TestCase):
         self.assertEqual(s.EXP_HS_FLOOR_VA, EXP_HS_FLOOR_VA)
         self.assertEqual(s.EXP_HS_FLOOR_STOCK, struct.pack('<I', EXP_HS_FLOOR_WORD))
         self.assertEqual(s.EXP_HS_FLOOR_RESUME, EXP_HS_FLOOR_RESUME)
+        self.assertEqual(s.EXP_LV_TV_VA, EXP_LV_TV_VA)
+        self.assertEqual(s.EXP_LV_TV_STOCK, struct.pack('<I', EXP_LV_TV_WORD))
+        self.assertEqual(s.EXP_LV_TV_RESUME, EXP_LV_TV_RESUME)
 
     def test_exposure_engine_pa_0x52d_floor_sites(self):
         s = self.sites
@@ -175,7 +181,7 @@ class StockSitesTest(unittest.TestCase):
         all_sites = [
             s.C40_FRACTION_VA, s.C140_FRACTION_VA,
             s.SHUTTER_FLOOR_VA, s.AE_DENOM_VA,
-            s.EXP_LV_FLOOR_VA, s.EXP_HS_FLOOR_VA,
+            s.EXP_LV_FLOOR_VA, s.EXP_HS_FLOOR_VA, s.EXP_LV_TV_VA,
             s.EXP_PA_CLAMP1_VA, s.EXP_PA_CLAMP2_VA, s.EXP_PA_FLOOR_VA,
             *calls,
         ]

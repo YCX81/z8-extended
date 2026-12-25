@@ -60,6 +60,11 @@ int32_t z8_hs_rate_exp_hs_tv192(int32_t stock_tv192)
     return stock_tv192;
 }
 
+int32_t z8_hs_rate_exp_lv_tv_clamp(int32_t stock_tv192)
+{
+    return stock_tv192;
+}
+
 int32_t z8_hs_rate_exp_pa_floor(void)
 {
     return Z8_HS_RATE_TV192_PA_STOCK;

@@ -233,6 +233,38 @@ z8_hs_rate_exp_hs_floor:
     br      x16
 .size z8_hs_rate_exp_hs_floor, . - z8_hs_rate_exp_hs_floor
 
+.global z8_hs_rate_exp_lv_tv_entry
+.type z8_hs_rate_exp_lv_tv_entry, %function
+z8_hs_rate_exp_lv_tv_entry:
+    /* Replaces 0x40D83CBC (ldrh w0, [x11, w13, sxtw #1]) at the leaf return of
+     * 0x40D83A90 (P/A liveview program-line TV lookup). Clamps w0 up to the
+     * C140 Tv*192 floor while C140 is armed in photo C120, then resumes at
+     * 0x40D83CC0 (ret). Preserves x1..x15, x17, x18, x30. */
+    ldrh    w0, [x11, w13, sxtw #1]
+    stp     x1, x2, [sp, #-144]!
+    stp     x3, x4, [sp, #16]
+    stp     x5, x6, [sp, #32]
+    stp     x7, x8, [sp, #48]
+    stp     x9, x10, [sp, #64]
+    stp     x11, x12, [sp, #80]
+    stp     x13, x14, [sp, #96]
+    stp     x15, x17, [sp, #112]
+    stp     x18, x30, [sp, #128]
+    bl      z8_hs_rate_exp_lv_tv_clamp
+    ldp     x18, x30, [sp, #128]
+    ldp     x15, x17, [sp, #112]
+    ldp     x13, x14, [sp, #96]
+    ldp     x11, x12, [sp, #80]
+    ldp     x9, x10, [sp, #64]
+    ldp     x7, x8, [sp, #48]
+    ldp     x5, x6, [sp, #32]
+    ldp     x3, x4, [sp, #16]
+    ldp     x1, x2, [sp], #144
+    movz    x16, #0x3cc0
+    movk    x16, #0x40d8, lsl #16   /* 0x40D83CC0: ret */
+    br      x16
+.size z8_hs_rate_exp_lv_tv_entry, . - z8_hs_rate_exp_lv_tv_entry
+
 .global z8_hs_rate_exp_pa_clamp1
 .type z8_hs_rate_exp_pa_clamp1, %function
 z8_hs_rate_exp_pa_clamp1:

@@ -156,6 +156,7 @@ uint32_t z8_hs_rate_ae_denom(uint32_t hs_idx, uint32_t stock_denom);
  * while C140 is armed in photo mode, else returns stock_tv192 unchanged. */
 int32_t z8_hs_rate_exp_lv_tv192(int32_t stock_tv192);
 int32_t z8_hs_rate_exp_hs_tv192(int32_t stock_tv192);
+int32_t z8_hs_rate_exp_lv_tv_clamp(int32_t stock_tv192);
 
 /* P/A auto-exposure C120 shutter floor & clamp in Tv * 192 units
  * (0x40D77170, 0x40D79A18, 0x40D78278): raises stock 0x52D (1/120 s) to

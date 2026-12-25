@@ -48,6 +48,12 @@ EXP_LV_FLOOR_RESUME = 0x40D830A0
 EXP_HS_FLOOR_VA = 0x40D849EC
 EXP_HS_FLOOR_STOCK = struct.pack('<I', 0xB868D935)
 EXP_HS_FLOOR_RESUME = 0x40D849F8
+# P/A liveview program-line TV lookup (0x40D83A90, leaf return at 0x40D83CBC:
+# `ldrh w0, [x11, w13, sxtw #1]; ret`). In C120 row 6 starts at 0x52E (1/120 s)
+# and 0x540 (1/125 s); clamp w0 up to 1/160..1/250 while C140 is armed.
+EXP_LV_TV_VA = 0x40D83CBC
+EXP_LV_TV_STOCK = struct.pack('<I', 0x786DD960)
+EXP_LV_TV_RESUME = 0x40D83CC0
 
 # P/A auto-exposure C120 shutter floors in Tv * 192 units (stock 0x52D = 1/120 s).
 # E1 (0x40D77170) clamps [x19, #0x2f0]; E2 (0x40D79A18) clamps [x20, #0x244];
