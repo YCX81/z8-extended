@@ -728,4 +728,21 @@ echo "Host ASan+UBSan: modules/hs-rate zero-overhead stub for builds without --w
   -o "$TMPDIR_TESTS/test_hs_rate_stub_host"
 "$TMPDIR_TESTS/test_hs_rate_stub_host"
 
-echo "ALL 24 HOST C11 ASAN+UBSAN+TSAN TESTS (BASE + LAYER0 + BIRD-AF + HS-RATE + J10 + SERIES 41 TRACKS 1..5 + K1 MENU + K8 B1/L4 + C64 DEL/HIDE20 + XM6 C2 RUNTIME) PASSED!"
+echo "Host ASan+UBSan: HSRATE0/1.CFG persistence codec (ext_cfg.c)"
+"$CC" "${ASAN_FLAGS[@]}" ${DARWIN_SEC_FLAG[@]+"${DARWIN_SEC_FLAG[@]}"} -DV71R7_HOST_TEST=1 \
+  -I"$ROOT/core/include" \
+  -I"$ROOT/core/display/include" \
+  -I"$ROOT/core/layer0" \
+  -I"$ROOT/core/runtime/ext_menu" \
+  -I"$ROOT/modules/c64-slots/src" \
+  -I"$ROOT/modules/sq-video/src" \
+  -I"$ROOT/modules/filmsim-hdf/src/include" \
+  -I"$ROOT/modules/live-photo/src/ui" \
+  -I"$ROOT/modules/face-priority/include" \
+  -I"$ROOT/modules/face-priority/ui" \
+  "$ROOT/tests/test_hs_rate_cfg_host.c" \
+  "$ROOT/core/runtime/ext_menu/ext_cfg.c" \
+  -o "$TMPDIR_TESTS/test_hs_rate_cfg_host"
+"$TMPDIR_TESTS/test_hs_rate_cfg_host"
+
+echo "ALL 25 HOST C11 ASAN+UBSAN+TSAN TESTS (BASE + LAYER0 + BIRD-AF + HS-RATE + J10 + SERIES 41 TRACKS 1..5 + K1 MENU + K8 B1/L4 + C64 DEL/HIDE20 + XM6 C2 RUNTIME) PASSED!"
