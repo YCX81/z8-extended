@@ -1,0 +1,267 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/*
+ * The EL1 glue of the C30 40 fps option. It reads the stock words of the
+ * gate, it finds the state block, and it hands the pure rules of
+ * z8_hs_rate.c what they need. The hooks run in stock threads, so every
+ * write to the block is atomic and nothing locks.
+ */
+#include <stddef.h>
+#include <stdint.h>
+
+#include "z8_hs_rate_abi.h"
+#ifndef V71R7_HOST_TEST
+#include "z8_nf_shared.h"
+#endif
+
+/* Stock words of C 3.11. */
+#define Z8_HS_RATE_PHOTO_VA       UINT64_C(0xA03D74254)   /* 1 in photo mode */
+#define Z8_HS_RATE_REL_MODE_VA    UINT64_C(0xA03D7C7A4)   /* the release dial: 3 is C30, 4 is C120 */
+#define Z8_HS_RATE_HSFC_MODE_VA   UINT64_C(0xA03BC6BC8)   /* high-speed frame capture: 3 is C30, 4 is C120 */
+#define Z8_HS_RATE_DS_218C_VA     UINT64_C(0xA03D7C79C)   /* must be 0 */
+#define Z8_HS_RATE_POST_LIMIT_VA  UINT64_C(0x40F96584)    /* the stock post-release count */
+
+/* The rate query that carries the C30 rate. */
+#define Z8_HS_RATE_C40_KIND       2u
+#define Z8_HS_RATE_C40_IDX        4u
+
+#define Z8_HS_RATE_MODE_C30       3u
+#define Z8_HS_RATE_MODE_C120      4u
+
+/* DRAM, and the three steps on the path to the release mode of a frame. */
+#define Z8_HS_RATE_DRAM_LO        UINT64_C(0xA00000000)
+#define Z8_HS_RATE_DRAM_HI        UINT64_C(0xA40000000)
+#define Z8_HS_RATE_CTX_OUTER      0x18u     /* develop step context -> R */
+#define Z8_HS_RATE_OUTER_META     0x790u    /* R -> frame metadata M */
+#define Z8_HS_RATE_META_MODE      0x24A0u   /* M -> the release mode the frame was shot in */
+
+#define Z8_HS_RATE_SETTING_WORDS  (0x40u / 4u)
+#define Z8_HS_RATE_STATE_WORDS    (Z8_HS_RATE_STATE_BYTES / 4u)
+
+static uint32_t read_u32(uint64_t va)
+{
+    return *(const volatile uint32_t *)(uintptr_t)va;
+}
+
+static uint64_t read_u64(uint64_t va)
+{
+    return *(const volatile uint64_t *)(uintptr_t)va;
+}
+
+
+#ifdef V71R7_HOST_TEST
+/* The host test supplies the stock words, the block and the stock count. */
+Z8HsRateInputs z8_hs_rate_inputs(void);
+uint32_t z8_hs_rate_stock_post_limit(uint32_t option);
+extern Z8HsRateState z8_hs_rate_host_state;
+extern uint64_t z8_hs_rate_host_dram[2];   /* lo and hi of the window the test names */
+
+volatile Z8HsRateState *z8_hs_rate_state(void)
+{
+    return &z8_hs_rate_host_state;
+}
+
+static uint32_t counter_low(void)
+{
+    return 0u;
+}
+
+static int in_dram(uint64_t va)
+{
+    return va >= z8_hs_rate_host_dram[0] && va < z8_hs_rate_host_dram[1];
+}
+#else
+volatile Z8HsRateState *z8_hs_rate_state(void)
+{
+#ifdef Z8_NF_HS_RATE_STATE_VA
+    return (volatile Z8HsRateState *)(uintptr_t)Z8_NF_HS_RATE_STATE_VA;
+#else
+    /* The fixed address waits for its confirmation upstream
+     * (YCX81/z8-extended, issue 9). Until then every entry point sees no
+     * block, and the module leaves the stock rates alone. */
+    return NULL;
+#endif
+}
+
+static Z8HsRateInputs z8_hs_rate_inputs(void)
+{
+    Z8HsRateInputs in;
+
+    in.photo = read_u32(Z8_HS_RATE_PHOTO_VA);
+    in.rel_mode = read_u32(Z8_HS_RATE_REL_MODE_VA);
+    in.hsfc_mode = read_u32(Z8_HS_RATE_HSFC_MODE_VA);
+    in.ds_218c = read_u32(Z8_HS_RATE_DS_218C_VA);
+    return in;
+}
+
+static uint32_t z8_hs_rate_stock_post_limit(uint32_t option)
+{
+    return ((uint32_t (*)(uint32_t))(uintptr_t)Z8_HS_RATE_POST_LIMIT_VA)(option);
+}
+
+/* The low word of the system counter. */
+static uint32_t counter_low(void)
+{
+    uint64_t v;
+
+    __asm__ volatile("isb; mrs %0, cntvct_el0" : "=r"(v) :: "memory");
+    return (uint32_t)v;
+}
+
+static int in_dram(uint64_t va)
+{
+    return va >= Z8_HS_RATE_DRAM_LO && va < Z8_HS_RATE_DRAM_HI;
+}
+#endif
+
+/* A copy of the settings of a valid block. 0 when there is none, which also
+ * covers the zero block of the safe bypass. */
+static int load_settings(Z8HsRateState *copy)
+{
+    volatile Z8HsRateState *st = z8_hs_rate_state();
+    const volatile uint32_t *src;
+    uint32_t *dst;
+    uint32_t i;
+
+    if (st == NULL || __atomic_load_n(&st->magic, __ATOMIC_ACQUIRE) != Z8_HS_RATE_MAGIC)
+        return 0;
+    src = (const volatile uint32_t *)st;
+    dst = (uint32_t *)copy;
+    for (i = 0u; i < Z8_HS_RATE_SETTING_WORDS; i++)
+        dst[i] = __atomic_load_n(&src[i], __ATOMIC_ACQUIRE);
+    return z8_hs_rate_state_valid(copy);
+}
+
+/* One more count in a word that stock threads can touch at the same time.
+ * The count saturates; it never wraps. */
+static uint32_t count_up(volatile uint32_t *counter)
+{
+    uint32_t cur = __atomic_load_n(counter, __ATOMIC_RELAXED);
+    uint32_t next;
+
+    for (;;) {
+        next = cur;
+        (void)z8_hs_rate_bump(&next);
+        if (next == cur)
+            return cur;
+        if (__atomic_compare_exchange_n(counter, &cur, next, 0,
+                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+            return next;
+    }
+}
+
+int z8_hs_rate_engaged(void)
+{
+    Z8HsRateState cur;
+    Z8HsRateInputs in;
+
+    if (!load_settings(&cur))
+        return 0;
+    in = z8_hs_rate_inputs();
+    return z8_hs_rate_num(&cur, &in, 0) != 0u || z8_hs_rate_num(&cur, &in, 1) != 0u;
+}
+
+int z8_hs_rate_frame_engaged(uint64_t step_ctx)
+{
+    Z8HsRateState cur;
+    uint64_t outer, meta;
+    uint32_t mode;
+
+    if (!in_dram(step_ctx))
+        return 0;
+    outer = read_u64(step_ctx + Z8_HS_RATE_CTX_OUTER);
+    if (!in_dram(outer))
+        return 0;
+    meta = read_u64(outer + Z8_HS_RATE_OUTER_META);
+    if (!in_dram(meta))
+        return 0;
+    mode = read_u32(meta + Z8_HS_RATE_META_MODE);
+    if (!load_settings(&cur))
+        return 0;
+    if (mode == Z8_HS_RATE_MODE_C30)
+        return cur.c40_on == 1u;
+    if (mode == Z8_HS_RATE_MODE_C120)
+        return cur.c140_on == 1u;
+    return 0;
+}
+
+uint32_t z8_hs_rate_c40_num(uint32_t kind, uint32_t idx)
+{
+    volatile Z8HsRateState *st = z8_hs_rate_state();
+    Z8HsRateState cur;
+    Z8HsRateInputs in;
+    uint32_t num;
+
+    if (st == NULL || kind != Z8_HS_RATE_C40_KIND || idx != Z8_HS_RATE_C40_IDX)
+        return 0u;
+    if (!load_settings(&cur))
+        return 0u;
+    (void)count_up(&st->c40_queries);
+    in = z8_hs_rate_inputs();
+    num = z8_hs_rate_num(&cur, &in, 0);
+    if (num != 0u) {
+        (void)count_up(&st->c40_overrides);
+        __atomic_store_n(&st->last_override_tick, counter_low(), __ATOMIC_RELAXED);
+    } else {
+        (void)count_up(&st->c40_gate_misses);
+    }
+    return num;
+}
+
+uint32_t z8_hs_rate_post_limit(uint32_t option)
+{
+    volatile Z8HsRateState *st = z8_hs_rate_state();
+    Z8HsRateState cur;
+    Z8HsRateInputs in;
+    uint32_t count = 0u;
+
+    if (st != NULL && load_settings(&cur)) {
+        in = z8_hs_rate_inputs();
+        count = z8_hs_rate_post_count(&cur, &in, 0, option);
+        if (count != 0u)
+            (void)count_up(&st->post_redirects);
+    }
+    if (count == 0u)
+        return z8_hs_rate_stock_post_limit(option);
+    return count;
+}
+
+void z8_hs_rate_hw_apply(uint32_t c30_rate, uint32_t c120_rate)
+{
+    volatile Z8HsRateState *st = z8_hs_rate_state();
+    volatile uint32_t *words;
+    const uint32_t *settings;
+    Z8HsRateState next;
+    uint32_t was_valid, i;
+
+    if (st == NULL)
+        return;
+    was_valid = __atomic_load_n(&st->magic, __ATOMIC_ACQUIRE) == Z8_HS_RATE_MAGIC &&
+                __atomic_load_n(&st->version, __ATOMIC_ACQUIRE) == Z8_HS_RATE_VERSION;
+    /* 1. A block without its magic is ignored, whatever else it holds. */
+    words = (volatile uint32_t *)st;
+    __atomic_store_n(&st->magic, 0u, __ATOMIC_RELEASE);
+    if (c30_rate != 1u && c120_rate != 1u) {
+        /* Both off, which is also the safe bypass: the whole block is zero.
+         * The menu side applies the defaults at power-on, so this also
+         * clears the counters once per boot. */
+        for (i = 1u; i < Z8_HS_RATE_STATE_WORDS; i++)
+            __atomic_store_n(&words[i], 0u, __ATOMIC_RELAXED);
+        __atomic_thread_fence(__ATOMIC_RELEASE);
+        return;
+    }
+    /* 2. The settings, off to the side: the numerators at their defaults. */
+    z8_hs_rate_state_init(&next);
+    next.c40_on = (c30_rate == 1u) ? 1u : 0u;
+    next.c140_on = (c120_rate == 1u) ? 1u : 0u;
+    settings = (const uint32_t *)&next;
+    for (i = 1u; i < Z8_HS_RATE_SETTING_WORDS; i++)
+        __atomic_store_n(&words[i], settings[i], __ATOMIC_RELAXED);
+    if (!was_valid) {
+        /* Nothing valid was there: the counters start at zero. */
+        for (i = Z8_HS_RATE_SETTING_WORDS; i < Z8_HS_RATE_STATE_WORDS; i++)
+            __atomic_store_n(&words[i], 0u, __ATOMIC_RELAXED);
+    }
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    /* 3. Publish. The magic comes last. */
+    __atomic_store_n(&st->magic, Z8_HS_RATE_MAGIC, __ATOMIC_RELEASE);
+}

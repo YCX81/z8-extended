@@ -1,0 +1,44 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/*
+ * Zero-overhead stub of modules/hs-rate, linked in every build without
+ * --with-nfp. The stock 30 and 120 fps stand: the rate sites and the six
+ * post-release calls stay stock, and nothing reaches the state block.
+ */
+#include <stddef.h>
+
+#include "z8_hs_rate_abi.h"
+
+int z8_hs_rate_engaged(void)
+{
+    return 0;
+}
+
+int z8_hs_rate_frame_engaged(uint64_t step_ctx)
+{
+    (void)step_ctx;
+    return 0;
+}
+
+uint32_t z8_hs_rate_c40_num(uint32_t kind, uint32_t idx)
+{
+    (void)kind;
+    (void)idx;
+    return 0u;
+}
+
+uint32_t z8_hs_rate_post_limit(uint32_t option)
+{
+    (void)option;
+    return 0u;
+}
+
+volatile Z8HsRateState *z8_hs_rate_state(void)
+{
+    return NULL;
+}
+
+void z8_hs_rate_hw_apply(uint32_t c30_rate, uint32_t c120_rate)
+{
+    (void)c30_rate;
+    (void)c120_rate;
+}

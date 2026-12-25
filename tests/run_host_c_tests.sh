@@ -710,12 +710,22 @@ echo "Host ASan+UBSan: modules/bird-af rules, math, focus, motion & fail-closed 
   -o "$TMPDIR_TESTS/test_bird_af_host"
 "$TMPDIR_TESTS/test_bird_af_host"
 
-echo "Host ASan+UBSan: modules/hs-rate state block, rate gate, post-release count and saturating counters (test_hs_rate_host.c)"
-"$CC" -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror \
+echo "Host ASan+UBSan: modules/hs-rate pure rules, EL1 runtime, state block, rate gate and post-release count (test_hs_rate_host.c)"
+"$CC" -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror \
+  -DV71R7_HOST_TEST=1 \
   -I"$ROOT/modules/hs-rate/include" \
   "$ROOT/tests/test_hs_rate_host.c" \
   "$ROOT/modules/hs-rate/src/z8_hs_rate.c" \
+  "$ROOT/modules/hs-rate/src/z8_hs_rate_runtime.c" \
   -o "$TMPDIR_TESTS/test_hs_rate_host"
 "$TMPDIR_TESTS/test_hs_rate_host"
+
+echo "Host ASan+UBSan: modules/hs-rate zero-overhead stub for builds without --with-nfp (test_hs_rate_stub_host.c)"
+"$CC" -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror \
+  -I"$ROOT/modules/hs-rate/include" \
+  "$ROOT/tests/test_hs_rate_stub_host.c" \
+  "$ROOT/modules/hs-rate/stub/z8_hs_rate_stub.c" \
+  -o "$TMPDIR_TESTS/test_hs_rate_stub_host"
+"$TMPDIR_TESTS/test_hs_rate_stub_host"
 
 echo "ALL 24 HOST C11 ASAN+UBSAN+TSAN TESTS (BASE + LAYER0 + BIRD-AF + HS-RATE + J10 + SERIES 41 TRACKS 1..5 + K1 MENU + K8 B1/L4 + C64 DEL/HIDE20 + XM6 C2 RUNTIME) PASSED!"

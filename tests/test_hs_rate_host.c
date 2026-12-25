@@ -255,6 +255,284 @@ static void test_bump_saturates(void)
     assert(z8_hs_rate_bump(&c) == 0xFFFFFFFFu && c == 0xFFFFFFFFu);
 }
 
+
+/* ---- the EL1 runtime (z8_hs_rate_runtime.c) and what it reads ---- */
+
+#ifdef V71R7_HOST_TEST
+
+#include <stdlib.h>
+
+/* The host stands in for the stock words and for the stock function. */
+static Z8HsRateInputs host_inputs;
+Z8HsRateState z8_hs_rate_host_state;
+uint64_t z8_hs_rate_host_dram[2];
+static uint32_t stock_calls;
+
+Z8HsRateInputs z8_hs_rate_inputs(void)
+{
+    return host_inputs;
+}
+
+uint32_t z8_hs_rate_stock_post_limit(uint32_t option)
+{
+    stock_calls++;
+    return 1000u + option;
+}
+
+static void set_inputs(uint32_t photo, uint32_t rel_mode, uint32_t hsfc_mode, uint32_t ds_218c)
+{
+    host_inputs.photo = photo;
+    host_inputs.rel_mode = rel_mode;
+    host_inputs.hsfc_mode = hsfc_mode;
+    host_inputs.ds_218c = ds_218c;
+}
+
+static void cold_block(void)
+{
+    /* DRAM at power-on holds anything. */
+    memset(&z8_hs_rate_host_state, 0xA5, sizeof(z8_hs_rate_host_state));
+}
+
+static uint32_t counter_at(size_t offset)
+{
+    return *(const volatile uint32_t *)((const char *)&z8_hs_rate_host_state + offset);
+}
+
+static void test_hw_apply_publishes_the_settings(void)
+{
+    size_t i;
+
+    cold_block();
+    set_inputs(1u, 3u, 3u, 0u);
+    z8_hs_rate_hw_apply(1u, 0u);
+    assert(z8_hs_rate_state_valid(&z8_hs_rate_host_state));
+    assert(z8_hs_rate_host_state.c40_on == 1u && z8_hs_rate_host_state.c140_on == 0u);
+    assert(z8_hs_rate_host_state.c40_num == 40000u && z8_hs_rate_host_state.c140_num == 140000u);
+    for (i = 0x40u; i < sizeof(z8_hs_rate_host_state); i++)
+        assert(counter_at(i) == 0u);                    /* the counters start at zero at power-on */
+
+    z8_hs_rate_hw_apply(0u, 1u);
+    assert(z8_hs_rate_host_state.c40_on == 0u && z8_hs_rate_host_state.c140_on == 1u);
+    assert(z8_hs_rate_engaged() == 0);                  /* the dial is on C30 */
+
+    /* The counters live through a change of the settings on a valid block. */
+    z8_hs_rate_host_state.c40_queries = 7u;
+    z8_hs_rate_host_state.c40_on = 2u;                  /* a damaged enable word */
+    z8_hs_rate_hw_apply(1u, 0u);
+    assert(z8_hs_rate_host_state.c40_on == 1u && z8_hs_rate_host_state.c140_on == 0u);
+    assert(z8_hs_rate_host_state.c40_queries == 7u);
+    assert(z8_hs_rate_engaged() == 1);
+
+    /* Only 1 switches an option on. 2 leaves both off, so the block is zero. */
+    z8_hs_rate_hw_apply(2u, 2u);
+    for (i = 0u; i < sizeof(z8_hs_rate_host_state); i++)
+        assert(((const unsigned char *)&z8_hs_rate_host_state)[i] == 0u);
+    assert(!z8_hs_rate_state_valid(&z8_hs_rate_host_state));
+
+    /* Both off, which is also the safe bypass: the whole block is zero. */
+    z8_hs_rate_hw_apply(1u, 1u);
+    z8_hs_rate_host_state.c40_queries = 7u;
+    z8_hs_rate_hw_apply(0u, 0u);
+    for (i = 0u; i < sizeof(z8_hs_rate_host_state); i++)
+        assert(((const unsigned char *)&z8_hs_rate_host_state)[i] == 0u);
+    assert(!z8_hs_rate_state_valid(&z8_hs_rate_host_state));
+    assert(z8_hs_rate_engaged() == 0);
+
+    /* On again from the zero block: the counters start at zero. */
+    z8_hs_rate_hw_apply(1u, 0u);
+    assert(z8_hs_rate_state_valid(&z8_hs_rate_host_state));
+    assert(z8_hs_rate_host_state.c40_on == 1u && z8_hs_rate_host_state.c140_on == 0u);
+    assert(z8_hs_rate_host_state.c40_queries == 0u);
+    assert(z8_hs_rate_engaged() == 1);
+}
+
+static void test_engaged_follows_the_gate(void)
+{
+    cold_block();
+    set_inputs(1u, 3u, 3u, 0u);
+    assert(z8_hs_rate_engaged() == 0);                  /* nothing applied yet */
+    z8_hs_rate_hw_apply(1u, 0u);
+    assert(z8_hs_rate_engaged() == 1);
+
+    set_inputs(0u, 3u, 3u, 0u);
+    assert(z8_hs_rate_engaged() == 0);
+    set_inputs(1u, 4u, 4u, 0u);
+    assert(z8_hs_rate_engaged() == 0);                  /* dial on C120, C140 off */
+    set_inputs(1u, 3u, 3u, 1u);
+    assert(z8_hs_rate_engaged() == 0);
+    set_inputs(1u, 3u, 3u, 0u);
+
+    z8_hs_rate_host_state.magic = 0u;                   /* a damaged block never engages */
+    assert(z8_hs_rate_engaged() == 0);
+    z8_hs_rate_host_state.magic = Z8_HS_RATE_MAGIC;
+
+    z8_hs_rate_hw_apply(1u, 1u);
+    assert(z8_hs_rate_engaged() == 1);
+    set_inputs(1u, 4u, 4u, 0u);
+    assert(z8_hs_rate_engaged() == 1);
+    z8_hs_rate_hw_apply(0u, 0u);
+    assert(z8_hs_rate_engaged() == 0);
+}
+
+static void test_c40_num_counts_the_c30_queries(void)
+{
+    cold_block();
+    z8_hs_rate_hw_apply(1u, 0u);
+    set_inputs(1u, 3u, 3u, 0u);
+
+    assert(z8_hs_rate_c40_num(2u, 4u) == 40000u);
+    assert(z8_hs_rate_c40_num(2u, 4u) == 40000u);
+    assert(z8_hs_rate_host_state.c40_queries == 2u);
+    assert(z8_hs_rate_host_state.c40_overrides == 2u);
+    assert(z8_hs_rate_host_state.c40_gate_misses == 0u);
+
+    /* Other kinds and indices are not ours; they are not counted. */
+    assert(z8_hs_rate_c40_num(3u, 4u) == 0u);
+    assert(z8_hs_rate_c40_num(2u, 0u) == 0u);
+    assert(z8_hs_rate_c40_num(0u, 0u) == 0u);
+    assert(z8_hs_rate_host_state.c40_queries == 2u);
+
+    set_inputs(0u, 3u, 3u, 0u);                         /* the gate refuses */
+    assert(z8_hs_rate_c40_num(2u, 4u) == 0u);
+    assert(z8_hs_rate_host_state.c40_queries == 3u);
+    assert(z8_hs_rate_host_state.c40_overrides == 2u);
+    assert(z8_hs_rate_host_state.c40_gate_misses == 1u);
+
+    /* C140 stays unused in stage 1. */
+    assert(z8_hs_rate_host_state.c140_queries == 0u);
+    assert(z8_hs_rate_host_state.c140_overrides == 0u);
+    assert(z8_hs_rate_host_state.c140_gate_misses == 0u);
+    assert(z8_hs_rate_host_state.pre_redirects == 0u);
+}
+
+static void test_post_limit_redirects_when_engaged(void)
+{
+    cold_block();
+    set_inputs(1u, 3u, 3u, 0u);
+
+    /* Nothing applied: the stock count. */
+    stock_calls = 0u;
+    assert(z8_hs_rate_post_limit(0u) == 1000u);
+    assert(stock_calls == 1u);
+
+    z8_hs_rate_hw_apply(1u, 0u);
+    assert(z8_hs_rate_post_limit(0u) == 40u);
+    assert(z8_hs_rate_post_limit(1u) == 80u);
+    assert(z8_hs_rate_post_limit(2u) == 120u);
+    assert(stock_calls == 1u);
+    assert(z8_hs_rate_host_state.post_redirects == 3u);
+
+    /* Max is not ours: the stock count. */
+    assert(z8_hs_rate_post_limit(3u) == 1003u);
+    assert(stock_calls == 2u);
+    assert(z8_hs_rate_host_state.post_redirects == 3u);
+
+    set_inputs(0u, 3u, 3u, 0u);                         /* gate closed: the stock count */
+    assert(z8_hs_rate_post_limit(0u) == 1000u);
+    assert(stock_calls == 3u);
+    assert(z8_hs_rate_host_state.post_redirects == 3u);
+
+    z8_hs_rate_hw_apply(0u, 0u);                        /* bypass: the stock count */
+    assert(z8_hs_rate_post_limit(2u) == 1002u);
+    assert(stock_calls == 4u);
+}
+
+static void test_frame_engaged_reads_the_frame_mode(void)
+{
+    /* The three pointers of the path, in a block inside the window that the
+     * host names. The firmware window lies in the shadow gap of ASan.
+     * M + 0x24a0 ends at 0x44a0 of the block. */
+    uint8_t *block = malloc(0x6000u);
+    uint64_t ctx, r, m, end;
+    uint32_t on_stack = 0u;
+
+    assert(block != NULL);
+    memset(block, 0, 0x6000u);
+    ctx = (uint64_t)(uintptr_t)block;
+    end = ctx + 0x6000u;
+    r = ctx + 0x1000u;
+    m = ctx + 0x2000u;
+    z8_hs_rate_host_dram[0] = ctx;
+    z8_hs_rate_host_dram[1] = end;
+    *(uint64_t *)(void *)(block + 0x18u) = r;                /* step context -> R */
+    *(uint64_t *)(void *)(block + 0x1000u + 0x790u) = m;     /* R -> frame metadata M */
+#define FRAME_MODE (*(uint32_t *)(void *)(block + 0x2000u + 0x24a0u))
+
+    cold_block();
+    set_inputs(1u, 3u, 3u, 0u);
+    z8_hs_rate_hw_apply(1u, 0u);
+    FRAME_MODE = 3u;
+    assert(z8_hs_rate_frame_engaged(ctx) == 1);              /* a C30 frame, C40 on */
+    FRAME_MODE = 4u;
+    assert(z8_hs_rate_frame_engaged(ctx) == 0);              /* a C120 frame, C140 off */
+    FRAME_MODE = 2u;
+    assert(z8_hs_rate_frame_engaged(ctx) == 0);
+
+    z8_hs_rate_hw_apply(1u, 1u);
+    assert(z8_hs_rate_frame_engaged(ctx) == 0);              /* mode 2 */
+    FRAME_MODE = 4u;
+    assert(z8_hs_rate_frame_engaged(ctx) == 1);
+    z8_hs_rate_hw_apply(0u, 1u);
+    assert(z8_hs_rate_frame_engaged(ctx) == 1);
+    FRAME_MODE = 3u;
+    assert(z8_hs_rate_frame_engaged(ctx) == 0);              /* C40 off */
+
+    /* The frame wins over the dial: the dial stands on C30 here. */
+    FRAME_MODE = 4u;
+    assert(z8_hs_rate_frame_engaged(ctx) == 1);
+
+    z8_hs_rate_hw_apply(0u, 0u);                             /* bypass */
+    assert(z8_hs_rate_frame_engaged(ctx) == 0);
+
+    /* A pointer outside the window anywhere on the path is not a frame. */
+    z8_hs_rate_hw_apply(1u, 1u);
+    assert(z8_hs_rate_frame_engaged(0u) == 0);
+    assert(z8_hs_rate_frame_engaged(ctx - 8u) == 0);
+    assert(z8_hs_rate_frame_engaged(end) == 0);
+    assert(z8_hs_rate_frame_engaged((uint64_t)(uintptr_t)&on_stack) == 0);
+    assert(z8_hs_rate_frame_engaged(ctx) == 1);
+    *(uint64_t *)(void *)(block + 0x18u) = 0u;
+    assert(z8_hs_rate_frame_engaged(ctx) == 0);
+    *(uint64_t *)(void *)(block + 0x18u) = (uint64_t)(uintptr_t)&on_stack;
+    assert(z8_hs_rate_frame_engaged(ctx) == 0);
+    *(uint64_t *)(void *)(block + 0x18u) = end;
+    assert(z8_hs_rate_frame_engaged(ctx) == 0);
+    *(uint64_t *)(void *)(block + 0x18u) = r;
+    *(uint64_t *)(void *)(block + 0x1000u + 0x790u) = 0u;
+    assert(z8_hs_rate_frame_engaged(ctx) == 0);
+    *(uint64_t *)(void *)(block + 0x1000u + 0x790u) = (uint64_t)(uintptr_t)&on_stack;
+    assert(z8_hs_rate_frame_engaged(ctx) == 0);
+    *(uint64_t *)(void *)(block + 0x1000u + 0x790u) = m;
+    assert(z8_hs_rate_frame_engaged(ctx) == 1);
+#undef FRAME_MODE
+
+    free(block);
+    z8_hs_rate_host_dram[0] = 0u;
+    z8_hs_rate_host_dram[1] = 0u;
+}
+
+static void run_runtime_tests(void)
+{
+    test_hw_apply_publishes_the_settings();
+    printf("PASS: test_hw_apply_publishes_the_settings\n");
+    test_engaged_follows_the_gate();
+    printf("PASS: test_engaged_follows_the_gate\n");
+    test_c40_num_counts_the_c30_queries();
+    printf("PASS: test_c40_num_counts_the_c30_queries\n");
+    test_post_limit_redirects_when_engaged();
+    printf("PASS: test_post_limit_redirects_when_engaged\n");
+    test_frame_engaged_reads_the_frame_mode();
+    printf("PASS: test_frame_engaged_reads_the_frame_mode\n");
+}
+
+#else
+
+static void run_runtime_tests(void)
+{
+}
+
+#endif /* V71R7_HOST_TEST */
+
 int main(void)
 {
     test_state_init_valid_and_layout();
@@ -269,6 +547,9 @@ int main(void)
     printf("PASS: test_post_count\n");
     test_bump_saturates();
     printf("PASS: test_bump_saturates\n");
+#ifdef V71R7_HOST_TEST
+    run_runtime_tests();
+#endif
     printf("ALL HS-RATE HOST TESTS PASSED\n");
     return 0;
 }

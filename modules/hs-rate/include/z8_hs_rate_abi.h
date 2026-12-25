@@ -83,6 +83,38 @@ uint32_t z8_hs_rate_bump(uint32_t *counter);
 
 uint32_t z8_hs_rate_state_bytes(void);
 
+/* ---- the EL1 runtime (z8_hs_rate_runtime.c) and its zero-overhead stub ----
+ * A build without --with-nfp links the stub: engaged is 0, c40_num and
+ * post_limit answer 0, state is NULL and hw_apply does nothing. The stock
+ * 30 and 120 fps stand. */
+
+/* 1 while an override engages at the current position of the dial (C40 or
+ * C140). */
+int z8_hs_rate_engaged(void);
+
+/* 1 while the frame that the develop step step_ctx works on was shot with an
+ * override that is on. The release mode of the frame decides, not the dial:
+ * a frame can wait in the buffer while the user turns the dial. A pointer
+ * outside DRAM anywhere on the path makes it 0. */
+int z8_hs_rate_frame_engaged(uint64_t step_ctx);
+
+/* The rate numerator of the C30 kind of query (kind 2, index 4): 0 for every
+ * other query and while the override does not engage. Counts the query.
+ * The trampoline z8_hs_rate_c40_fraction calls it. */
+uint32_t z8_hs_rate_c40_num(uint32_t kind, uint32_t idx);
+
+/* The post-release count of a time option: ours while the override engages
+ * and the option is below Max, else the stock count. The trampoline
+ * z8_hs_rate_post_limit_entry calls it. */
+uint32_t z8_hs_rate_post_limit(uint32_t option);
+
+/* The state block. NULL without an address (the stub). */
+volatile Z8HsRateState *z8_hs_rate_state(void);
+
+/* The menu side. 1 switches an option on, anything else off. Both off,
+ * which is also the safe bypass, zeroes the whole block. */
+void z8_hs_rate_hw_apply(uint32_t c30_rate, uint32_t c120_rate);
+
 #ifdef __cplusplus
 }
 #endif
