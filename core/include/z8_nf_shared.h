@@ -140,6 +140,7 @@ _Static_assert(Z8_NF_FP_F2_STATE_VA + 256u <= Z8_NF_C2L3_STATE_VA, "FPF2 overlap
 #define Z8_NF_ACT_FACE_START       (1u << 17)
 #define Z8_NF_SAVE_FACEVAULT       (1u << 18)
 #define Z8_NF_ACT_C64_SEL_FLUSH    (1u << 19)
+#define Z8_NF_SAVE_HSRATE        (1u << 20)
 
 /* C64 status codes */
 #define Z8_NF_C64_IDLE             0u
@@ -159,6 +160,7 @@ _Static_assert(Z8_NF_FP_F2_STATE_VA + 256u <= Z8_NF_C2L3_STATE_VA, "FPF2 overlap
 #define Z8_NF_SLOTS_LIMIT_VA       UINT64_C(0xA116D3400)
 #define Z8_NF_SLOTS_HIDE_C20_VA    UINT64_C(0xA116D3404)
 #define Z8_NF_PORTRAIT_GATE_VA     UINT64_C(0xA116D3480)
+#define Z8_NF_HS_RATE_STATE_VA     UINT64_C(0xA116D3500)
 #define Z8_NF_SLOTS_INVALIDATE     UINT64_C(0x40B53400)
 
 typedef struct {

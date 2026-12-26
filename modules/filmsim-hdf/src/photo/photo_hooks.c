@@ -243,6 +243,12 @@ uint64_t z8_np_hook_resize(uint64_t ctx)
     int want_lut = filmsim_runtime_still_lut_active();
     int want_hdf = active && z8_filmsim_cfg_needs_hdf(&cfg);
     int want_grain = active && z8_filmsim_cfg_needs_grain(&cfg);
+    if (z8_hs_rate_frame_engaged((uint64_t)ctx)) {
+        active = 0;
+        want_lut = 0;
+        want_hdf = 0;
+        want_grain = 0;
+    }
 
     uint32_t quality = 3u, container = 0u;
     int m_ok = z8_np_probe_meta(s0, eng, ctx, &quality, &container);
@@ -601,7 +607,8 @@ uint64_t z8_np_hook_review_func(uint64_t ctx)
     Z8HdfAsyncEngine *eng = filmsim_runtime_async_hdf();
     uint32_t sw_before = eng ? z8_hdf_async_review_swap_seq(eng) : 0u;
     uint64_t result = z8_np_original_review_func(ctx);
-    if (result != 0u || !eng || filmsim_play_sequence() != 0u) {
+    if (result != 0u || !eng || filmsim_play_sequence() != 0u ||
+        z8_hs_rate_frame_engaged(ctx)) {
         return result;
     }
     if (z8_hdf_async_review_swap_seq(eng) != sw_before) {
@@ -877,7 +884,6 @@ Z8_NP_COLD_SECT
 uint32_t z8_np_hook_mn_inject(void *emitter, const void *meta_src,
                               void *writer_ctx, uint32_t active_cnt)
 {
-    (void)meta_src;
     if (!emitter || !writer_ctx || active_cnt == 0u || active_cnt >= Z8_MN_EMITTER_MAX_TAGS) {
         return active_cnt;
     }
@@ -886,6 +892,9 @@ uint32_t z8_np_hook_mn_inject(void *emitter, const void *meta_src,
     memcpy(&ifd_kind, (const uint8_t *)writer_ctx + Z8_MN_WRITER_KIND_OFF, sizeof(ifd_kind));
     memcpy(&desc_table, (const uint8_t *)emitter + Z8_MN_EMITTER_DESC_OFF, sizeof(desc_table));
     if (ifd_kind != Z8_MN_IFD_KIND_MAKERNOTE || desc_table != Z8_MN_DESC_TABLE_VA) {
+        return active_cnt;
+    }
+    if (z8_hs_rate_meta_engaged((uint64_t)(uintptr_t)meta_src)) {
         return active_cnt;
     }
     if (!filmsim_runtime_query_grain_exif(0, 0)) {

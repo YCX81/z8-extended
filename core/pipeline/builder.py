@@ -226,6 +226,7 @@ BIRD_AF_HOOKS = (
     (0x4103C954, '5ee10194', 'z8_bird_window', True),
     (0x40E11440, '88f8ff97', 'z8_bird_lens',   True),
 )
+HS_RATE_UNITS = ('src/z8_hs_rate.c', 'src/z8_hs_rate_runtime.c', 'src/z8_hs_rate_hooks.S')
 
 
 def _verify_bird_layout(bounds: dict[str, tuple[int, int]], linked: bytes | bytearray, final: bytes) -> None:
@@ -448,6 +449,13 @@ def required_paths_for_plan(plan: dict, *, font_path: Path | None = None) -> lis
     else:
         req += [
             r / 'modules/bird-af/stub/bird_af_stub.c',
+        ]
+    if plan.get('hs_rate_enabled'):
+        req += [r / 'modules/hs-rate' / name for name in (*HS_RATE_UNITS, 'include/z8_hs_rate_abi.h', 'stock_sites.py')]
+    else:
+        req += [
+            r / 'modules/hs-rate/stub/z8_hs_rate_stub.c',
+            r / 'modules/hs-rate/include/z8_hs_rate_abi.h',
         ]
     if plan['compat_nfp_enabled']:
         req += [
@@ -1081,7 +1089,7 @@ SECTIONS {
     print(f'  [Stage 0 DONE] stage0.main SHA-256 = {sha256_bytes(img)}', flush=True)
 
     # ── Stage 1: Modular Pure-EL1 Payload (LUT enabled OR zero-overhead stub) ──
-    print(f"=== [Stage 1] Compiling modular EL1 payload (lut-3d={'ON' if plan['lut_3d_enabled'] else 'STUB'}, usb-diag={'ON' if plan.get('usb_diag_enabled') else 'OFF/STUB'}) ===", flush=True)
+    print(f"=== [Stage 1] Compiling modular EL1 payload (lut-3d={'ON' if plan['lut_3d_enabled'] else 'STUB'}, usb-diag={'ON' if plan.get('usb_diag_enabled') else 'OFF/STUB'}, hs-rate={'ON' if plan.get('hs_rate_enabled') else 'STUB'}) ===", flush=True)
     s1 = out / 'stage1'
     obj = s1 / 'objects'
     obj.mkdir(parents=True, exist_ok=True)
@@ -1222,6 +1230,7 @@ SECTIONS {
         '-I', str(fp_src / 'xm6_neupro'), '-I', str(fp_src / 'reid_engine'),
         '-I', str(fp_src / 'a1a'), '-I', str(fp_ui),
         '-I', str(aio_src), '-I', str(aio_inc), '-I', str(aio_m1),
+        '-I', str(REPO_ROOT / 'modules/hs-rate/include'),
     ]
     # The optional NFP patch changes the video row order and event addresses.
     # Compile the tables from this build's Stage 0, never from another profile.
@@ -1247,12 +1256,14 @@ SECTIONS {
         sq_tables,
         fp_src / 'integration/z8_xm6_c2_probe.c',
         *([] if plan.get('bird_af_enabled') else [REPO_ROOT / 'modules/bird-af/stub/bird_af_stub.c']),
+        *([] if plan.get('hs_rate_enabled') else [REPO_ROOT / 'modules/hs-rate/stub/z8_hs_rate_stub.c']),
     ]
     for src_p in ext_c_srcs:
         o = obj / f'v71nf_ext_{src_p.name}.o'
         ext_objs.append(o)
         bird = ['-DZ8_BIRD_AF'] if src_p.name == 'ext_menu_ui.c' and plan.get('bird_af_enabled') else []          # the row of modules/bird-af
-        cc_pool.add([live_clang, *ext_flags, *bird, '-c', str(src_p), '-o', str(o)], o)
+        hs_rate_flag = ['-DZ8_HS_RATE'] if src_p.name in ('ext_menu_ui.c', 'ext_cfg.c') and plan.get('hs_rate_enabled') else []
+        cc_pool.add([live_clang, *ext_flags, *bird, *hs_rate_flag, '-c', str(src_p), '-o', str(o)], o)
     ext_asm_srcs = [sq_src_dir / 'sq_hooks.S']
     if plan.get('usb_diag_enabled'):
         ext_asm_srcs.insert(0, ptp_src_dir / 'z8_nf_ptp_trampoline.S')
@@ -1402,6 +1413,20 @@ SECTIONS {
             '-c', str(REPO_ROOT / 'modules/bird-af' / name), '-o', str(o),
         ], o)
 
+    hs_rate_inc = REPO_ROOT / 'modules/hs-rate/include'
+    hs_rate_objs: list[Path] = []
+    for name in HS_RATE_UNITS if plan.get('hs_rate_enabled') else ():
+        src_p = REPO_ROOT / 'modules/hs-rate' / name
+        o = obj / f'v71nf_hsrate_{src_p.name}.o'
+        hs_rate_objs.append(o)
+        if src_p.suffix == '.S':
+            cc_pool.add([live_clang, '--target=aarch64-none-elf', '-mcpu=cortex-a53', '-c', str(src_p), '-o', str(o)], o)
+        else:
+            cc_pool.add([
+                live_clang, '-Oz', '-mgeneral-regs-only', *aio_common,
+                '-I', str(hs_rate_inc), '-c', str(src_p), '-o', str(o),
+            ], o)
+
     fp_neon_common = [f for f in fp_common if f != '-moutline'] + ['-mno-outline']
     bodynp_objs: list[Path] = []
     for src_p, flags_u in [
@@ -1492,7 +1517,7 @@ SECTIONS {
         '*filmsim_*.o *v71r7_b1_*.o *v71r7_b2_*.o *v71nf_ext_*.o '
         '*v71nf_fpf2_*.o *v71nf_reid_*.o *v71nf_uxgrid_*.o *v71nf_p0ux_*.o '
         '*v71nf_aicore_*.o *v71nf_aiext_*.o *v71nf_r10_*.o *v71nf_r10m_*.o '
-        '*v71nf_enrux_*.o *v71nf_fv_*.o *v71nf_c2hd_*.o *v71nf_bnp_*.o *v71nf_bird_*.o *v71nf_fc2z_*.o'
+        '*v71nf_enrux_*.o *v71nf_fv_*.o *v71nf_c2hd_*.o *v71nf_bnp_*.o *v71nf_bird_*.o *v71nf_fc2z_*.o *v71nf_hsrate_*.o'
     )
     filmsim_inc_body = (filmsim_dir / 'filmsim_section.ld.inc').read_text(encoding='utf-8')
     filmsim_inc_body = filmsim_inc_body.replace(
@@ -1539,6 +1564,22 @@ SECTIONS {
   }
   ASSERT(. <= 0x40948000, "bird_af bank 0x4093E000..0x40948000 exhausted")
 """
+    hs_rate_section = ''
+    if plan.get('hs_rate_enabled'):
+        hs_banks = [b for b in plan['banks'] if b['owner'] == 'module:hs-rate' and b['name'] == 'hs_rate']
+        if len(hs_banks) != 1:
+            raise ValueError(f'Expected 1 hs_rate bank in plan, got {len(hs_banks)}')
+        hs_lo, hs_hi = int(hs_banks[0]['lo'], 16), int(hs_banks[0]['hi'], 16)
+        if any(stage0_bytes[hs_lo - BASE:hs_hi - BASE]):
+            raise ValueError(f'hs_rate bank {hs_lo:#x}..{hs_hi:#x} occupied before linking')
+        hs_rate_section = f"""
+  .hs_rate {hs_lo:#x} : {{
+    *v71nf_hsrate_*.o(.text*)
+    . = ALIGN(16);
+    *v71nf_hsrate_*.o(.rodata*)
+  }}
+  ASSERT(. <= {hs_hi:#x}, "hs_rate bank {hs_lo:#x}..{hs_hi:#x} exhausted")
+"""
 
     ld1_body = f"""
 ENTRY(live_ui_system_dispatch)
@@ -1558,6 +1599,7 @@ SECTIONS {{
   }}
   ASSERT(. <= 0x40195000, "core2_hd bank 0x4018E000..0x40195000 exhausted")
 {bird_af_section}
+{hs_rate_section}
   /* Series 41 + j10/k1..k5 dedicated placement in zero-collision reserve banks
    * (MUST follow .core2_hd 0x4018e000 so lowest VMA 0x4018e000 anchors ELF file offsets!) */
   .reserve_font_a 0x4094b000 : {{
@@ -1648,10 +1690,7 @@ SECTIONS {{
     *v71nf_ext_ext_menu_ui.c.o(.text.ext_menu_activate)
     *live_runtime.c.o(.text.live_event_wrap)
     *v71nf_aiext_z8_ai_async_loader.c.o(.text.ldr_parse_first_chunk_hdr)
-    *v71nf_ext_z8_xm6_c2_probe.c.o(.r463_ext)
     *v71nf_uxgrid_z8_face_inspector.c.o(.text.z8_face_insp_is_active)
-    *v71nf_reid_p0_reid_body_fsm.c.o(.face_c2_zoom.text.p0b_shadow_anchor_xy)
-    *filmsim_14-filmsim_runtime.c.o(.r463_ext.stillbusy)
     *v71nf_ext_z8_nf_ptp.c.o(.text.z8_nf_ptp_init .text.z8_nf_ptp_disconnect .text.z8_nf_ptp_enable .text.z8_nf_ptp_hello .text.z8_nf_ptp_submit .text.z8_nf_ptp_fetch .text.z8_nf_ptp_control .text.z8_nf_ptp_extend_operations .rodata*)
     *(.menu_aux.c2vid .menu_aux.c2vid.*)
     *(.menu_aux.mp .menu_aux.mp.*)
@@ -1677,6 +1716,17 @@ SECTIONS {{
     *(.menu_help.index)
   }}
   ASSERT(. <= 0x401b0000, "AI core bank 0x401A3000..0x401B0000 exhausted")
+
+  .core2_hd_ext 0x40af3000 : {{
+    *v71nf_c2hd_z8_c2_hd.c.o(.core2_hd.text.bhaf_ppl .core2_hd*)
+    *v71nf_c2hd_z8_m1_u384_arm64.c.o(.core2_hd_ext*)
+    *v71nf_fc2z_z8_people_async_coord.c.o(.face_c2_zoom.text.z8_fhb1_publish_p0_body_telem)
+    *v71nf_ext_ext_cfg.c.o(.text.ext_hsrate_cfg_* .text.ext_cfg_apply_hs_rate .text.ext_cfg_apply_faceprio .text.ext_cfg_apply_lut .text.ext_cfg_apply_live .text.ext_cfg_apply_filmsim .text.ext_cfg_apply_af_opt .text.ext_cfg_apply_sq_reset_all)
+    *v71nf_ext_z8_hs_rate_stub.c.o(.text*)
+    . = ALIGN(16);
+    *v71nf_c2hd_z8_c2_hd.c.o(.rodata*)
+  }}
+  ASSERT(. <= 0x40af4000, "core2_hd_ext bank 0x40AF3000..0x40AF4000 exhausted")
 
   .ext_menu ALIGN(0x401b0000 + SIZEOF(.shared_helpers), 16) : {{
     *filmsim_17-photo_hooks.c.o(.r463_ext)
@@ -1854,6 +1904,8 @@ SECTIONS {{
 
   .birdnp_v2 0x40a42000 : {{
     *v71nf_ext_z8_xm6_c2_probe.c.o(.r463_ext)
+    *v71nf_reid_p0_reid_body_fsm.c.o(.face_c2_zoom.text.p0b_shadow_anchor_xy)
+    *filmsim_14-filmsim_runtime.c.o(.r463_ext.stillbusy)
     *v71nf_c2hd_z8_c2_hd.c.o(.r463_ext.bhaf)
     *(.enroll_ux.r110*)
     *v71nf_aicore_z8_faceprio_worker.c.o(.face_vault .face_vault.*)
@@ -1871,15 +1923,6 @@ SECTIONS {{
     *(.rodata.pbf462*)
   }}
   ASSERT(. <= 0x40a50000, "birdnp_v2 bank exhausted")
-
-  .core2_hd_ext 0x40af3000 : {{
-    *v71nf_c2hd_z8_c2_hd.c.o(.core2_hd.text.bhaf_ppl .core2_hd*)
-    *v71nf_c2hd_z8_m1_u384_arm64.c.o(.core2_hd_ext*)
-    *v71nf_fc2z_z8_people_async_coord.c.o(.face_c2_zoom.text.z8_fhb1_publish_p0_body_telem)
-    . = ALIGN(16);
-    *v71nf_c2hd_z8_c2_hd.c.o(.rodata*)
-  }}
-  ASSERT(. <= 0x40af4000, "core2_hd_ext bank 0x40AF3000..0x40AF4000 exhausted")
 
   .face_ux_grid 0x40afa000 : {{
     *v71nf_uxgrid_*.o(.text*)
@@ -1995,7 +2038,7 @@ SECTIONS {{
         live_objs + filmsim_objs + b1_objs + b2_objs + ext_objs
         + fpf2_objs + reid_p0_objs + aicore_objs + aiext_objs
         + r10_objs + r10m_objs + enrux_objs + fv_objs + core2_hd_objs
-        + bodynp_objs + face_c2_zoom_objs + uxgrid_objs + p0ux_objs + bird_objs
+        + bodynp_objs + face_c2_zoom_objs + uxgrid_objs + p0ux_objs + bird_objs + hs_rate_objs
     )
     exports_s1 = {
         # Live v37 + compose + review + duplex shutter + hangfix ROM hooks
@@ -2060,6 +2103,15 @@ SECTIONS {{
         exports_s1.update({'z8_nf_ptp_lookup', 'z8_nf_ptp_session', 'z8_nf_ptp_operations'})
     if plan.get('bird_af_enabled'):
         exports_s1.update({'z8_bird_hits', 'z8_bird_window', 'z8_bird_lens'})
+    if plan.get('hs_rate_enabled'):
+        exports_s1.update({
+            'z8_hs_rate_c40_fraction', 'z8_hs_rate_c140_fraction', 'z8_hs_rate_post_limit_entry',
+            'z8_hs_rate_shutter_floor', 'z8_hs_rate_ae_denom_entry',
+            'z8_hs_rate_exp_lv_floor', 'z8_hs_rate_exp_hs_floor', 'z8_hs_rate_exp_lv_tv_entry',
+            'z8_hs_rate_exp_pa_clamp1', 'z8_hs_rate_exp_pa_clamp2', 'z8_hs_rate_exp_pa_floor_entry',
+            'z8_hs_rate_hw_apply', 'z8_hs_rate_engaged', 'z8_hs_rate_frame_engaged',
+            'z8_hs_rate_meta_engaged',
+        })
     defined_g = {
         r.split()[-1]
         for r in subprocess.check_output(['llvm-nm', '--defined-only', '-g', *map(str, all_s1_objs)], text=True).splitlines()
@@ -2137,6 +2189,8 @@ SECTIONS {{
     }
     if plan.get('bird_af_enabled'):
         bounds.update({b['name']: (int(b['lo'], 16), int(b['hi'], 16)) for b in plan['banks'] if b['owner'] == 'module:bird-af'})
+    if plan.get('hs_rate_enabled'):
+        bounds.update({b['name']: (int(b['lo'], 16), int(b['hi'], 16)) for b in plan['banks'] if b['owner'] == 'module:hs-rate'})
     symbols: dict[str, int] = {}
     regions: dict[str, list] = {k: [] for k in bounds}
     for name, h in zip(sec_names, hdrs):
@@ -2414,6 +2468,25 @@ SECTIONS {
         (0x40FF033C, '327d8052', 'z8_cv_thresh_s1_trampoline', True),
         (0x40FF1194, '1f2d0094', 'z8_cv_thresh_s2_trampoline', True),
         *(BIRD_AF_HOOKS if plan.get('bird_af_enabled') else ()),
+        *(
+            (lambda hs_sites: [
+                (hs_sites.C40_FRACTION_VA, hs_sites.C40_FRACTION_STOCK.hex(), 'z8_hs_rate_c40_fraction', False),
+                (hs_sites.C140_FRACTION_VA, hs_sites.C140_FRACTION_STOCK.hex(), 'z8_hs_rate_c140_fraction', False),
+                (hs_sites.SHUTTER_FLOOR_VA, hs_sites.SHUTTER_FLOOR_STOCK.hex(), 'z8_hs_rate_shutter_floor', False),
+                (hs_sites.AE_DENOM_VA, hs_sites.AE_DENOM_STOCK.hex(), 'z8_hs_rate_ae_denom_entry', False),
+                (hs_sites.EXP_LV_FLOOR_VA, hs_sites.EXP_LV_FLOOR_STOCK.hex(), 'z8_hs_rate_exp_lv_floor', False),
+                (hs_sites.EXP_HS_FLOOR_VA, hs_sites.EXP_HS_FLOOR_STOCK.hex(), 'z8_hs_rate_exp_hs_floor', False),
+                (hs_sites.EXP_LV_TV_VA, hs_sites.EXP_LV_TV_STOCK.hex(), 'z8_hs_rate_exp_lv_tv_entry', False),
+                (hs_sites.EXP_PA_CLAMP1_VA, hs_sites.EXP_PA_CLAMP1_STOCK.hex(), 'z8_hs_rate_exp_pa_clamp1', False),
+                (hs_sites.EXP_PA_CLAMP2_VA, hs_sites.EXP_PA_CLAMP2_STOCK.hex(), 'z8_hs_rate_exp_pa_clamp2', False),
+                (hs_sites.EXP_PA_FLOOR_VA, hs_sites.EXP_PA_FLOOR_STOCK.hex(), 'z8_hs_rate_exp_pa_floor_entry', False),
+                *[
+                    (va, struct.pack('<I', word).hex(), 'z8_hs_rate_post_limit_entry', True)
+                    for va, word in hs_sites.POST_LIMIT_CALLS
+                ],
+            ])(load_mod('z8ext_hs_rate_sites', REPO_ROOT / 'modules/hs-rate/stock_sites.py'))
+            if plan.get('hs_rate_enabled') else []
+        ),
     ]:
         if sname != 'live_writer_wrap':
             assert s1_img[at - BASE:at - BASE + 4].hex() == exp_hex, (hex(at), sname)
@@ -2548,6 +2621,8 @@ SECTIONS {
     if any(main_bytes[guard_lo - BASE:guard_hi - BASE]):
         raise ValueError('NFP Log recording workspace must be zero in final MAIN')
     _verify_bird_layout(bounds, s1_img, main_bytes)
+    if 'hs_rate' in bounds and main_bytes[bounds['hs_rate'][0] - BASE:bounds['hs_rate'][1] - BASE] != s1_img[bounds['hs_rate'][0] - BASE:bounds['hs_rate'][1] - BASE]:
+        raise ValueError('hs_rate bank modified after linking')
     gen_sq.verify_video_parent(main_bytes, stage0_bytes, plan['compat_nfp_enabled'])
     core2_meta = core2.verify(main_bytes, plan['xm6_dsp_enabled'])
     start = CS_PATHS - BASE

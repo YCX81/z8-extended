@@ -408,6 +408,24 @@ typedef struct ext_afopt_cfg {
 
 _Static_assert(sizeof(ExtAfOptCfg) == EXT_AFOPT_CFG_BYTES, "ExtAfOptCfg must be 64 B");
 
+/* HSRATE0.CFG / HSRATE1.CFG (64 B) */
+#define EXT_HSRATE_CFG_MAGIC       UINT32_C(0x3153485A) /* 'ZHS1' */
+#define EXT_HSRATE_CFG_VERSION     1u
+#define EXT_HSRATE_CFG_BYTES       64u
+
+typedef struct ext_hsrate_cfg {
+    uint32_t magic;            /* +0x00: 'ZHS1' */
+    uint16_t version;          /* +0x04: 1 */
+    uint16_t bytes;            /* +0x06: 64 */
+    uint32_t seq;              /* +0x08: monotonic generation */
+    uint32_t crc32;            /* +0x0C: IEEE CRC32 (with crc32 field zeroed) */
+    uint8_t  c30_rate;         /* +0x10: 0=30 fps (stock), 1=40 fps */
+    uint8_t  c120_rate;        /* +0x11: 0=120 fps (stock), 1=140 fps */
+    uint8_t  reserved[46];     /* +0x12..+0x3F: zero */
+} ExtHsRateCfg;
+
+_Static_assert(sizeof(ExtHsRateCfg) == EXT_HSRATE_CFG_BYTES, "ExtHsRateCfg must be 64 B");
+
 #ifdef V71R7_HOST_TEST
 extern Z8AiUiState z8_ai_ui_host_state;
 static inline volatile Z8AiUiState *z8_ai_ui_state(void) {
@@ -463,6 +481,9 @@ int  ext_fp_cfg_valid(const ExtFacePrioCfg *c);
 void ext_af_cfg_default(ExtAfOptCfg *c);
 void ext_af_cfg_finalize(ExtAfOptCfg *c, uint32_t seq);
 int  ext_af_cfg_valid(const ExtAfOptCfg *c);
+void ext_hsrate_cfg_default(ExtHsRateCfg *c);
+void ext_hsrate_cfg_finalize(ExtHsRateCfg *c, uint32_t seq);
+int  ext_hsrate_cfg_valid(const ExtHsRateCfg *c);
 
 #ifdef __cplusplus
 }
