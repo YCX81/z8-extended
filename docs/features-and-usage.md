@@ -495,6 +495,65 @@ python3 modules/usb-diag/host/z8_nf_probe.py snap --count 5 --interval 1.0 --out
 
 ---
 
+## CL / CH RAW Pre-Capture (`--enable burst-precapture`)
+
+Optional and off by default. Tested briefly on one Z8 (built with NFP): at every speed of `CL` and `CH` the remaining-shots number stays level while the button is half-pressed, see the table below. Half-presses of several minutes, heat, and use together with the other optional modules have not been tested.
+
+> **At 20 frames per second the pre-capture is 0.5 s at most, also with `d3` set to `1 s`.** The buffer cannot hold 1 s at that speed. Every other speed uses the full 1 s.
+
+**Why, next to C30**: the autofocus gets more frames to work with in `CH`. One measurement on a Z8 (a build based on this project, pre-capture off, bright light, 6 s each) counted the frames the autofocus task processed:
+
+| | `CH` | `C30` |
+| :--- | :--- | :--- |
+| Half-press | 119.8 per second | 30.1 per second |
+| Burst | at least about 50 per second (few samples) | 30.1 per second |
+
+This counts processed frames, not focus accuracy. In dim light `CH` also falls to about 30. During the pre-capture the camera shoots, so the figure of a burst applies; the pre-capture itself has not been measured.
+
+**Use**: `d3` pre-release burst is the only switch. Off: `CL` and `CH` are stock. On: a half-press in `CL` or `CH` takes photos at the chosen speed without a sound (PRE icon with the green dot) and keeps none; a full press keeps the photos from the time of `d3` on until the button is let go. Several full presses in one half-press work. `d2` does not end the burst while the button is held.
+
+| Speed | `0.3 s` | `0.5 s` | `1 s` |
+| :--- | :--- | :--- | :--- |
+| 1 frame per second | 1.05 s | 1.05 s | 1.05 s |
+| 2 frames per second | 0.55 s | 0.55 s | 1 s |
+| 3 frames per second | 0.38 s | 0.5 s | 1 s |
+| 5 to 15 frames per second | 0.3 s | 0.5 s | 1 s |
+| 20 frames per second | 0.3 s | 0.5 s | **0.5 s** |
+
+The limit at 20 frames per second goes by the chosen speed alone, also when a slow shutter makes the burst slower. At low speeds the time reaches back to the last photo, so that every full press keeps at least one. At 20 frames per second 1 s would need 22 waiting photos (unprocessed RAW frames of about 80 MB), and the buffer takes 21.
+
+The remaining-shots number at which it stays with `d3` = `1 s`, read on a Z8. It is lower at 15 than at 20 frames per second because more photos wait: 1 s against 0.5 s.
+
+| Frames per second | CH 20 | CH 15 | CH 12 | CH 10 | CL 10 | CL 8 | CL 6 | CL 5 | CL 4 | CL 3 | CL 2 | CL 1 |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| r | 09 | 04 | 07 | 09 | 09 | 12 | 13 | 14 | 15 | 16 | 18 | 19 |
+
+**RAW recording**: HE★ and lossless compressed both work. The photos wait before they are compressed, so the format does not change how many fit. Tested on one Z8 at 20 frames per second with 0.5 s: with lossless compressed the number also stays at 09 during the half-press, and the photos play back normally. After the full press the burst slows down sooner: after a little over 2 s, with HE★ after about 4 to 5 s (by feel, not timed). Lossless at other speeds has not been tested, and the files have not been checked on a computer.
+
+**A half-press is stock** with a flash that is ready, auto bracketing, multiple exposure, HDR overlay, pixel shift, a running interval timer, focus shift or time-lapse, bulb, time, and shutter speeds slower than 1/8 s; also in Safe Bypass and in `S` and the C modes. The PRE icon is not shown then. From the menu, the playback or the review of a new photo, the pre-capture starts 0.4 s after the shooting screen is back (a review that stays up is waited for 1 s at most); from the `i` menu or another overlay, about 0.4 s after the half-press. After power-on nothing pre-captures until the cards have been searched for `SAFE.FLAG` (3 s at most) and the exposure is metered; a half-press held meanwhile starts then.
+
+**How it works**
+
+| Step | Address | What happens |
+| :--- | :--- | :--- |
+| Shutter lines | `0x40FD901C` | The half-press gives the capture control a full press, so that the stock burst of `CL` or `CH` runs; the real full press only marks a time window |
+| Submit | `0x40E9CCF4` | Every photo of the half-press is stamped with its exposure time |
+| Gate | `0x40EA97D0` | In front of the development: a photo inside a window goes on, one that no press can reach any more leaves through the stock abort path (the buffers are freed, the file number stays used), the others wait |
+| Release | `0x40FD901C`, 50 ms tick | The half-press line has dropped and, at least 150 ms later, its contact is open: the burst ends. A contact that opens late is waited for |
+| Engine | `0x40D16CD4` | The stock engine asks a waiting photo again at once; while only photos of the gate wait, it sleeps until the next tick (50 ms), shutter edge or photo |
+| Pictures | `0x4103A75C`, `0x4103B2D8` | Code behind the photo handles a picture record without data, which a dropped photo leaves, as no picture. Stock until the first pre-capture after power-on |
+
+**Limits**
+
+- A dropped photo has used a file number, about 1,200 a minute at 20 frames per second, so the numbers have gaps and a new folder starts every 8 minutes or so.
+- The sensor, the readout and the autofocus work as in a burst while the button is half-pressed, so battery use and heat are those of a burst. With `d3` on this is the case for every half-press in `CL` and `CH`; `AF-ON` alone does not start it.
+
+**Tests**: `tests/test_burst_precapture_host.c` (part of `tests/run_host_c_tests.sh`) checks the rules, and `python3 -B tests/check_burst_precapture_arm64.py <build directory>` runs half-presses through a finished build with the stock engine in Unicorn.
+
+The idea of one half-press pre-capture for every speed of `CL` and `CH`, switched by `d3`, comes from a test firmware by Hayes ([NNIIYYYX](https://github.com/NNIIYYYX)); the list of cases in which a half-press stays stock follows that firmware too. None of its code is used. The burst from the half-press is derived from [Born2Ski/NikonFirmwarePatch](https://github.com/Born2Ski/NikonFirmwarePatch) photo-tools v18.3 (GPL-3.0). There the photos are dropped after the image processing, just before the file is written.
+
+---
+
 ## 15. Flashing, Safe Bypass & Stock Rollback Checklist
 
 1. **Verify before copying**: Confirm `verify.py --check-package <output>/Z_8_0471.BIN` (or `compat/nfp/packager.py --verify <output>/Z_8_0471.BIN`) passes with exact `99,051,117` bytes, valid CRC-16, and valid SHA-1.

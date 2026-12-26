@@ -24,6 +24,11 @@ echo "Host ASan+UBSan: card directory and model group selection"
   "$ROOT/tests/test_cardslot_paths.c" -o "$TMPDIR_TESTS/test_cardslot_paths"
 "$TMPDIR_TESTS/test_cardslot_paths"
 
+echo "Host ASan+UBSan: CL / CH pre-capture windows, stamps and verdicts"
+"$CC" "${ASAN_FLAGS[@]}" -I"$ROOT/modules/burst-precapture" \
+  "$ROOT/tests/test_burst_precapture_host.c" -o "$TMPDIR_TESTS/test_burst_precapture_host"
+"$TMPDIR_TESTS/test_burst_precapture_host"
+
 echo "Host ASan+UBSan: landscape S&Q badge clearance"
 "$CC" "${ASAN_FLAGS[@]}" -I"$ROOT/modules/live-photo/src/ui" \
   "$ROOT/tests/test_sq_layout.c" -o "$TMPDIR_TESTS/test_sq_layout"

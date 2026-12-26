@@ -228,6 +228,11 @@ BIRD_AF_HOOKS = (
 )
 
 
+BP_DIR = REPO_ROOT / 'modules/burst-precapture'
+BP_UNITS = ('bp_mode.c', 'bp_session.c', 'bp_ui.c', 'bp_hooks.S')
+BP_BANK = (0x40AE0000, 0x40AE2000)
+
+
 def _verify_bird_layout(bounds: dict[str, tuple[int, int]], linked: bytes | bytearray, final: bytes) -> None:
     """Later overlays must preserve the three banks and stock call sites."""
     if 'bird_af' not in bounds:
@@ -449,6 +454,8 @@ def required_paths_for_plan(plan: dict, *, font_path: Path | None = None) -> lis
         req += [
             r / 'modules/bird-af/stub/bird_af_stub.c',
         ]
+    if plan.get('burst_precapture_enabled'):
+        req += [BP_DIR / name for name in (*BP_UNITS, 'bp_fw.h', 'bp_window.h', 'bp_patch.py')]
     if plan['compat_nfp_enabled']:
         req += [
             r / 'compat/nfp/manifest.json',
@@ -1402,6 +1409,13 @@ SECTIONS {
             '-c', str(REPO_ROOT / 'modules/bird-af' / name), '-o', str(o),
         ], o)
 
+    # burst-precapture (.burst_precapture): pure scalar integer, as the other EL1 hooks.
+    bp_objs: list[Path] = []
+    for name in BP_UNITS if plan.get('burst_precapture_enabled') else ():
+        o = obj / f'v71nf_bp_{name}.o'
+        bp_objs.append(o)
+        cc_pool.add([live_clang, *ext_flags, '-c', str(BP_DIR / name), '-o', str(o)], o)
+
     fp_neon_common = [f for f in fp_common if f != '-moutline'] + ['-mno-outline']
     bodynp_objs: list[Path] = []
     for src_p, flags_u in [
@@ -1492,7 +1506,7 @@ SECTIONS {
         '*filmsim_*.o *v71r7_b1_*.o *v71r7_b2_*.o *v71nf_ext_*.o '
         '*v71nf_fpf2_*.o *v71nf_reid_*.o *v71nf_uxgrid_*.o *v71nf_p0ux_*.o '
         '*v71nf_aicore_*.o *v71nf_aiext_*.o *v71nf_r10_*.o *v71nf_r10m_*.o '
-        '*v71nf_enrux_*.o *v71nf_fv_*.o *v71nf_c2hd_*.o *v71nf_bnp_*.o *v71nf_bird_*.o *v71nf_fc2z_*.o'
+        '*v71nf_enrux_*.o *v71nf_fv_*.o *v71nf_c2hd_*.o *v71nf_bnp_*.o *v71nf_bird_*.o *v71nf_bp_*.o *v71nf_fc2z_*.o'
     )
     filmsim_inc_body = (filmsim_dir / 'filmsim_section.ld.inc').read_text(encoding='utf-8')
     filmsim_inc_body = filmsim_inc_body.replace(
@@ -1538,6 +1552,20 @@ SECTIONS {
     *v71nf_bird_*.o(.rodata*)
   }
   ASSERT(. <= 0x40948000, "bird_af bank 0x4093E000..0x40948000 exhausted")
+"""
+
+    bp_section = ''
+    if plan.get('burst_precapture_enabled'):
+        bp_patch = load_mod('z8ext_bp_patch', BP_DIR / 'bp_patch.py')
+        if any(stage0_bytes[BP_BANK[0] - BASE:BP_BANK[1] - BASE]):
+            raise ValueError(f'burst_precapture bank {BP_BANK[0]:#x}..{BP_BANK[1]:#x} occupied before linking')
+        bp_section = f"""
+  .burst_precapture {BP_BANK[0]:#x} : {{
+    *v71nf_bp_*.o(.text*)
+    . = ALIGN(16);
+    *v71nf_bp_*.o(.rodata*)
+  }}
+  ASSERT(. <= {BP_BANK[1]:#x}, "burst_precapture bank {BP_BANK[0]:#x}..{BP_BANK[1]:#x} exhausted")
 """
 
     ld1_body = f"""
@@ -1872,6 +1900,7 @@ SECTIONS {{
   }}
   ASSERT(. <= 0x40a50000, "birdnp_v2 bank exhausted")
 
+{bp_section}
   .core2_hd_ext 0x40af3000 : {{
     *v71nf_c2hd_z8_c2_hd.c.o(.core2_hd.text.bhaf_ppl .core2_hd*)
     *v71nf_c2hd_z8_m1_u384_arm64.c.o(.core2_hd_ext*)
@@ -1987,7 +2016,8 @@ SECTIONS {{
         else 'PROVIDE(sq_imenu_tile0_chain = sq_imenu_tile0_default);\n'
     )
     ld1_path.write_text(
-        '\n'.join(f'{k} = {v:#x};' for k, v in defs.items()) + '\n' + tile0_chain_def + ld1_body,
+        '\n'.join(f'{k} = {v:#x};' for k, v in defs.items()) + '\n' + tile0_chain_def
+        + ld1_body,
         encoding='utf-8',
     )
     elf1 = s1 / 'payload.elf'
@@ -1995,7 +2025,7 @@ SECTIONS {{
         live_objs + filmsim_objs + b1_objs + b2_objs + ext_objs
         + fpf2_objs + reid_p0_objs + aicore_objs + aiext_objs
         + r10_objs + r10m_objs + enrux_objs + fv_objs + core2_hd_objs
-        + bodynp_objs + face_c2_zoom_objs + uxgrid_objs + p0ux_objs + bird_objs
+        + bodynp_objs + face_c2_zoom_objs + uxgrid_objs + p0ux_objs + bird_objs + bp_objs
     )
     exports_s1 = {
         # Live v37 + compose + review + duplex shutter + hangfix ROM hooks
@@ -2060,6 +2090,8 @@ SECTIONS {{
         exports_s1.update({'z8_nf_ptp_lookup', 'z8_nf_ptp_session', 'z8_nf_ptp_operations'})
     if plan.get('bird_af_enabled'):
         exports_s1.update({'z8_bird_hits', 'z8_bird_window', 'z8_bird_lens'})
+    if bp_section:
+        exports_s1.update(bp_patch.ENTRIES)
     defined_g = {
         r.split()[-1]
         for r in subprocess.check_output(['llvm-nm', '--defined-only', '-g', *map(str, all_s1_objs)], text=True).splitlines()
@@ -2137,6 +2169,8 @@ SECTIONS {{
     }
     if plan.get('bird_af_enabled'):
         bounds.update({b['name']: (int(b['lo'], 16), int(b['hi'], 16)) for b in plan['banks'] if b['owner'] == 'module:bird-af'})
+    if bp_section:
+        bounds['burst_precapture'] = BP_BANK
     symbols: dict[str, int] = {}
     regions: dict[str, list] = {k: [] for k in bounds}
     for name, h in zip(sec_names, hdrs):
@@ -2417,7 +2451,12 @@ SECTIONS {
     ]:
         if sname != 'live_writer_wrap':
             assert s1_img[at - BASE:at - BASE + 4].hex() == exp_hex, (hex(at), sname)
+        if bp_section:
+            sname = bp_patch.SHARED.get(sname, sname)
         s1_img[at - BASE:at - BASE + 4] = enc_branch(at, symbols[sname], link=is_call)
+
+    if bp_section:
+        print(f'  [burst-precapture] {bp_patch.apply(s1_img, symbols)}', flush=True)
 
     evf_ptr_at = s0_syms['fx_native_display_profile'] + 0x100
     s1_img[evf_ptr_at - BASE:evf_ptr_at - BASE + 8] = struct.pack('<Q', symbols['live_ui_evf_submit'])
@@ -2548,6 +2587,8 @@ SECTIONS {
     if any(main_bytes[guard_lo - BASE:guard_hi - BASE]):
         raise ValueError('NFP Log recording workspace must be zero in final MAIN')
     _verify_bird_layout(bounds, s1_img, main_bytes)
+    if bp_section and main_bytes[BP_BANK[0] - BASE:BP_BANK[1] - BASE] != s1_img[BP_BANK[0] - BASE:BP_BANK[1] - BASE]:
+        raise ValueError('burst_precapture bank modified after linking')
     gen_sq.verify_video_parent(main_bytes, stage0_bytes, plan['compat_nfp_enabled'])
     core2_meta = core2.verify(main_bytes, plan['xm6_dsp_enabled'])
     start = CS_PATHS - BASE

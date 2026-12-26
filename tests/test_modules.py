@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import json
+import re
+import struct
 import subprocess
 import sys
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from core.pipeline.builder import BASE, _verify_bird_layout, check_paths_for_plan
+from core.pipeline.builder import BASE, BP_BANK, _verify_bird_layout, check_paths_for_plan, load_mod
 from core.pipeline.registry import REPO_ROOT, audit_bank_overlaps, build_plan, collect_banks, load_registry
 
 
@@ -105,6 +107,58 @@ class ModuleRegistryTests(unittest.TestCase):
         self.assertIn('usb-diag', p_diag['enabled_modules'])
         self.assertEqual(check_paths_for_plan(p_full), [])
         self.assertEqual(check_paths_for_plan(p_diag), [])
+
+    def test_burst_precapture_optional_default_off(self):
+        for profile in ('full', 'core-no-lut', 'bird-only'):
+            for nfp in (False, True):
+                off = build_plan(profile=profile, with_nfp=nfp, with_spaf=True)
+                on = build_plan(profile=profile, enable=['burst-precapture'], with_nfp=nfp, with_spaf=True)
+                self.assertFalse(off['burst_precapture_enabled'])
+                self.assertTrue(on['burst_precapture_enabled'])
+                self.assertNotIn('burst_precapture', {b['name'] for b in off['banks']})
+                banks = [(int(b['lo'], 16), int(b['hi'], 16)) for b in on['banks'] if b['owner'] == 'module:burst-precapture']
+                self.assertEqual(banks, [BP_BANK])
+                self.assertEqual(check_paths_for_plan(on), [])
+
+    def test_burst_precapture_dram_is_used_by_no_other_module(self):
+        """The two DRAM ranges hold no fixed address that another source names."""
+        own = REPO_ROOT / 'modules/burst-precapture'
+        text = (own / 'bp_fw.h').read_text(encoding='utf-8')
+        at = {k: int(v, 16) for k, v in re.findall(r'#define (BP_ST\w+)\s+UINT64_C\((0x\w+)\)', text)}
+        ranges = [(at['BP_STATE_VA'], at['BP_STATE_END']), (at['BP_STAMPS_VA'], at['BP_STAMPS_END'])]
+        for folder in ('core', 'modules', 'compat'):
+            for path in (REPO_ROOT / folder).rglob('*'):
+                if path.suffix not in ('.c', '.h', '.S', '.py', '.inc') or own in path.parents:
+                    continue
+                code = path.read_text(encoding='utf-8', errors='replace')
+                code = re.sub(r'/\*.*?\*/|//[^\n]*', '', code, flags=re.S)
+                code = re.sub(r'_Static_assert\s*\(.*?;', '', code, flags=re.S)
+                for number in re.findall(r'0x0*(A1171[0-9A-F]{4})\b', code, flags=re.I):
+                    for lo, hi in ranges:
+                        self.assertFalse(lo <= int(number, 16) < hi, f'{path}: 0x{number}')
+
+    def test_burst_precapture_patch_checks_every_site(self):
+        """A synthetic image: every site is replaced once, and a changed site stops the build."""
+        bp = load_mod('test_burst_precapture_patch', REPO_ROOT / 'modules/burst-precapture/bp_patch.py')
+        image = bytearray(0x41100000 - BASE)
+        put = lambda va, fmt, *v: struct.pack_into(fmt, image, va - BASE, *v)
+        for at, stock, _, link in bp.CALLS:
+            put(at, '<I', bp._branch(at, stock, link))
+        for at in bp.PICTURE:
+            put(at, '<I', bp.LDR_PICTURE)
+        for at, gap, reg, stock, _ in bp.ADDRESSES:
+            put(at, '<I', bp._mov(False, reg, stock & 0xFFFF))
+            put(at + gap, '<I', bp._mov(True, reg, stock >> 16))
+        symbols = {name: BP_BANK[0] + 16 * k for k, name in enumerate(bp.ENTRIES)}
+        stock = image.copy()
+        bp.apply(image, symbols)
+        sites = [at for at, *_ in bp.CALLS] + [*bp.PICTURE, *(a[0] for a in bp.ADDRESSES), *(a[0] + a[1] for a in bp.ADDRESSES)]
+        for at in sites:
+            with self.subTest(site=hex(at)):
+                changed = stock.copy()
+                changed[at - BASE] ^= 4
+                with self.assertRaises(ValueError):
+                    bp.apply(changed, symbols)
 
     def test_bird_af_optional_default_on_and_nfp_clean(self):
         banks = {'bird_af'}
