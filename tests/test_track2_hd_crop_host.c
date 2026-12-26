@@ -507,6 +507,7 @@ static void run_deterministic_retry_tests(void) {
 #define STRESS_L0_W      1024u
 #define STRESS_L0_H      682u
 #define STRESS_ROUNDS    2000u
+#define CAL_SAMPLES      9u
 
 typedef struct stress_l0_ring {
     pthread_mutex_t pool_mutex;
@@ -667,6 +668,46 @@ static void stress_yield_retry(void *user, uint32_t attempt_idx, int was_odd_seq
     host_sleep_us(was_odd_seq ? (r->odd_hold_us + 25u) : (r->odd_hold_us + 15u));
 }
 
+/* A scheduler pause in one crop must not slow the producer for all 2,000
+ * rounds. Use the median 576x384 cost and the original 4.5x duty ratio. */
+static uint32_t stress_flip_period_us(uint64_t samples[CAL_SAMPLES]) {
+    for (uint32_t i = 1u; i < CAL_SAMPLES; ++i) {
+        uint64_t v = samples[i];
+        uint32_t j = i;
+        while (j && samples[j - 1u] > v) {
+            samples[j] = samples[j - 1u];
+            --j;
+        }
+        samples[j] = v;
+    }
+    uint64_t median = samples[CAL_SAMPLES / 2u];
+    uint64_t period = median * 4u + median / 2u;
+    if (period < 1500u) return 1500u;
+    if (period > 200000u) return 200000u;
+    return (uint32_t)period;
+}
+
+static void test_stress_calibration(void) {
+    uint64_t samples[CAL_SAMPLES] = {61000, 999, 1001, 1000, 998, 1000, 1002, 997, 1000};
+    assert(stress_flip_period_us(samples) == 4500u);
+}
+
+/* Leave both threads free-running unless an entire block of crops sees no
+ * producer progress. Wait outside the pool lock, with a hard stall limit. */
+static uint32_t stress_next_flip(stress_l0_ring_t *ring, uint32_t previous) {
+    uint64_t start = host_now_us(NULL);
+    for (;;) {
+        uint32_t flips = __atomic_load_n(&ring->flip_count, __ATOMIC_ACQUIRE);
+        if (flips != previous) return flips;
+        if (host_now_us(NULL) - start >= 2000000u) {
+            fprintf(stderr, "L0 producer stalled at %u flips (period %u us)\n",
+                    flips, ring->flip_period_us);
+            abort();
+        }
+        host_sleep_us(500u);
+    }
+}
+
 typedef struct stress_report {
     uint32_t rounds;
     uint32_t ok_frames;
@@ -676,6 +717,8 @@ typedef struct stress_report {
     uint32_t total_tear_events;
     uint32_t total_odd_seq_events;
     uint32_t l0_flips_observed;
+    uint32_t committed_seq_changes;
+    uint32_t flip_period_us;
     uint32_t max_strip_hold_us;
     double   avg_strip_hold_us;
     double   crop_skip_pct;
@@ -712,26 +755,21 @@ static void run_2000_round_stress_test(stress_report_t *rep) {
     ops.now_us          = host_now_us;
     ops.yield_retry     = stress_yield_retry;
 
-    /* Calibrate producer flip period to preserve the exact Nikon Z8 73.05 Hz duty cycle
-     * (T_L0 = 13.69 ms vs 576x384 Phase A 2.79..3.17 ms -> ratio ~4.3x..4.9x) regardless of
-     * whether running under ASan+UBSan or heavily instrumented TSan! */
+    /* Scale the 73.05 Hz L0 cadence to the host sanitizer's crop cost. */
     {
         z8_bhc_req_t cal_req;
         memset(&cal_req, 0, sizeof(cal_req));
         cal_req.cv_x0 = 0; cal_req.cv_y0 = 0; cal_req.cv_w = 384; cal_req.cv_h = 256;
         cal_req.dst_w = 576u; cal_req.dst_h = 384u; cal_req.strip_h = 16u; cal_req.max_retries = 3u;
         z8_bhc_result_t cal_res;
-        uint64_t ct0 = host_now_us(NULL);
-        for (uint32_t k = 0u; k < 4u; ++k) {
+        uint64_t samples[CAL_SAMPLES];
+        for (uint32_t k = 0u; k < CAL_SAMPLES; ++k) {
+            uint64_t ct0 = host_now_us(NULL);
             assert(z8_hd_crop_frame(&ops, &cal_req, ws, Z8_BHC_FULL_WS_MIN_BYTES, bgr, &cal_res) == Z8_BHC_OK);
+            samples[k] = host_now_us(NULL) - ct0;
         }
-        uint32_t avg_576_us = (uint32_t)((host_now_us(NULL) - ct0) / 4u);
-        uint32_t target_period = avg_576_us * 4u + (avg_576_us >> 1); /* 4.5x = 22.2% duty cycle */
-        if (target_period < 1500u) target_period = 1500u;
-        /* Do not clamp to 13689us under heavily instrumented TSan on slower CI runners,
-         * otherwise producer flips outpace consumer cropping and distort the 4.5x duty cycle. */
-        if (target_period > 200000u) target_period = 200000u;
-        ring.flip_period_us = target_period;
+        ring.flip_period_us = stress_flip_period_us(samples);
+        rep->flip_period_us = ring.flip_period_us;
         ring.odd_hold_us    = 35u;
     }
 
@@ -748,8 +786,12 @@ static void run_2000_round_stress_test(stress_report_t *rep) {
 
     uint64_t hold_sum_acc = 0u;
     uint64_t hold_cnt_acc = 0u;
+    uint32_t previous_flips = 0u, last_seq = 0u;
 
     for (uint32_t r = 0u; r < STRESS_ROUNDS; ++r) {
+        if (r && r % 32u == 0u) {
+            previous_flips = stress_next_flip(&ring, previous_flips);
+        }
         uint32_t ti = r % 3u;
         uint32_t ri = (r / 3u) & 3u;
         uint32_t sh = ((r & 4u) == 0u) ? 8u : 16u;
@@ -787,6 +829,8 @@ static void run_2000_round_stress_test(stress_report_t *rep) {
 
         /* Pixel-exact tear verification across ALL strips & ALL 3 BGR planes for committed res.tap_seq! */
         uint32_t seq   = res.tap_seq;
+        if (last_seq && seq != last_seq) rep->committed_seq_changes++;
+        last_seq = seq;
         uint32_t dst_w = req.dst_w;
         uint32_t dst_h = req.dst_h;
         uint32_t plane = dst_w * dst_h;
@@ -867,10 +911,12 @@ int main(void) {
     run_deterministic_retry_tests();
     printf("[RETRY_UNIT] PASS (2-tear recovery, 3-tear zero-write skip, odd-seqlock recovery, scratch bounds)\n");
 
+    test_stress_calibration();
     stress_report_t srep;
     run_2000_round_stress_test(&srep);
     printf("[STRESS_2000] rounds=%u ok=%u skips=%u (%.3f%%) torn=%u retries=%u "
-           "tear_events=%u odd_seq_events=%u l0_flips=%u avg_hold_us=%.2f max_hold_us=%u\n",
+           "tear_events=%u odd_seq_events=%u l0_flips=%u avg_hold_us=%.2f max_hold_us=%u "
+           "committed_seq_changes=%u period_us=%u\n",
            srep.rounds,
            srep.ok_frames,
            srep.crop_skips,
@@ -881,11 +927,12 @@ int main(void) {
            srep.total_odd_seq_events,
            srep.l0_flips_observed,
            srep.avg_strip_hold_us,
-           srep.max_strip_hold_us);
+           srep.max_strip_hold_us, srep.committed_seq_changes, srep.flip_period_us);
 
     assert(srep.torn_frames == 0u);
     assert(srep.crop_skip_pct < 0.5);
     assert(srep.l0_flips_observed > 50u);
+    assert(srep.committed_seq_changes > 50u);
     printf("[ALL_PASS] Track 2 HD-Crop-30Hz host verification PASSED.\n");
     return 0;
 }
