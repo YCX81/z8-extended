@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /*
- * The two stock-site trampolines of the C30 40 fps option.
+ * The eleven stock-site trampolines of modules/hs-rate (C30 40 fps and C120 140 fps).
  *
  * z8_hs_rate_c40_fraction replaces `ldp w8, w9, [x8]` at 0x41174B34 in the
  * stock rate function. It asks z8_hs_rate_c40_num(w0, w1) about the C30 kind

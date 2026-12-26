@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /*
- * The pure rules of the C30 40 fps option: the state block, the gate, the
- * rate numerator and the post-release count. Nothing here reads a stock
- * address; the EL1 runtime passes the stock inputs in.
+ * The pure rules of modules/hs-rate (C30 40 fps and C120 140 fps): the state
+ * block, the gate, the rate numerator, shutter floor, and post-release count.
+ * Nothing here reads a stock address; the EL1 runtime passes the stock inputs in.
  */
 #include <stddef.h>
 

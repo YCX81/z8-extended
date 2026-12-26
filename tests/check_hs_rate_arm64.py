@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Emulate the two stock-site trampolines of modules/hs-rate (manual check).
+"""Emulate the eleven stock-site trampolines of modules/hs-rate (manual check).
 
 This check is not part of CI. It needs clang, ld.lld, llvm-nm and
 llvm-objcopy, and the unicorn package:

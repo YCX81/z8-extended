@@ -153,7 +153,7 @@
           "name": "hs_rate",
           "lo": "0x40ADD000",
           "hi": "0x40ADE000",
-          "purpose": "High-speed burst rate (C30 40 fps, C120 140 fps) state, gate, shutter floor, post-count logic, and stock-site trampolines (4 KiB; 3,296 bytes linked)"
+          "purpose": "High-speed burst rate (C30 40 fps, C120 140 fps) state, gate, shutter floor, post-count logic, and stock-site trampolines (4 KiB; 3,504 bytes linked)"
         }
       ],
       "summary": "Optional C30 at 40 fps and C120 at 140 fps (with 1/160 s slowest shutter floor), switched independently in Z8 Extensions and off by default. The output goes through the RAW pre-capture pipeline of NikonFirmwarePatch v0.5.2, so the module exists only in a build with the NFP adapter (requires_compat); every other build links its zero-overhead stub and keeps the stock rates."

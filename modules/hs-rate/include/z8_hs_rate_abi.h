@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /*
- * hs-rate: the C30 40 fps option (and the C120 140 fps option of stage 2).
+ * hs-rate: optional C30 40 fps and C120 140 fps high-speed burst rates.
  *
  * The state block is one 128-byte record at a fixed DRAM address. The menu
  * side writes the settings half atomically; the hooks, which run in stock
@@ -43,8 +43,10 @@ extern "C" {
 #define Z8_HS_RATE_EV_STEP_1_0      2u
 
 /* P/A auto-exposure high-speed shutter denominator table (0xA02A61340). */
-#define Z8_HS_RATE_AE_DENOM_C120    120u
-#define Z8_HS_RATE_AE_DENOM_C140    160u
+#define Z8_HS_RATE_AE_DENOM_C120     120u
+#define Z8_HS_RATE_AE_DENOM_C140     160u
+#define Z8_HS_RATE_AE_DENOM_C140_1_2 180u
+#define Z8_HS_RATE_AE_DENOM_C140_1_0 250u
 
 /* P/A auto-exposure C120 shutter floor in Tv * 192 units (stock 1/120 s). */
 #define Z8_HS_RATE_TV192_PA_STOCK   0x52D
@@ -78,7 +80,7 @@ typedef struct Z8HsRateInputs {
     uint32_t photo;      /* 1 in photo mode */
     uint32_t rel_mode;   /* release dial: 3 is C30, 4 is C120 */
     uint32_t hsfc_mode;  /* high-speed frame capture: 3 is C30, 4 is C120 */
-    uint32_t ds_218c;    /* must be 0 */
+    uint32_t ds_218c;    /* DS 0x0000218C liveview photo/movie flag: 0 in photo */
 } Z8HsRateInputs;
 
 /* Fill a state block with its defaults: both options off, stock numerators. */
@@ -125,6 +127,11 @@ int z8_hs_rate_engaged(void);
  * a frame can wait in the buffer while the user turns the dial. A pointer
  * outside DRAM anywhere on the path makes it 0. */
 int z8_hs_rate_frame_engaged(uint64_t step_ctx);
+
+/* 1 while the MakerNote writer metadata source meta_src belongs to a frame
+ * shot with an override that is on (reads *(meta_src + 0x08) -> +0x24A0).
+ * A NULL or out-of-DRAM pointer anywhere on the path makes it 0. */
+int z8_hs_rate_meta_engaged(uint64_t meta_src);
 
 /* The rate numerator of the C30 kind of query (kind 2, index 4): 0 for every
  * other query and while the override does not engage. Counts the query.

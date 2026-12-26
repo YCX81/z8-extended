@@ -1268,7 +1268,7 @@ SECTIONS {
         o = obj / f'v71nf_ext_{src_p.name}.o'
         ext_objs.append(o)
         bird = ['-DZ8_BIRD_AF'] if src_p.name == 'ext_menu_ui.c' and plan.get('bird_af_enabled') else []          # the row of modules/bird-af
-        hs_rate_flag = ['-DZ8_HS_RATE'] if src_p.name == 'ext_menu_ui.c' and plan.get('hs_rate_enabled') else []
+        hs_rate_flag = ['-DZ8_HS_RATE'] if src_p.name in ('ext_menu_ui.c', 'ext_cfg.c') and plan.get('hs_rate_enabled') else []
         cc_pool.add([live_clang, *ext_flags, *bird, *hs_rate_flag, '-c', str(src_p), '-o', str(o)], o)
     ext_asm_srcs = [sq_src_dir / 'sq_hooks.S']
     if plan.get('usb_diag_enabled'):
@@ -1526,7 +1526,7 @@ SECTIONS {
         '*filmsim_*.o *v71r7_b1_*.o *v71r7_b2_*.o *v71nf_ext_*.o '
         '*v71nf_fpf2_*.o *v71nf_reid_*.o *v71nf_uxgrid_*.o *v71nf_p0ux_*.o '
         '*v71nf_aicore_*.o *v71nf_aiext_*.o *v71nf_r10_*.o *v71nf_r10m_*.o '
-        '*v71nf_enrux_*.o *v71nf_fv_*.o *v71nf_c2hd_*.o *v71nf_bnp_*.o *v71nf_bird_*.o *v71nf_fc2z_*.o'
+        '*v71nf_enrux_*.o *v71nf_fv_*.o *v71nf_c2hd_*.o *v71nf_bnp_*.o *v71nf_bird_*.o *v71nf_fc2z_*.o *v71nf_hsrate_*.o'
     )
     filmsim_inc_body = (filmsim_dir / 'filmsim_section.ld.inc').read_text(encoding='utf-8')
     filmsim_inc_body = filmsim_inc_body.replace(
@@ -2116,9 +2116,10 @@ SECTIONS {{
         exports_s1.update({
             'z8_hs_rate_c40_fraction', 'z8_hs_rate_c140_fraction', 'z8_hs_rate_post_limit_entry',
             'z8_hs_rate_shutter_floor', 'z8_hs_rate_ae_denom_entry',
-            'z8_hs_rate_exp_lv_floor', 'z8_hs_rate_exp_hs_floor',
+            'z8_hs_rate_exp_lv_floor', 'z8_hs_rate_exp_hs_floor', 'z8_hs_rate_exp_lv_tv_entry',
             'z8_hs_rate_exp_pa_clamp1', 'z8_hs_rate_exp_pa_clamp2', 'z8_hs_rate_exp_pa_floor_entry',
             'z8_hs_rate_hw_apply', 'z8_hs_rate_engaged', 'z8_hs_rate_frame_engaged',
+            'z8_hs_rate_meta_engaged',
         })
     defined_g = {
         r.split()[-1]

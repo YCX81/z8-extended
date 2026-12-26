@@ -40,8 +40,10 @@ static const ExtLabel4 *help_for_row(uint32_t view, uint32_t row, uint32_t safe,
         [VIEW_AF_OPT] = {H_back,H_enable,H_scene,H_lock,H_coast,H_part,H_depth,H_eye,H_style,H_hits,H_more,H_follow,H_c2hd,H_bird},
         [VIEW_DIAG] = {H_back,H_version,H_save,H_counts,H_status,H_reset},
         [VIEW_AF_MORE] = {H_back},
-        [VIEW_LIVE_FORMAT] = {H_back,H_lp_fmt,H_lp_fmt,H_lp_fmt},
-        [VIEW_HS_RATE] = {H_back,H_hs_c30,H_hs_c120,H_hs_status}
+        [VIEW_LIVE_FORMAT] = {H_back,H_lp_fmt,H_lp_fmt,H_lp_fmt}
+#ifdef Z8_HS_RATE
+        ,[VIEW_HS_RATE] = {H_back,H_hs_c30,H_hs_c120,H_hs_status}
+#endif
     };
     if (view >= sizeof(ids)/sizeof(ids[0]) || row >= EXT_CHILD_ROWS) return &k_help;
     if (view == VIEW_ROOT && safe) {

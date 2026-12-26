@@ -451,7 +451,9 @@ static uint32_t view_row_count(uint32_t view, const ExtSnapshot *s) {
     case VIEW_PHOTO_SOURCE: return 3u;
     case VIEW_AF_OPT:      return sizeof(af_main_rows);
     case VIEW_AF_MORE:     return sizeof(af_more_rows);
+#ifdef Z8_HS_RATE
     case VIEW_HS_RATE:     return 4u;
+#endif
     case VIEW_DIAG:        return 6u;
     default:               return 1u;
     }

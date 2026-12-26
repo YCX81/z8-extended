@@ -92,6 +92,7 @@ All settings apply instantaneously in EL1 with **zero card I/O on the GUI thread
 │   ├── SCSEL0.CFG / 1.CFG        # Auto dual-slot C64 active selector & proxy (32 B)
 │   ├── SC<08x>.REC               # Auto-managed C10..C64 Custom Picture Control archives
 │   ├── PORT0.CFG / PORT1.CFG     # Auto dual-slot Portrait Video toggle (32 B; 8.3 FAT32-safe, legacy PORTRAIT0/1.CFG read fallback)
+│   ├── HSRATE0.CFG / 1.CFG       # Auto dual-slot High-Speed Burst Rate config (64 B; only in --with-nfp builds)
 │   └── SAFE.FLAG                 # [Optional] Unconditional 0-byte Safe Bypass trigger
 ├── DCIM/100LIVE_/                # Default Apple iOS/macOS direct Live Photo pairs (.JPG + .MOV)
 └── LIVEDATA/                     # In-camera Live Photo manifests (.MAN/.LVP), PAIRQ.BIN/.BAK, LIVELOG.BIN
@@ -125,11 +126,11 @@ On boot, the firmware waits up to `3.0 s` for inserted cards to mount:
   - **`Safe (No Card)`** — No card with `FWEXT/` detected (`0 B` dormant).
   - **`Safe (SAFE.FLAG)`** — Physical `SAFE.FLAG` bypass active (`0 B` dormant).
 
-- **Full Multi-Line `?` Help Viewer (`Page 0x7`)**: Highlight any row anywhere inside `Z8 Extensions` (`Page 0x5D5`) and press the physical **`?`** button (or tap the top-right **`?`** icon) to open a full scrollable multi-line help sheet covering all **91 menu items** in all 4 languages (`EN / zh-CN / zh-TW / JA`, 0 missing Stage 3 CJK glyphs).
+- **Full Multi-Line `?` Help Viewer (`Page 0x7`)**: Highlight any row anywhere inside `Z8 Extensions` (`Page 0x5D5`) and press the physical **`?`** button (or tap the top-right **`?`** icon) to open a full scrollable multi-line help sheet covering all **95 menu items** (**99** with `--with-nfp` `Burst speed`) in all 4 languages (`EN / zh-CN / zh-TW / JA`, 0 missing Stage 3 CJK glyphs).
 
-### 3.2 Complete `C 4.71` Root Menu (10 Rows Normal / 4 Rows Safe Bypass)
+### 3.2 Complete `C 4.71` Root Menu (10 Rows Normal; 11 with `--with-nfp` / 4 Rows Safe Bypass)
 
-**Normal Mode (10 Rows)**:
+**Normal Mode (10 Rows; 11 Rows with `--with-nfp`)**:
 
 | Row | English Label | Dynamic Right-Side Value | Action on `OK` / Right |
 | :-: | :--- | :--- | :--- |
@@ -141,8 +142,9 @@ On boot, the firmware waits up to `3.0 s` for inserted cards to mount:
 | 5 | `Slow & Quick (S&Q)` | `Off` / `On` / `Slow 24p..60p` / `Fast 2x..30x` | Opens [Slow & Quick (S&Q)](#9-dual-pipeline-slow--quick-motion-sq--video-row-45-g2-row-94--g1-row-39) |
 | 6 | `Face Priority & Reg` | `Off` / `Registered VIP` / `Leftmost Face` / `Rightmost Face` + `(<n>)` | Opens [Face Priority & Reg](#4-vip-face-priority-re-id-24-avatar-grid-photo-enrollment--native-f2-controls) |
 | 7 | `AF Strategy` | `Off` / `Standard` / `Panasonic style` / `Sony style` / `Hybrid` | Opens [AF Strategy](#5-ai-af-strategy-af-strategy-105-menu-core-2-hd-sub-npu-rg45-guard-hook-b1--expeed-7-models) |
-| 8 | `Diagnostics & Reset` | — | Opens [Diagnostics & Reset](#12-diagnostics--reset-z8-extensions--diagnostics--reset) |
-| 9 | `Back` | — | Returns to Setup Menu |
+| 8 *(NFP only)* | `Burst speed` | `30/120` / `40/120` / `30/140` / `40/140` | Opens [High-Speed Burst Rate](#high-speed-burst-rate-moduleshs-rate-c30-at-40-fps-and-c120-at-140-fps) *(shifts rows below by +1)* |
+| 8 *(or 9)* | `Diagnostics & Reset` | — | Opens [Diagnostics & Reset](#12-diagnostics--reset-z8-extensions--diagnostics--reset) |
+| 9 *(or 10)* | `Back` | — | Returns to Setup Menu |
 
 **Safe Bypass Mode (4 Rows)**:
 
@@ -488,10 +490,10 @@ This option appears only in builds that include `--with-nfp` (or `--with-nfp-bun
 Keep these limits in mind while `40 fps` or `140 fps` is active:
 
 - At `140 fps`, the slowest allowed shutter speed is `1/160 s` (at `1/3 EV` step, `1/180 s` at `1/2 EV` step, and `1/250 s` at `1 EV` step).
-- Pre-release capture time options cover a shorter real-world duration than their nominal labels because the camera captures more frames per second.
+- Pre-release capture (`d3`) keeps the stock 30-frame (C30) and 120-frame (C120) buffers, so a nominal `1 s` pre-release covers about `0.75 s` at `40 fps` and `0.86 s` at `140 fps`.
 - In `C120` at `140 fps`, total pre-release plus post-release frames stay inside the stock 225-frame budget; with `HE★` and pre-release set to `0.5 s` or longer, post-release capture is about 1 second.
 - Film Simulation, Optical HDF, Film Grain, and 3D LUT photo grading skip frames captured under the `40 fps` or `140 fps` override.
-- `C30` at `40 fps` works in both `FX` and `DX`; `C120` at `140 fps` is `FX` only (same as stock `C120`).
+- `C30` at `40 fps` works in both `FX` and `DX`; `C120` at `140 fps` also works with Image Area set to either `FX` or `DX` (capturing the stock 11 MP DX sensor crop).
 
 > [!CAUTION]
 > **Mandatory Stock Rollback Rule**: If you built with `--with-nfp` and used `4:3`, `2.39:1`, or `65:24` still crop ratios, you **MUST** switch `Photo Shooting Menu → Choose image area` back to **`FX`** before flashing official stock Nikon firmware (`Z_8_0311.bin` or newer)!

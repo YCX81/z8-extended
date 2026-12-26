@@ -1660,6 +1660,7 @@ static void load_all_configs(ExtCfgCtx *ctx, char drv) {
         hw_set_portrait(best.portrait_on);
     }
 
+#ifdef Z8_HS_RATE
     /* 4e. HSRATE0/1.CFG (High-Speed Burst Rate; defaults to stock 30/120 fps) */
     {
         ExtHsRateCfg best;
@@ -1682,6 +1683,7 @@ static void load_all_configs(ExtCfgCtx *ctx, char drv) {
         if (found) loaded_bits |= Z8_NF_SAVE_HSRATE;
         z8_hs_rate_hw_apply(best.c30_rate, best.c120_rate);
     }
+#endif
 
     /* 4b. Slow & Quick Motion (S&Q): SQ0.CFG / SQ1.CFG (v2 + seamless v1 migration) */
     {
@@ -1913,10 +1915,16 @@ static void flush_dirty_saves(ExtCfgCtx *ctx) {
         ext_cfg_apply_pref_drive(SC_DRIVE_AUTO);
         ext_cfg_apply_c64_limit(64u);
         ext_cfg_apply_c64_hide_c20(0u);
+#ifdef Z8_HS_RATE
         ext_cfg_apply_hs_rate(0u, 0u);
+#endif
         dirty |= Z8_NF_SAVE_LIVEPHOTO | Z8_NF_SAVE_FILMSIM | Z8_NF_SAVE_LUT |
                  Z8_NF_SAVE_PORTRAIT | Z8_NF_SAVE_SQ | Z8_NF_SAVE_FACEPRIO |
-                 Z8_NF_SAVE_AFOPT | Z8_NF_SAVE_HSRATE | Z8_NF_SAVE_SLTCARD | Z8_NF_ACT_C64_SYNC;
+                 Z8_NF_SAVE_AFOPT | Z8_NF_SAVE_SLTCARD | Z8_NF_ACT_C64_SYNC
+#ifdef Z8_HS_RATE
+                 | Z8_NF_SAVE_HSRATE
+#endif
+                 ;
     }
 
     if (dirty & Z8_NF_SAVE_LIVEPHOTO) {
@@ -2162,6 +2170,7 @@ static void flush_dirty_saves(ExtCfgCtx *ctx) {
         }
     }
 
+#ifdef Z8_HS_RATE
     if (dirty & Z8_NF_SAVE_HSRATE) {
         uint32_t ns = ctx->hs_slot ^ 1u;
         ctx->hs_seq++;
@@ -2174,6 +2183,7 @@ static void flush_dirty_saves(ExtCfgCtx *ctx) {
             __atomic_fetch_add(&c->cfg_saves_err, 1u, __ATOMIC_RELAXED);
         }
     }
+#endif
 
     if (dirty & Z8_NF_ACT_C64_SYNC) {
         c64_commit_dirty(ctx, drv, 1);

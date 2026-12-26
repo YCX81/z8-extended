@@ -15,6 +15,8 @@ int main(void)
     assert(z8_hs_rate_engaged() == 0);
     assert(z8_hs_rate_frame_engaged(0u) == 0);
     assert(z8_hs_rate_frame_engaged(UINT64_C(0xA00020000)) == 0);
+    assert(z8_hs_rate_meta_engaged(0u) == 0);
+    assert(z8_hs_rate_meta_engaged(UINT64_C(0xA00020000)) == 0);
     assert(z8_hs_rate_c40_num(2u, 4u) == 0u);
     assert(z8_hs_rate_c40_num(0u, 0u) == 0u);
     assert(z8_hs_rate_c140_num(14u, 0u) == 0u);
@@ -33,6 +35,8 @@ int main(void)
     z8_hs_rate_hw_apply(1u, 1u);
     assert(z8_hs_rate_engaged() == 0);
     assert(z8_hs_rate_frame_engaged(UINT64_C(0xA00020000)) == 0);
+    assert(z8_hs_rate_meta_engaged(0u) == 0);
+    assert(z8_hs_rate_meta_engaged(UINT64_C(0xA00020000)) == 0);
     assert(z8_hs_rate_c40_num(2u, 4u) == 0u);
     assert(z8_hs_rate_c140_num(14u, 0u) == 0u);
     assert(z8_hs_rate_post_limit(0u) == 0u);

@@ -622,6 +622,44 @@ static void test_frame_engaged_reads_the_frame_mode(void)
     assert(z8_hs_rate_frame_engaged(ctx) == 0);
     *(uint64_t *)(void *)(block + 0x1000u + 0x790u) = m;
     assert(z8_hs_rate_frame_engaged(ctx) == 1);
+
+    /* End-of-window bounds: pointer inside DRAM whose field straddles end is rejected. */
+    assert(z8_hs_rate_frame_engaged(end - 0x18u) == 0);
+    *(uint64_t *)(void *)(block + 0x1000u + 0x790u) = end - 0x24a0u;
+    assert(z8_hs_rate_frame_engaged(ctx) == 0);
+    *(uint64_t *)(void *)(block + 0x1000u + 0x790u) = m;
+
+    /* Out-of-range numerators in the state block must not engage. */
+    FRAME_MODE = 3u;
+    z8_hs_rate_host_state.c40_num = Z8_HS_RATE_C40_NUM_MAX + 1u;
+    assert(z8_hs_rate_frame_engaged(ctx) == 0);
+    z8_hs_rate_host_state.c40_num = Z8_HS_RATE_C40_NUM_DEFAULT;
+    assert(z8_hs_rate_frame_engaged(ctx) == 1);
+    FRAME_MODE = 4u;
+    z8_hs_rate_host_state.c140_num = Z8_HS_RATE_C140_NUM_MIN - 1u;
+    assert(z8_hs_rate_frame_engaged(ctx) == 0);
+    z8_hs_rate_host_state.c140_num = Z8_HS_RATE_C140_NUM_DEFAULT;
+    assert(z8_hs_rate_frame_engaged(ctx) == 1);
+
+    /* MakerNote meta_src path: *(meta_src + 0x08) -> frame metadata M -> +0x24a0. */
+    {
+        uint64_t mn_src = ctx + 0x0800u;
+        *(uint64_t *)(void *)(block + 0x0800u + 0x08u) = m;
+        set_inputs(1u, 0u, 0u, 0u);                          /* dial turned back to Single */
+        FRAME_MODE = 3u;
+        z8_hs_rate_hw_apply(1u, 0u);
+        assert(z8_hs_rate_meta_engaged(mn_src) == 1);        /* C30 frame wins over dial */
+        FRAME_MODE = 4u;
+        assert(z8_hs_rate_meta_engaged(mn_src) == 0);        /* C140 off */
+        z8_hs_rate_hw_apply(0u, 1u);
+        assert(z8_hs_rate_meta_engaged(mn_src) == 1);        /* C120 frame wins over dial */
+        FRAME_MODE = 0u;
+        assert(z8_hs_rate_meta_engaged(mn_src) == 0);        /* normal Single frame */
+        assert(z8_hs_rate_meta_engaged(0u) == 0);
+        assert(z8_hs_rate_meta_engaged(end - 8u) == 0);
+        *(uint64_t *)(void *)(block + 0x0800u + 0x08u) = 0u;
+        assert(z8_hs_rate_meta_engaged(mn_src) == 0);
+    }
 #undef FRAME_MODE
 
     free(block);
@@ -653,12 +691,24 @@ static void run_runtime_tests(void)
     assert(z8_hs_rate_shutter_floor_code() == (uint32_t)Z8_HS_RATE_SHUTTER_1_125);
     assert(z8_hs_rate_ae_denom(1u, 120u) == 120u);
 
-    z8_hs_rate_hw_apply(0u, 1u);                        /* C140 on: 0xB0 floor, 160 denom for C120 only */
+    set_inputs(1u, 4u, 4u, 0u);                         /* photo + C120 */
+    host_ev_step = Z8_HS_RATE_EV_STEP_1_3;
+    z8_hs_rate_hw_apply(0u, 1u);                        /* C140 on: 0xB0 floor, EV-stepped denom for C120 only */
     assert(z8_hs_rate_shutter_floor_code() == (uint32_t)Z8_HS_RATE_SHUTTER_1_160);
     assert(z8_hs_rate_ae_denom(0u, 60u) == 60u);        /* C15 untouched */
-    assert(z8_hs_rate_ae_denom(1u, 120u) == 160u);      /* C120 -> 1/160 */
+    assert(z8_hs_rate_ae_denom(1u, 120u) == 160u);      /* C120 1/3 EV -> 1/160 */
     assert(z8_hs_rate_ae_denom(2u, 60u) == 60u);        /* C30 untouched */
     assert(z8_hs_rate_ae_denom(3u, 60u) == 60u);        /* C60 untouched */
+    host_ev_step = Z8_HS_RATE_EV_STEP_1_2;
+    assert(z8_hs_rate_ae_denom(1u, 120u) == 180u);      /* C120 1/2 EV -> 1/180 */
+    host_ev_step = Z8_HS_RATE_EV_STEP_1_0;
+    assert(z8_hs_rate_ae_denom(1u, 120u) == 250u);      /* C120 1 EV -> 1/250 */
+    host_ev_step = Z8_HS_RATE_EV_STEP_1_3;
+    set_inputs(0u, 4u, 4u, 0u);                         /* video mode: denom untouched */
+    assert(z8_hs_rate_ae_denom(1u, 120u) == 120u);
+    set_inputs(1u, 4u, 4u, 1u);                         /* DS 0x218C movie liveview: untouched */
+    assert(z8_hs_rate_ae_denom(1u, 120u) == 120u);
+    set_inputs(1u, 4u, 4u, 0u);
 
     /* Illegal enable word (2): stock floor and stock denom stand. */
     z8_hs_rate_host_state.c140_on = 2u;

@@ -19,6 +19,12 @@ int z8_hs_rate_frame_engaged(uint64_t step_ctx)
     return 0;
 }
 
+int z8_hs_rate_meta_engaged(uint64_t meta_src)
+{
+    (void)meta_src;
+    return 0;
+}
+
 uint32_t z8_hs_rate_c40_num(uint32_t kind, uint32_t idx)
 {
     (void)kind;

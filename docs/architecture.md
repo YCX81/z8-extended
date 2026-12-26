@@ -5,7 +5,7 @@
 ```text
 z8-extended/
 ├── core/               # Pure-EL1 runtime base, Layer 0 preview, display binding, CJK font, standalone .bin codec
-├── modules/            # Self-contained feature modules (with optional compile-time stubbing for lut-3d, bird-af & usb-diag)
+├── modules/            # Self-contained feature modules (with optional compile-time stubbing for lut-3d, bird-af, hs-rate & usb-diag)
 └── compat/nfp/         # External non-fork compatibility adapter & packager for upstream XinmiaoZhao/NikonFirmwarePatch v0.5.2
 ```
 
@@ -64,10 +64,9 @@ In `C 4.71` (`04.71.p3`), **`+118.75 KiB`** of additional zero-collision ROM cap
 | `0x40A78000..0x40A80000` | 32.0 KiB | `modules/ai-af` (`menu_aux`) | Multi-line `?` help index (`Page 0x7`), zh-TW/JA help strings & menu renderers (capped `< 0x40A7F800` clear of playback icons) |
 | `0x40ACFB00..0x40AD2E00` | 12.75 KiB | `core` (`reserve_lang_a`) | P0 Re-ID FSM, body tier classifier & zh-CN `?` help strings (reclaimed via `share_tables.py`) |
 | `0x40AD9400..0x40ADD000` | 15.0 KiB | `core` (`reserve_lang_b`) | Auto HD 480 controller helpers (inside `0x40AD9400..0x40AE6000` shared table span) |
-| `0x40948000..0x4094B000` | 12.0 KiB | `compat/spaf` *(optional)* | Relocated single-point AF v36-lite core/arena + safe-bypass gates (registered in `modules/registry.json`, alias-audited) |
-| `0x40ADD000..0x40ADE000` | 4.0 KiB | `modules/hs-rate` *(optional, requires `compat/nfp`)* | High-speed burst rate (C30 at 40 fps, C120 at 140 fps) pure gate, shutter floor, EL1 runtime, and stock-site trampolines (3,296 bytes linked, alias-audited) |
+| `0x40ADD000..0x40ADE000` | 4.0 KiB | `modules/hs-rate` *(optional, requires `compat/nfp`)* | High-speed burst rate (C30 at 40 fps, C120 at 140 fps) pure gate, shutter floor, EL1 runtime, and stock-site trampolines (alias-audited) |
 | `0x40AEF900..0x40AF2C00` | 12.75 KiB | `core` (`reserve_lang_c`) | Body Re-ID FSM step & shared Core 2 / XM6 read-only tables (reclaimed via `share_tables.py`) |
-| `0x40AF3000..0x40AF4000` | 4.0 KiB | `modules/ai-af` (`core2_hd_ext`) | Extended Core 2 HD Sub-NPU helpers |
+| `0x40AF3000..0x40AF4000` | 4.0 KiB | `modules/ai-af` (`core2_hd_ext`) | Extended Core 2 HD Sub-NPU helpers, `ext_cfg` apply helpers, and optional `hs-rate` zero-overhead stub |
 | `0x40AF4000..0x40AFA000` | 24.0 KiB | `compat/nfp` *(optional)* | Relocated NFP `v0.5.2` `R7/R9` `area_p2_quick`, `area_p2_variants`, `area_hlg_develop` (RW-alias `0xA100F9F80`) |
 | `0x40AFA000..0x40B00000` | 24.0 KiB | `modules/face-priority` (`face_ux_grid`) | `600×380` Sample Inspector Wall & blue-box direct-confirm helpers |
 | `0x40B01000..0x40B08000` | 28.0 KiB | `modules/face-priority` (`face_reid_p0`) | P0 Re-ID state machine & face geometry v2 |

@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /*
- * The EL1 glue of the C30 40 fps option. It reads the stock words of the
- * gate, it finds the state block, and it hands the pure rules of
- * z8_hs_rate.c what they need. The hooks run in stock threads, so every
- * write to the block is atomic and nothing locks.
+ * The EL1 glue of modules/hs-rate (C30 40 fps and C120 140 fps). It reads the
+ * stock words of the gate, finds the state block, and hands the pure rules of
+ * z8_hs_rate.c what they need. The hooks run in stock threads, so every write
+ * to the block is atomic and nothing locks.
  */
 #include <stddef.h>
 #include <stdint.h>
@@ -17,7 +17,7 @@
 #define Z8_HS_RATE_PHOTO_VA       UINT64_C(0xA03D74254)   /* 1 in photo mode */
 #define Z8_HS_RATE_REL_MODE_VA    UINT64_C(0xA03D7C7A4)   /* the release dial: 3 is C30, 4 is C120 */
 #define Z8_HS_RATE_HSFC_MODE_VA   UINT64_C(0xA03BC6BC8)   /* high-speed frame capture: 3 is C30, 4 is C120 */
-#define Z8_HS_RATE_DS_218C_VA     UINT64_C(0xA03D7C79C)   /* must be 0 */
+#define Z8_HS_RATE_DS_218C_VA     UINT64_C(0xA03D7C94C)   /* DS 0x0000218C: liveview photo/movie flag (0=photo) */
 #define Z8_HS_RATE_EV_STEP_VA     UINT64_C(0xA03D6C6FC)   /* b2 EV step: 0=1/3, 1=1/2, 2=1 EV */
 #define Z8_HS_RATE_POST_LIMIT_VA  UINT64_C(0x40F96584)    /* the stock post-release count */
 
@@ -35,6 +35,7 @@
 #define Z8_HS_RATE_DRAM_HI        UINT64_C(0xA40000000)
 #define Z8_HS_RATE_CTX_OUTER      0x18u     /* develop step context -> R */
 #define Z8_HS_RATE_OUTER_META     0x790u    /* R -> frame metadata M */
+#define Z8_HS_RATE_MN_META        0x08u     /* MakerNote meta_src -> frame metadata M */
 #define Z8_HS_RATE_META_MODE      0x24A0u   /* M -> the release mode the frame was shot in */
 
 #define Z8_HS_RATE_SETTING_WORDS  (0x40u / 4u)
@@ -69,9 +70,12 @@ static uint32_t counter_low(void)
     return 0u;
 }
 
-static int in_dram(uint64_t va)
+static int in_dram_range(uint64_t va, uint64_t offset, uint64_t size)
 {
-    return va >= z8_hs_rate_host_dram[0] && va < z8_hs_rate_host_dram[1];
+    uint64_t lo = z8_hs_rate_host_dram[0];
+    uint64_t hi = z8_hs_rate_host_dram[1];
+
+    return va >= lo && va < hi && offset <= hi - va && size <= (hi - va) - offset;
 }
 #else
 volatile Z8HsRateState *z8_hs_rate_state(void)
@@ -109,9 +113,11 @@ static uint32_t counter_low(void)
     return (uint32_t)v;
 }
 
-static int in_dram(uint64_t va)
+static int in_dram_range(uint64_t va, uint64_t offset, uint64_t size)
 {
-    return va >= Z8_HS_RATE_DRAM_LO && va < Z8_HS_RATE_DRAM_HI;
+    return va >= Z8_HS_RATE_DRAM_LO && va < Z8_HS_RATE_DRAM_HI &&
+           offset <= Z8_HS_RATE_DRAM_HI - va &&
+           size <= (Z8_HS_RATE_DRAM_HI - va) - offset;
 }
 #endif
 
@@ -162,28 +168,46 @@ int z8_hs_rate_engaged(void)
     return z8_hs_rate_num(&cur, &in, 0) != 0u || z8_hs_rate_num(&cur, &in, 1) != 0u;
 }
 
-int z8_hs_rate_frame_engaged(uint64_t step_ctx)
+static int frame_meta_engaged(uint64_t meta)
 {
     Z8HsRateState cur;
-    uint64_t outer, meta;
     uint32_t mode;
 
-    if (!in_dram(step_ctx))
-        return 0;
-    outer = read_u64(step_ctx + Z8_HS_RATE_CTX_OUTER);
-    if (!in_dram(outer))
-        return 0;
-    meta = read_u64(outer + Z8_HS_RATE_OUTER_META);
-    if (!in_dram(meta))
+    if (!in_dram_range(meta, Z8_HS_RATE_META_MODE, 4u))
         return 0;
     mode = read_u32(meta + Z8_HS_RATE_META_MODE);
     if (!load_settings(&cur))
         return 0;
     if (mode == Z8_HS_RATE_MODE_C30)
-        return cur.c40_on == 1u;
+        return cur.c40_on == 1u &&
+               cur.c40_num >= Z8_HS_RATE_C40_NUM_MIN &&
+               cur.c40_num <= Z8_HS_RATE_C40_NUM_MAX;
     if (mode == Z8_HS_RATE_MODE_C120)
-        return cur.c140_on == 1u;
+        return z8_hs_rate_c140_armed(&cur);
     return 0;
+}
+
+int z8_hs_rate_frame_engaged(uint64_t step_ctx)
+{
+    uint64_t outer, meta;
+
+    if (!in_dram_range(step_ctx, Z8_HS_RATE_CTX_OUTER, 8u))
+        return 0;
+    outer = read_u64(step_ctx + Z8_HS_RATE_CTX_OUTER);
+    if (!in_dram_range(outer, Z8_HS_RATE_OUTER_META, 8u))
+        return 0;
+    meta = read_u64(outer + Z8_HS_RATE_OUTER_META);
+    return frame_meta_engaged(meta);
+}
+
+int z8_hs_rate_meta_engaged(uint64_t meta_src)
+{
+    uint64_t meta;
+
+    if (!in_dram_range(meta_src, Z8_HS_RATE_MN_META, 8u))
+        return 0;
+    meta = read_u64(meta_src + Z8_HS_RATE_MN_META);
+    return frame_meta_engaged(meta);
 }
 
 uint32_t z8_hs_rate_c40_num(uint32_t kind, uint32_t idx)
@@ -264,10 +288,20 @@ uint32_t z8_hs_rate_shutter_floor_code(void)
 uint32_t z8_hs_rate_ae_denom(uint32_t hs_idx, uint32_t stock_denom)
 {
     Z8HsRateState cur;
+    Z8HsRateInputs in;
+    uint32_t step;
 
-    if (hs_idx == 1u && load_settings(&cur) && z8_hs_rate_c140_armed(&cur))
-        return Z8_HS_RATE_AE_DENOM_C140;
-    return stock_denom;
+    if (hs_idx != 1u || !load_settings(&cur) || !z8_hs_rate_c140_armed(&cur))
+        return stock_denom;
+    in = z8_hs_rate_inputs();
+    if (in.photo != 1u || in.ds_218c != 0u)
+        return stock_denom;
+    step = z8_hs_rate_ev_step();
+    if (step == Z8_HS_RATE_EV_STEP_1_0)
+        return Z8_HS_RATE_AE_DENOM_C140_1_0;
+    if (step == Z8_HS_RATE_EV_STEP_1_2)
+        return Z8_HS_RATE_AE_DENOM_C140_1_2;
+    return Z8_HS_RATE_AE_DENOM_C140;
 }
 
 int32_t z8_hs_rate_exp_lv_tv192(int32_t stock_tv192)
@@ -278,7 +312,7 @@ int32_t z8_hs_rate_exp_lv_tv192(int32_t stock_tv192)
     if (!load_settings(&cur) || !z8_hs_rate_c140_armed(&cur))
         return stock_tv192;
     in = z8_hs_rate_inputs();
-    if (in.photo != 1u || in.rel_mode != Z8_HS_RATE_MODE_C120)
+    if (in.photo != 1u || in.ds_218c != 0u || in.rel_mode != Z8_HS_RATE_MODE_C120)
         return stock_tv192;
     return z8_hs_rate_slowest_code(z8_hs_rate_ev_step(), 1) * 8;
 }
@@ -286,10 +320,12 @@ int32_t z8_hs_rate_exp_lv_tv192(int32_t stock_tv192)
 int32_t z8_hs_rate_exp_hs_tv192(int32_t stock_tv192)
 {
     Z8HsRateState cur;
+    Z8HsRateInputs in;
 
     if (!load_settings(&cur) || !z8_hs_rate_c140_armed(&cur))
         return stock_tv192;
-    if (z8_hs_rate_inputs().photo != 1u)
+    in = z8_hs_rate_inputs();
+    if (in.photo != 1u || in.ds_218c != 0u)
         return stock_tv192;
     return z8_hs_rate_slowest_code(z8_hs_rate_ev_step(), 1) * 8;
 }
@@ -303,7 +339,7 @@ int32_t z8_hs_rate_exp_lv_tv_clamp(int32_t stock_tv192)
     if (!load_settings(&cur) || !z8_hs_rate_c140_armed(&cur))
         return stock_tv192;
     in = z8_hs_rate_inputs();
-    if (in.photo != 1u || in.rel_mode != Z8_HS_RATE_MODE_C120)
+    if (in.photo != 1u || in.ds_218c != 0u || in.rel_mode != Z8_HS_RATE_MODE_C120)
         return stock_tv192;
     floor_tv192 = z8_hs_rate_slowest_code(z8_hs_rate_ev_step(), 1) * 8;
     return z8_hs_rate_clamp_shutter(stock_tv192, floor_tv192);
