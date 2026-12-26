@@ -1075,8 +1075,8 @@ uint32_t z8_bird_af_turn(void)
         t->epoch = epoch;
         t->area = 0;
     }
-    (void)bird_get(&a, &m->asked, sizeof a);
-    here = ours_in(&a);
+    here = bird_get(&a, &m->asked, sizeof a) && ours_in(&a) &&
+           bird_photo_area() != Z8_SETDB_AF_AREA_SINGLE;
     if (!here || a.area != (int)t->area) {
         if (here)
             start(m, (uint32_t)a.area);
@@ -1369,7 +1369,7 @@ int z8_bird_lens_order(struct bird_memory *m, uintptr_t in, uintptr_t me)
         s->z = lens - lens_um_of(camera, goal - steps);
         s->v = 0;
     }
-    if (!p->ours)
+    if (!p->ours || !bird_area_current(m, t->area))
         return -1;
     *(volatile uint8_t *)(at + LENS_ORDER) = 1;
     *(volatile int32_t *)(at + LENS_SPEED) = (int32_t)speed;

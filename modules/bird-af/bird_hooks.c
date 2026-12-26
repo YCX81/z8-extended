@@ -110,7 +110,7 @@ uint64_t z8_bird_hits(uintptr_t in, uintptr_t b, REST)
         if (bird_runs_m(m) && in_dram(hits)) {
             if ((uintptr_t)wide(in + OF_HITS) == hits)
                 take(m, in, hits);
-            if (bird_get(&t, &m->target, sizeof t) && t.area)
+            if (bird_get(&t, &m->target, sizeof t) && bird_area_current(m, t.area))
                 hand_on(hits, &t);
         }
     }
@@ -155,7 +155,8 @@ uint64_t z8_bird_window(uintptr_t in, uintptr_t out, REST)
     w = half(in + 0x32);
     t = half(in + 0x34);
     map = (volatile int64_t *)(uintptr_t)wide(out + 0x18);
-    if (!r || !map || w <= 0 || t <= 0 || of_w <= 0 || of_h <= 0 || !bird_runs_m(m) || !m->target.area || !bird_get(&q, &m->wanted, sizeof q))
+    if (!r || !map || w <= 0 || t <= 0 || of_w <= 0 || of_h <= 0 || !bird_runs_m(m) ||
+        !bird_get(&q, &m->wanted, sizeof q) || !bird_area_current(m, m->target.area))
         return r;
     scale = bird_imin(bird_imax(q.scale, bird_imax((1024 * w + of_w - 1) / of_w, (1024 * t + of_h - 1) / of_h)), 1024);
     x = side(q.x, scale, w, w, of_w, step, n);
@@ -201,10 +202,10 @@ uint64_t z8_bird_lens(uintptr_t in, uintptr_t b, REST)
     int focused = -1;
     uint64_t r;
 
-    if (m && bird_runs_m(m) && m->target.area)
+    if (m && bird_runs_m(m) && bird_area_current(m, m->target.area))
         focused = z8_bird_lens_order(m, in, (uintptr_t)wide(in + 8));
     r = STOCK(0x40E0F660)(in, b, c, d, e, f, g, h);
-    if (focused >= 0)
+    if (focused >= 0 && bird_area_current(m, m->target.area))
         call_focused(in, focused);
     return r;
 }

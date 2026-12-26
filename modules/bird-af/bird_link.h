@@ -21,6 +21,7 @@
 
 #include "rules/bird.h"
 #include "z8_bird_af.h"
+#include "z8_faceprio_abi.h"
 #include "z8_nf_shared.h"
 
 #define BIRD_SUBJECT 5u                 /* the subject setting */
@@ -180,11 +181,14 @@ extern struct bird_anchor z8_bird_host_anchor;
 extern struct bird_memory z8_bird_host_memory;
 extern struct bird_pictures z8_bird_host_pictures;
 extern uint32_t z8_bird_host_ms;
+extern uint32_t z8_bird_host_photo_area;
 
 static inline volatile struct bird_anchor *bird_anchor(void) { return &z8_bird_host_anchor; }
 static inline uint32_t bird_ms(void) { return z8_bird_host_ms; }
+static inline uint32_t bird_photo_area(void) { return z8_bird_host_photo_area; }
 #else
 static inline volatile struct bird_anchor *bird_anchor(void) { return (volatile struct bird_anchor *)(uintptr_t)BIRD_ANCHOR_VA; }
+static inline uint32_t bird_photo_area(void) { return *(const volatile uint32_t *)(uintptr_t)Z8_DRAM_PHOTO_AF_AREA_MODE_VA; }
 
 static inline uint32_t bird_ms(void)
 {
@@ -252,6 +256,18 @@ static inline int bird_get(void *to, const void *from, unsigned bytes)
         }
     }
     return 0;
+}
+
+/* The window request and the photo setting can change in either order.
+ * Leave single-point AF to the camera immediately, even if the worker
+ * still has a fresh target (or an empty result) from the previous area. */
+static inline int bird_area_current(const struct bird_memory *m, uint32_t area)
+{
+    struct bird_asked a;
+
+    return area && area != Z8_SETDB_AF_AREA_SINGLE &&
+           bird_get(&a, &m->asked, sizeof a) && (uint32_t)a.area == area &&
+           bird_photo_area() != Z8_SETDB_AF_AREA_SINGLE;
 }
 
 /* The middle of a part stays in the picture. */

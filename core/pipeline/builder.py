@@ -43,6 +43,8 @@ CS_LIMIT = 0x40A30000
 CORE2 = REPO_ROOT / 'modules/face-priority/xm6_neupro/patch_elf2.py'
 BASE = MAIN_BASE_VA
 ID_OFF = BUILD_ID_VA - BASE
+BUNDLED_CJK_FONT = REPO_ROOT / 'third_party/noto-sans-sc/NotoSansSC-wght.ttf'
+BUNDLED_CJK_SHA256 = 'a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da'
 
 # Histogram vertical layout patch bytes (Stage 0 Portrait)
 HIST_CODE_V50 = bytes.fromhex(
@@ -107,35 +109,19 @@ def find_optional_compiler(name: str, major: int) -> tuple[str, str] | None:
 
 
 def find_default_font() -> Path | None:
-    # Prefer SIL OFL 1.1 open-source CJK TrueType fonts first; fall back to
-    # local OS system fonts for personal builds when OFL fonts are not installed.
-    home = Path.home()
-    candidates = (
-        # SIL OFL 1.1 Noto Sans SC / CJK (TrueType / Variable TTF)
-        home / 'Library/Fonts/NotoSansSC[wght].ttf',
-        home / 'Library/Fonts/NotoSansSC-VF.ttf',
-        home / 'Library/Fonts/NotoSansSC-Regular.ttf',
-        Path('/Library/Fonts/NotoSansSC[wght].ttf'),
-        Path('/Library/Fonts/NotoSansSC-VF.ttf'),
-        Path('/Library/Fonts/NotoSansSC-Regular.ttf'),
-        home / '.local/share/fonts/NotoSansSC[wght].ttf',
-        home / '.local/share/fonts/NotoSansSC-VF.ttf',
-        home / '.local/share/fonts/NotoSansSC-Regular.ttf',
-        Path('/usr/share/fonts/truetype/noto/NotoSansSC[wght].ttf'),
-        Path('/usr/share/fonts/truetype/noto/NotoSansSC-Regular.ttf'),
-        Path('/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc'),
-        Path('/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc'),
-        Path('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc'),
-        # OS system CJK fallbacks (for local personal builds only)
-        Path('/mnt/c/Windows/Fonts/msyh.ttc'),
-        Path('/mnt/c/Windows/Fonts/msyh.ttf'),
-        Path('/System/Library/Fonts/PingFang.ttc'),
-        Path('/System/Library/Fonts/STHeiti Medium.ttc'),
-    )
-    for p in candidates:
-        if p.is_file():
-            return p
-    return None
+    """Never substitute a host font. Its outlines may exceed the ROM budget."""
+    return BUNDLED_CJK_FONT if BUNDLED_CJK_FONT.is_file() else None
+
+
+def cjk_font_path(font_path: Path | None) -> Path:
+    return font_path.expanduser().resolve() if font_path is not None else BUNDLED_CJK_FONT
+
+
+def cjk_font_digest(path: Path) -> str:
+    digest = sha256_file(path)
+    if path == BUNDLED_CJK_FONT and digest != BUNDLED_CJK_SHA256:
+        raise ValueError(f'Bundled Noto Sans SC SHA-256 mismatch. Restore {path} from the repository.')
+    return digest
 
 
 def assemble_flat(clang: str, src_path: Path, base_addr: int, defs: list[str], tmp: Path) -> bytes:
@@ -257,8 +243,8 @@ def _verify_bird_layout(bounds: dict[str, tuple[int, int]], linked: bytes | byte
             raise ValueError(f'{name} call site modified after linking')
 
 
-def required_paths_for_plan(plan: dict) -> list[Path]:
-    """Return every repository-local source path required by the given build plan."""
+def required_paths_for_plan(plan: dict, *, font_path: Path | None = None) -> list[Path]:
+    """Return build inputs including an optional user-supplied font."""
     r = REPO_ROOT
     req: list[Path] = [
         # Core
@@ -418,7 +404,11 @@ def required_paths_for_plan(plan: dict) -> list[Path]:
             r / 'modules/filmsim-hdf/xm6_coexist/coexist_manifest.json',
         ]
     if plan['font_cjk_enabled']:
+        font = cjk_font_path(font_path)
+        if font == BUNDLED_CJK_FONT:
+            req.append(font.with_name('OFL.txt'))
         req += [
+            font,
             r / 'core/font-cjk/build_cjk_hif.py',
             r / 'core/font-cjk/patch_v68.py',
             r / 'core/font-cjk/v68_patch_code.c',
@@ -481,8 +471,9 @@ def required_paths_for_plan(plan: dict) -> list[Path]:
     return req
 
 
-def check_paths_for_plan(plan: dict) -> list[str]:
-    return [str(p.relative_to(REPO_ROOT)) for p in required_paths_for_plan(plan) if not p.is_file()]
+def check_paths_for_plan(plan: dict, *, font_path: Path | None = None) -> list[str]:
+    return [str(p.relative_to(REPO_ROOT) if p.is_relative_to(REPO_ROOT) else p)
+            for p in required_paths_for_plan(plan, font_path=font_path) if not p.is_file()]
 
 
 def _build_cardslot_cave(clang: str, out_dir: Path) -> Path:
@@ -711,9 +702,12 @@ def run_build(
     if os.name != 'posix':
         raise RuntimeError('From-source AArch64 compilation requires Linux, WSL2, or POSIX LLVM 21 toolchain')
 
-    missing = check_paths_for_plan(plan)
+    missing = check_paths_for_plan(plan, font_path=font_path)
     if missing:
-        raise FileNotFoundError(f'Missing repository paths for build plan: {missing[:5]}')
+        raise FileNotFoundError(f'Missing inputs for build plan: {missing[:5]}')
+    if plan['font_cjk_enabled']:
+        fp = cjk_font_path(font_path)
+        font_sha = cjk_font_digest(fp)
 
     live_clang, live_clang_ver = find_compiler(live_clang_name, 21)
     opt_movie = find_optional_compiler(movie_clang_name, 18)
@@ -1363,15 +1357,12 @@ SECTIONS {
     # Index the same immutable HIF records that the final image will contain (cached by font + script SHA-256).
     face_index_args = []
     if plan['font_cjk_enabled']:
-        fp = font_path.resolve() if font_path else find_default_font()
-        if not fp or not fp.is_file():
-            raise RuntimeError('No CJK font found; pass --font /path/to/font.ttc or --skip-fontzh')
         s3 = out / 'stage3'
         s3_fonts = s3 / 'fonts'
         s3_fonts.mkdir(parents=True, exist_ok=True)
         font_zh = REPO_ROOT / 'core/font-cjk'
         font_key = hashlib.sha256(
-            (sha256_file(fp) + sha256_file(font_zh / 'build_cjk_hif.py') + STOCK_MAIN_SHA256).encode()
+            (font_sha + sha256_file(font_zh / 'build_cjk_hif.py') + STOCK_MAIN_SHA256).encode()
         ).hexdigest()[:24]
         font_stamp = s3_fonts / '.cjk_cache_key'
         if (

@@ -45,7 +45,7 @@ git clone https://github.com/YCX81/z8-extended.git
 cd z8-extended
 
 # Probe Python 3, Clang 21, LLVM binutils (ld.lld/llvm-nm/llvm-objcopy/llvm-objdump/llvm-readelf),
-# Python build packages, macOS CJK fonts, and container fallbacks (docker/orb/limactl/podman/wsl):
+# Python build packages, bundled Noto Sans SC, and container fallbacks (docker/orb/limactl/podman/wsl):
 python3 -B compat/nfp/packager.py --probe-toolchain
 ```
 
@@ -66,7 +66,7 @@ Install any missing build tools depending on the host OS:
 - **Container Fallback (if host lacks LLVM 21)**:
   If `packager.py --probe-toolchain` reports `docker`, `orb` (OrbStack), `limactl`, or `podman`, run the build inside an Ubuntu 24.04 container with LLVM 21 + `requirements.txt` mounted onto the workspace.
 
-Re-run `python3 -B compat/nfp/packager.py --probe-toolchain` and confirm `clang 21`, `ld.lld`, `llvm-nm`, `llvm-objcopy`, `llvm-objdump`, `llvm-readelf`, `keystone`, `capstone`, and `PIL` (unless `--skip-fontzh` is selected) are ready.
+Re-run `python3 -B compat/nfp/packager.py --probe-toolchain` and confirm `clang 21`, `ld.lld`, `llvm-nm`, `llvm-objcopy`, `llvm-objdump`, `llvm-readelf`, `keystone`, `capstone`, and `fontTools` for the bundled Noto Sans SC font (unless `--skip-fontzh` is selected) are ready.
 
 ---
 

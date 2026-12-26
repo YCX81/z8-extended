@@ -66,7 +66,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument('--live-clang', default='clang-21', help='Clang 21 binary for EL1 payloads')
     ap.add_argument('--movie-clang', default='clang-18', help='Optional Clang 18 binary for legacy movie_hook')
     ap.add_argument('--llvm-bin', type=Path, help='Optional directory containing ld.lld / llvm-objcopy / llvm-nm')
-    ap.add_argument('--font', type=Path, help='CJK TrueType font (.ttc/.ttf) for Stage 3 CJK overlay')
+    ap.add_argument('--font', type=Path, help='Override the bundled Noto Sans SC font with a TrueType .ttc/.ttf')
     ap.add_argument('--skip-fontzh', action='store_true', help='Skip Stage 3 CJK font overlay (English UI only)')
     ap.add_argument('--no-xm6', action='store_true', help='Skip CEVA-XM6 DSP coexist overlay (pure ARM NEON)')
     ap.add_argument('--main-only', action='store_true', help='Emit raw main.main only (skip Z_8_NNNN.bin packaging)')
@@ -99,7 +99,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.check_paths:
-        missing = check_paths_for_plan(plan)
+        missing = check_paths_for_plan(plan, font_path=args.font)
         if missing:
             print('MISSING REQUIRED PATHS:', file=sys.stderr)
             for m in missing:

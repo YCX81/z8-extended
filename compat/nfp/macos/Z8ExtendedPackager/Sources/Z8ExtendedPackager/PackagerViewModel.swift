@@ -112,6 +112,11 @@ final class PackagerViewModel: ObservableObject {
         }
     }
 
+    private var fontArguments: [String] {
+        if !includeCjkFont { return ["--skip-fontzh"] }
+        return customFontPath.isEmpty ? [] : ["--font", customFontPath]
+    }
+
     func refreshEnvironment() {
         guard let root = repoRootURL else {
             statusMessage = "Select a valid z8-extended repository folder (containing build.py)"
@@ -126,7 +131,7 @@ final class PackagerViewModel: ObservableObject {
             do {
                 let probeRes = try await runner.run(
                     executable: py,
-                    arguments: ["-B", packager, "--probe-toolchain"],
+                    arguments: ["-B", packager, "--probe-toolchain"] + fontArguments,
                     workingDirectory: root,
                     onLine: { _ in }
                 )
@@ -184,11 +189,7 @@ final class PackagerViewModel: ObservableObject {
         if enableUsbDiag {
             args += ["--enable", "usb-diag"]
         }
-        if !includeCjkFont {
-            args.append("--skip-fontzh")
-        } else if !customFontPath.isEmpty {
-            args += ["--font", customFontPath]
-        }
+        args += fontArguments
         if enableUpstreamNfp {
             guard !upstreamNfpPath.isEmpty else {
                 statusMessage = "Choose your local unmodified NikonFirmwarePatch checkout folder (or turn off NFP integration)."

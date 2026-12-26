@@ -7,7 +7,7 @@ camera assets (`ZF_GRAIN.BIN`), or third-party LUT files.
 
 ## License & Mandatory Attribution (`GPL-3.0-only`)
 
-This repository is licensed as a whole under the **GNU General Public License v3.0
+The project code is licensed under the **GNU General Public License v3.0
 only (`GPL-3.0-only`)**. See the verbatim license text in [LICENSE](LICENSE) and
 [LICENSES/GPL-3.0-only.txt](LICENSES/GPL-3.0-only.txt).
 
@@ -25,7 +25,12 @@ specified reasonable legal notices or author attributions):
 
 ## Component Provenance & Upstream Attribution
 
-Every source tree in this repository carries `SPDX-License-Identifier: GPL-3.0-only`:
+The bundled [Noto Sans SC variable font](third_party/noto-sans-sc/NotoSansSC-wght.ttf)
+is licensed under the [SIL Open Font License 1.1](third_party/noto-sans-sc/OFL.txt).
+Copyright 2014–2021 Adobe, with Reserved Font Name “Source”.
+The font is a byte-for-byte copy of [Google Fonts’ `NotoSansSC[wght].ttf`](https://github.com/google/fonts/tree/main/ofl/notosanssc)
+renamed on disk. Its SHA-256 is `a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da`.
+Keep the accompanying copyright and license text with the font when redistributing it.
 
 | Path | License | Provenance & Attribution |
 | :--- | :--- | :--- |

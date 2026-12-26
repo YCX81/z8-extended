@@ -199,7 +199,7 @@ struct ContentView: View {
 
                 if vm.includeCjkFont {
                     HStack {
-                        TextField("Optional custom .ttc / .ttf font (auto-detected if empty)", text: $vm.customFontPath)
+                        TextField("Bundled Noto Sans SC (choose a .ttc or .ttf to override)", text: $vm.customFontPath)
                             .textFieldStyle(.roundedBorder)
                         Button("Font…") {
                             if let url = pickFile(title: "Select CJK TrueType font", allowedExtensions: ["ttc", "ttf", "otf"]) {
@@ -466,11 +466,12 @@ struct ContentView: View {
                                 : "Missing: \(tc.llvm_bin.missing.joined(separator: ", "))"
                         )
                         let pyOk = (tc.python.packages["keystone"] ?? false) && (tc.python.packages["capstone"] ?? false)
-                        let pilOk = tc.python.packages["PIL"] ?? false
+                        let fontToolsOk = tc.python.packages["fontTools"] ?? false
+                        let usesBundledFont = vm.includeCjkFont && vm.customFontPath.isEmpty
                         toolchainRow(
-                            ok: pyOk,
+                            ok: pyOk && (!usesBundledFont || fontToolsOk),
                             label: "Python Packages",
-                            detail: "keystone=\(tc.python.packages["keystone"] == true ? "ok" : "missing"), capstone=\(tc.python.packages["capstone"] == true ? "ok" : "missing"), Pillow=\(pilOk ? "ok" : "optional/--skip-fontzh")"
+                            detail: "keystone=\(tc.python.packages["keystone"] == true ? "ok" : "missing"), capstone=\(tc.python.packages["capstone"] == true ? "ok" : "missing"), fontTools=\(fontToolsOk ? "ok" : (usesBundledFont ? "missing" : "optional"))"
                         )
                         if !tc.container_fallbacks.isEmpty {
                             toolchainRow(

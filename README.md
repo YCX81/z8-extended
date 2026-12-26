@@ -103,7 +103,7 @@ In **Setup → Z8 Extensions → AF Strategy** (**10 rows** on the main page + 5
 ```bash
 git clone https://github.com/YCX81/z8-extended.git && cd z8-extended
 
-# Probe local toolchain (Python, Clang 21, LLVM binutils, fonts, container fallbacks)
+# Probe local toolchain (Python, Clang 21, LLVM binutils, bundled font, container fallbacks)
 python3 -B compat/nfp/packager.py --probe-toolchain
 
 # List modules, profiles, and conflict-free ROM bank plans
@@ -119,7 +119,9 @@ bash tests/run_host_c_tests.sh
 
 ### 2. Build From Official `Z_8_0311.bin` (macOS Native LLVM 21 or Linux/WSL2)
 
-On macOS, install native LLVM 21 (`brew install llvm@21` + `pip3 install -r requirements.txt`) — no Linux VM needed. You can use either `build.py` or the NFP-compatible CLI `compat/nfp/packager.py`:
+On macOS, install LLVM 21 with `brew install llvm@21`. On all platforms, run `python3 -m pip install -r requirements.txt` in the build environment.
+
+Both `build.py` and `compat/nfp/packager.py` use the [bundled Noto Sans SC](third_party/noto-sans-sc/) at weight 380 by default. The build uses `fonttools` to read the font offline and never searches system fonts. Use `--font PATH` to supply a different TrueType font or `--skip-fontzh` to omit the overlay. Custom outlines must still fit the ROM limits and pass the coverage checks.
 
 ```bash
 # Validate official Nikon Z8 C 3.11 stock container
@@ -227,8 +229,9 @@ python3 modules/usb-diag/host/z8_nf_probe.py snap --count 5 --interval 1.0 --out
 
 ## License & Attribution
 
-This repository is licensed under **`GPL-3.0-only`** (see [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md)). Any redistribution, fork, derivative build tool, or modified release **must** retain original copyright notices and attribution to **`YCX81/z8-extended`**, document modifications, and release all corresponding source code under **`GPL-3.0-only`**.
+The project code is licensed under **`GPL-3.0-only`** (see [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md)). Any redistribution, fork, derivative build tool, or modified release **must** retain original copyright notices and attribution to **`YCX81/z8-extended`**, document modifications, and release all corresponding source code under **`GPL-3.0-only`**.
 
+- Noto Sans SC is distributed under the [SIL Open Font License 1.1](third_party/noto-sans-sc/OFL.txt).
 - `core/layer0/` and `modules/lut-3d/` adapt PIPA's `GPL-3.0-only` LUT preview & `.cube` grading modules (`Fenestra-Z8-C311-source`) for static Pure-EL1 integration.
 - `compat/spaf/` provides a GPL-3.0 compatibility overlay for South-Bridge [`z8-single-point-subject-detection`](https://github.com/South-Bridge/z8-single-point-subject-detection) `v36-lite`; the original data/feature is GPL-3.0 and is not part of the default module profile.
 - `compat/nfp/` provides an external non-fork compatibility layer for upstream [`XinmiaoZhao/NikonFirmwarePatch`](https://github.com/XinmiaoZhao/NikonFirmwarePatch) (`v0.5.2`, `GPL-3.0-only`) without vendoring any upstream files.

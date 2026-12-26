@@ -12,7 +12,8 @@ import sys
 from pathlib import Path
 
 from core.package import PACKAGE_BYTES, STOCK_PACKAGE_SHA256, Z8Package, verify_stock_package
-from core.pipeline.builder import check_paths_for_plan
+from core.package.z8_package import sha256_file
+from core.pipeline.builder import BUNDLED_CJK_FONT, BUNDLED_CJK_SHA256, check_paths_for_plan
 from core.pipeline.registry import (
     NFP_V052_UNRELOCATED_BANKS,
     REPO_ROOT,
@@ -121,6 +122,11 @@ def audit_source_tree(root: Path = REPO_ROOT) -> dict:
                 continue
 
             size = p.stat().st_size
+            if p.suffix == '.ttf':
+                if rel != BUNDLED_CJK_FONT.relative_to(REPO_ROOT).as_posix() or sha256_file(p) != BUNDLED_CJK_SHA256:
+                    violations.append(f'Unapproved or modified TrueType font: {rel}')
+                continue
+
             if p.suffix == '.bin':
                 if rel == CORE2_TEXT and (size != 26272 or hashlib.sha256(p.read_bytes()).hexdigest() !=
                                           'f34eb90ba69e4cee94b04cee35f720a775a93367596938b301f2b8195a26fe15'):

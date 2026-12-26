@@ -31,6 +31,7 @@ struct bird_anchor z8_bird_host_anchor;
 struct bird_memory z8_bird_host_memory;
 struct bird_pictures z8_bird_host_pictures;
 uint32_t z8_bird_host_ms;
+uint32_t z8_bird_host_photo_area;
 
 static void test_math_ex_and_share(void)
 {
@@ -424,6 +425,46 @@ static void test_anchor_and_fail_closed(void)
     printf("PASS: test_anchor_and_fail_closed\n");
 }
 
+static void test_single_point_handoff(void)
+{
+    struct bird_memory *m = &z8_bird_host_memory;
+    struct bird_asked request = { .area = Z8_SETDB_AF_AREA_AUTO };
+    struct bird_target previous = { .run = 1, .area = Z8_SETDB_AF_AREA_AUTO, .shown = 1 };
+    memset(m, 0, sizeof(*m));
+    bird_put(&m->target, &previous, sizeof previous);
+    z8_bird_host_photo_area = Z8_SETDB_AF_AREA_AUTO;
+    assert(!bird_area_current(m, m->target.area));
+    bird_put(&m->asked, &request, sizeof request);
+    assert(bird_area_current(m, m->target.area));
+
+    /* Hold the worker's last auto-area result across both possible update orders. */
+    z8_bird_host_photo_area = Z8_SETDB_AF_AREA_SINGLE;
+    assert(!bird_area_current(m, m->target.area));
+    z8_bird_host_photo_area = Z8_SETDB_AF_AREA_AUTO;
+    request.area = Z8_SETDB_AF_AREA_SINGLE;
+    bird_put(&m->asked, &request, sizeof request);
+    assert(!bird_area_current(m, m->target.area));
+    z8_bird_host_photo_area = Z8_SETDB_AF_AREA_SINGLE;
+    assert(!bird_area_current(m, m->target.area));
+    assert(!bird_area_current(m, Z8_SETDB_AF_AREA_SINGLE));
+    assert(!bird_area_current(m, 0));
+
+    /* The hooks must not acknowledge a torn request or an old area. */
+    request.area = Z8_SETDB_AF_AREA_WIDE_S;
+    bird_put(&m->asked, &request, sizeof request);
+    z8_bird_host_photo_area = Z8_SETDB_AF_AREA_WIDE_S;
+    assert(!bird_area_current(m, m->target.area));
+    assert(bird_area_current(m, Z8_SETDB_AF_AREA_WIDE_S));
+    request.area = Z8_SETDB_AF_AREA_AUTO;
+    z8_bird_host_photo_area = Z8_SETDB_AF_AREA_AUTO;
+    bird_put(&m->asked, &request, sizeof request);
+    m->asked.seq |= 1u;
+    assert(!bird_area_current(m, m->target.area));
+    bird_put(&m->asked, &request, sizeof request);
+    assert(bird_area_current(m, m->target.area));
+    puts("PASS: test_single_point_handoff");
+}
+
 int main(void)
 {
     test_math_ex_and_share();
@@ -431,6 +472,7 @@ int main(void)
     test_motion_patch();
     test_rules_lifecycle();
     test_anchor_and_fail_closed();
+    test_single_point_handoff();
     printf("ALL BIRD-AF HOST TESTS PASSED\n");
     return 0;
 }
