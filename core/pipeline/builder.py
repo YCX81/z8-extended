@@ -2167,6 +2167,8 @@ SECTIONS {{
     }
     if plan['lut_3d_enabled']:
         exports_s1.update({'v71r7_photo_parent_desc', 'v71r7_lut_child_vector', 'v71r7_lut_child_desc'})
+        # photo_service.h: always there, so the bank does not depend on the modules that use it
+        exports_s1.update({'photo_service_enabled', 'photo_service_state', 'photo_service_scan', 'v71r7_lut_get_active_path'})
     if plan.get('usb_diag_enabled'):
         exports_s1.update({'z8_nf_ptp_lookup', 'z8_nf_ptp_session', 'z8_nf_ptp_operations'})
     if plan.get('bird_af_enabled'):
