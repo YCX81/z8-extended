@@ -283,17 +283,18 @@ static int vfs_read_exact(const Z8GfPlatformOps *ops, int32_t fd, uint64_t off,
 static void parse_nctg_tags(const uint8_t *b, uint32_t len, Z8GfMovInfo *info)
 {
     uint32_t i = 0u;
-    while (i + 12u <= len) {
-        /* Nikon NCTG entries carry big-endian tags:
-         *   01 10 92 0A (type 5 rational): FocalLength
-         *   01 10 82 9A (type 5 rational): ExposureTime
-         *   01 10 A4 34 (type 2 ASCII):    LensModel */
+    while (i + 10u <= len) {
+        /* Real Nikon Z8 NCTG entries use an 8-byte big-endian header:
+         *   01 10 <tag:u16> <type:u16> <count:u16> <payload...>
+         *   01 10 92 0A (type 5 rational, count 1): FocalLength
+         *   01 10 82 9A (type 5 rational, count 1): ExposureTime
+         *   01 10 A4 34 (type 2 ASCII,    count N): LensModel */
         if (b[i] == 0x01u && b[i + 1u] == 0x10u) {
             uint16_t tag = rd_be16(b + i + 2u);
             uint16_t typ = rd_be16(b + i + 4u);
-            uint32_t cnt = rd_be32(b + i + 6u);
-            uint32_t off = i + 10u;
-            if (tag == 0x920Au && typ == 5u && off + 8u <= len) {
+            uint16_t cnt = rd_be16(b + i + 6u);
+            uint32_t off = i + 8u;
+            if (tag == 0x920Au && typ == 5u && cnt >= 1u && off + 8u <= len) {
                 uint32_t num = rd_be32(b + off);
                 uint32_t den = rd_be32(b + off + 4u);
                 if (num > 0u && den > 0u) {
@@ -303,7 +304,7 @@ static void parse_nctg_tags(const uint8_t *b, uint32_t len, Z8GfMovInfo *info)
                         info->focal_mm_x1000 = (uint32_t)mm_x1000;
                     }
                 }
-            } else if (tag == 0x829Au && typ == 5u && off + 8u <= len) {
+            } else if (tag == 0x829Au && typ == 5u && cnt >= 1u && off + 8u <= len) {
                 uint32_t num = rd_be32(b + off);
                 uint32_t den = rd_be32(b + off + 4u);
                 if (num > 0u && den > 0u) {
@@ -311,7 +312,7 @@ static void parse_nctg_tags(const uint8_t *b, uint32_t len, Z8GfMovInfo *info)
                     if (eus >= 1u && eus <= 1000000u) info->exp_us = (uint32_t)eus;
                 }
             } else if (tag == 0xA434u && typ == 2u && cnt > 0u && off < len) {
-                uint32_t k, ncopy = cnt;
+                uint32_t k, ncopy = (uint32_t)cnt;
                 if (off + ncopy > len) ncopy = len - off;
                 if (ncopy >= (uint32_t)sizeof(info->lens_name)) {
                     ncopy = (uint32_t)sizeof(info->lens_name) - 1u;

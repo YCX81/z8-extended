@@ -543,27 +543,52 @@ def _parse_front_mov_info(raw: bytes) -> dict:
     }
 
     def scan_nctg(buf: bytes) -> None:
+        # 1. Real Nikon Z8 NCTG 8-byte header format: 01 10 <tag:u16> <typ:u16> <cnt:u16> <payload>
+        i = 0
+        n = len(buf)
+        while True:
+            i = buf.find(b'\x01\x10', i)
+            if i < 0 or i + 10 > n:
+                break
+            tag, typ, cnt = struct.unpack_from('>HHH', buf, i + 2)
+            off = i + 8
+            if tag == 0x920A and typ == 5 and cnt >= 1 and off + 8 <= n:
+                num, den = struct.unpack_from('>II', buf, off)
+                if num > 0 and den > 0:
+                    f_mm = (num / den) * 1.08
+                    if 5.0 <= f_mm <= 2000.0:
+                        info['focal_mm'] = f_mm
+            elif tag == 0x829A and typ == 5 and cnt >= 1 and off + 8 <= n:
+                num, den = struct.unpack_from('>II', buf, off)
+                if num > 0 and den > 0:
+                    eus = int(round((num / den) * 1e6))
+                    if 1 <= eus <= 1000000:
+                        info['exp_us'] = eus
+            elif tag == 0xA434 and typ == 2 and cnt > 0 and off < n:
+                val = buf[off: min(n, off + cnt)]
+                txt = val.split(b'\x00', 1)[0].decode('ascii', 'replace').strip()
+                if txt:
+                    info['lens_name'] = txt
+            i += 2
+        # 2. Legacy 12-byte NCTG tag fallback
         idx = buf.find(b'NCTG')
         if idx < 0:
             return
         p = idx + 4
-        end = len(buf)
-        while p + 12 <= end:
-            tag = struct.unpack_from('>I', buf, p)[0]
-            dtype = struct.unpack_from('>I', buf, p + 4)[0]
-            sz = struct.unpack_from('>I', buf, p + 8)[0]
-            if tag == 0 or sz > 4096 or p + 12 + sz > end:
+        while p + 12 <= n:
+            tag, dtype, sz = struct.unpack_from('>III', buf, p)
+            if tag == 0 or sz > 4096 or p + 12 + sz > n:
                 break
             val = buf[p + 12: p + 12 + sz]
-            if tag == 0x0013 and sz >= 8:
+            if tag == 0x0013 and sz >= 8 and info['exp_us'] == 0:
                 num, den = struct.unpack_from('>II', val, 0)
                 if num > 0 and den > 0:
                     info['exp_us'] = int(round((num / den) * 1e6))
-            elif tag == 0x0015 and sz >= 8:
+            elif tag == 0x0015 and sz >= 8 and info['focal_mm'] == 54.0:
                 num, den = struct.unpack_from('>II', val, 0)
                 if num > 0 and den > 0:
                     info['focal_mm'] = (num / den) * 1.08
-            elif tag == 0x0018 and dtype == 1 and sz > 1:
+            elif tag == 0x0018 and dtype == 1 and sz > 1 and info['lens_name'] == 'NIKKOR Z':
                 info['lens_name'] = val.split(b'\x00', 1)[0].decode('ascii', 'replace')
             p += 12 + sz
 

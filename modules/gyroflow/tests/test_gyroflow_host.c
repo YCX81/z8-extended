@@ -440,18 +440,18 @@ static size_t build_synthetic_nikon_mov(uint8_t *out, size_t cap,
     size_t np = 8;
     memset(nctg, 0, sizeof(nctg));
     memcpy(nctg + 4, "NCTG", 4);
-    /* FocalLength 01 10 92 0A type=5 */
+    /* FocalLength 01 10 92 0A type=5 count=1 (real Nikon Z8 8-byte NCTG header) */
     nctg[np++] = 0x01; nctg[np++] = 0x10; put_be16(nctg + np, 0x920Au); np += 2;
-    put_be16(nctg + np, 5u); np += 2; put_be32(nctg + np, 1u); np += 4;
+    put_be16(nctg + np, 5u); np += 2; put_be16(nctg + np, 1u); np += 2;
     put_be32(nctg + np, focal_num); np += 4; put_be32(nctg + np, focal_den); np += 4;
-    /* ExposureTime 01 10 82 9A type=5 */
+    /* ExposureTime 01 10 82 9A type=5 count=1 */
     nctg[np++] = 0x01; nctg[np++] = 0x10; put_be16(nctg + np, 0x829Au); np += 2;
-    put_be16(nctg + np, 5u); np += 2; put_be32(nctg + np, 1u); np += 4;
+    put_be16(nctg + np, 5u); np += 2; put_be16(nctg + np, 1u); np += 2;
     put_be32(nctg + np, exp_num); np += 4; put_be32(nctg + np, exp_den); np += 4;
-    /* LensModel 01 10 A4 34 type=2 */
+    /* LensModel 01 10 A4 34 type=2 count=llen */
     uint32_t llen = (uint32_t)strlen(lens_name) + 1u;
     nctg[np++] = 0x01; nctg[np++] = 0x10; put_be16(nctg + np, 0xA434u); np += 2;
-    put_be16(nctg + np, 2u); np += 2; put_be32(nctg + np, llen); np += 4;
+    put_be16(nctg + np, 2u); np += 2; put_be16(nctg + np, (uint16_t)llen); np += 2;
     memcpy(nctg + np, lens_name, llen); np += llen;
     put_be32(nctg, (uint32_t)np);
 
@@ -1370,13 +1370,18 @@ static void test_suite7_tsan_concurrency(void)
         uint32_t sz_trak = (uint32_t)(pos - trak_pos);
         big_mov[trak_pos + 2] = (uint8_t)(sz_trak >> 8); big_mov[trak_pos + 3] = (uint8_t)sz_trak;
         memcpy(big_mov + trak_pos + 4, "trak", 4);
-        /* udta with NCTG focal=240/10 (24mm) */
-        uint8_t udta[32];
+        /* udta with real Nikon Z8 8-byte NCTG header: focal=240/10 (24mm) + lens */
+        uint8_t udta[64];
         memset(udta, 0, sizeof(udta));
-        udta[3] = 32; memcpy(udta + 4, "udta", 4);
+        udta[3] = 64; memcpy(udta + 4, "udta", 4);
+        /* 01 10 92 0A 00 05 00 01  00 00 00 F0  00 00 00 0A */
         udta[8] = 0x01; udta[9] = 0x10; udta[10] = 0x92; udta[11] = 0x0A;
-        udta[13] = 5; udta[17] = 1;
-        udta[21] = 240; udta[25] = 10;
+        udta[13] = 5; udta[15] = 1;
+        udta[19] = 240; udta[23] = 10;
+        /* 01 10 A4 34 00 02 00 18  "NIKKOR Z 24-120mm f/4 S\0" */
+        udta[24] = 0x01; udta[25] = 0x10; udta[26] = 0xA4; udta[27] = 0x34;
+        udta[29] = 2; udta[31] = 24;
+        memcpy(udta + 32, "NIKKOR Z 24-120mm f/4 S", 24);
         memcpy(big_mov + pos, udta, sizeof(udta));
         pos += sizeof(udta);
         uint32_t sz_moov = (uint32_t)(pos - moov_pos);
@@ -1389,6 +1394,7 @@ static void test_suite7_tsan_concurrency(void)
         assert(mi.vw == 3840u && mi.vh == 2160u && mi.nframes == 2000u && mi.t_us == 16683u);
         assert(mi.next_track_id == 4u);
         assert(mi.focal_mm_x1000 == 25920u); /* 24.0 mm * 1.08x NCTG focal cal */
+        assert(strcmp(mi.lens_name, "NIKKOR Z 24-120mm f/4 S") == 0);
     }
 
     /* 5-thread concurrent stress: IRQ + Meta/BodyVR + IMU + RecStart/Stop + Worker VFS */
