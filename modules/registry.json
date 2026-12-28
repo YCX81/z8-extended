@@ -139,6 +139,25 @@
       ],
       "summary": "Bird recognition and focus in photo mode: BIRDFIND.BIN finds birds in the whole picture (main path), BIRDEXAM.BIN looks closer (Core 2, Slot 35), one set of rules holds the bird, and its distance is taken from the phase cells layer by layer. Runtime workspaces use lazy RAM heap allocation (zero NFP v0.5.2 pixelshift/log ROM bank overlap); without the files, or with --disable bird-af, birds are left to the stock firmware."
     },
+    "hs-rate": {
+      "name": "High-Speed Burst Rate (C30 at 40 fps, C120 at 140 fps)",
+      "path": "modules/hs-rate",
+      "license": "GPL-3.0-only",
+      "optional": true,
+      "default_enabled": true,
+      "stub_source": "modules/hs-rate/stub/z8_hs_rate_stub.c",
+      "depends": ["core"],
+      "requires_compat": ["nfp"],
+      "banks": [
+        {
+          "name": "hs_rate",
+          "lo": "0x40ADD000",
+          "hi": "0x40ADE000",
+          "purpose": "High-speed burst rate (C30 40 fps, C120 140 fps) state, gate, shutter floor, post-count logic, and stock-site trampolines (4 KiB; 3,504 bytes linked)"
+        }
+      ],
+      "summary": "Optional C30 at 40 fps and C120 at 140 fps (with 1/160 s slowest shutter floor), switched independently in Z8 Extensions and off by default. The output goes through the RAW pre-capture pipeline of NikonFirmwarePatch v0.5.2, so the module exists only in a build with the NFP adapter (requires_compat); every other build links its zero-overhead stub and keeps the stock rates."
+    },
     "ai-af": {
       "name": "AI AF Policy v2, Hook B1, CVT1 Thresholds, FaceNP v3 & M1 U384",
       "path": "modules/ai-af",
@@ -223,15 +242,15 @@
   "profiles": {
     "full": {
       "description": "All native z8-extended photography modules (Live Photo + FilmSim/HDF + 3D LUT + C64 + Portrait + Native S&Q + Bird AF + AI AF Policy/B1/CVT1/FaceNP + VIP Face Priority Re-ID; zero USB diagnostic hooks by default — opt in via --enable usb-diag)",
-      "modules": ["live-photo", "filmsim-hdf", "lut-3d", "c64-slots", "portrait-video", "sq-video", "bird-af", "ai-af", "face-priority"]
+      "modules": ["live-photo", "filmsim-hdf", "lut-3d", "c64-slots", "portrait-video", "sq-video", "bird-af", "ai-af", "face-priority", "hs-rate"]
     },
     "core-no-lut": {
       "description": "High-framerate 60 fps profile without 3D LUT (keeps Live Photo + FilmSim/3-Style HDF + Zf Grain + C64 + Portrait + Native S&Q + Bird AF + AI AF + VIP Face Priority; links zero-overhead LUT & USB diag stubs and frees 128 KiB ROM)",
-      "modules": ["live-photo", "filmsim-hdf", "c64-slots", "portrait-video", "sq-video", "bird-af", "ai-af", "face-priority"]
+      "modules": ["live-photo", "filmsim-hdf", "c64-slots", "portrait-video", "sq-video", "bird-af", "ai-af", "face-priority", "hs-rate"]
     },
     "bird-only": {
       "description": "Focused 60 fps Bird AF profile (enables bird-af + required shared EL1 runtime deps while disabling optional lut-3d and usb-diag; links zero-overhead LUT & USB diag stubs. Phase 1 retains shared face-priority/ai-af runtime hooks for l0_tap & AF telemetry; Phase 2 lifts those 4 shared hooks into core/ai-af to allow --disable face-priority)",
-      "modules": ["live-photo", "filmsim-hdf", "c64-slots", "portrait-video", "sq-video", "bird-af", "ai-af", "face-priority"]
+      "modules": ["live-photo", "filmsim-hdf", "c64-slots", "portrait-video", "sq-video", "bird-af", "ai-af", "face-priority", "hs-rate"]
     }
   }
 }

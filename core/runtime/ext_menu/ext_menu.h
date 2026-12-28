@@ -296,6 +296,14 @@ typedef struct {
     uint32_t af_birds;            /* the subject is Birds: scene, style and stability do not apply */
     uint32_t af_bird_on;
     uint32_t af_c2_submits;
+
+    /* High-Speed Burst Rate (C30 at 40 fps, C120 at 140 fps) */
+    uint32_t hs_c30_rate;
+    uint32_t hs_c120_rate;
+    uint32_t hs_c40_overrides;
+    uint32_t hs_c40_gate_misses;
+    uint32_t hs_c140_overrides;
+    uint32_t hs_c140_gate_misses;
 } ExtSnapshot;
 
 #define EXT_LP_FMT_APPLE   0u
@@ -328,6 +336,7 @@ void ext_cfg_bird_af(uint32_t on);
 void ext_cfg_apply_af_opt(uint32_t master_on, uint32_t preset, uint32_t pol_feat_mask,
                           uint32_t b1_feat_mask, uint32_t wave2_on);
 void ext_cfg_apply_af_c2(uint32_t c2_hd_mode);
+void ext_cfg_apply_hs_rate(uint32_t c30_rate, uint32_t c120_rate);
 typedef struct {
     uint8_t  idx;       /* 0..127: 9..63 = Photo C-10..C-64, 73..127 = Video C-10..C-64 */
     uint8_t  bank;      /* 0 = Photo, 1 = Video */
