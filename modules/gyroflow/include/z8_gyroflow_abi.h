@@ -104,6 +104,7 @@ extern "C" {
 #define Z8_C311_FN_I2C_UNLOCK       UINT64_C(0x40CA5D78)
 #define Z8_C311_FN_STOCK_CLOCK      UINT64_C(0x40C7C778)
 #define Z8_C311_FN_POOL_ALLOC       UINT64_C(0x40D2C408)
+#define Z8_C311_FN_POOL_FREE        UINT64_C(0x40D2C448)
 #define Z8_C311_FN_VFS_OPEN         UINT64_C(0x402DD4F8)
 #define Z8_C311_FN_VFS_CLOSE        UINT64_C(0x402DD558)
 #define Z8_C311_FN_VFS_READ         UINT64_C(0x402DD6C8)
@@ -264,6 +265,31 @@ typedef struct {
 } Z8GfTelemSnapshot;
 
 _Static_assert(sizeof(Z8GfTelemSnapshot) == 128u, "Z8GfTelemSnapshot must be 128 B");
+
+/* Optional fixed boot-cleared DRAM layout (strictly inside free 0x0A1171D3C0..D7FF,
+ * after BIRD_ANCHOR_VA @ D380..D38F and before CVT1 @ D800; zero .data/.bss in ROM). */
+#define Z8_GF_DRAM_CTX_VA           UINT64_C(0x0A1171D3C0) /* 896 B -> D73F */
+#define Z8_GF_DRAM_SNAP_VA          UINT64_C(0x0A1171D740) /* 128 B -> D7BF */
+#define Z8_GF_DRAM_DIAG_VA          UINT64_C(0x0A1171D7C0) /*  64 B -> D7FF */
+
+typedef struct {
+    uint32_t magic;              /* +0x00: 'GFDG' (0x47444647)              */
+    int32_t  last_embed_err;     /* +0x04: last embed return code           */
+    uint32_t last_nframes;       /* +0x08: frames in last embedded clip     */
+    uint32_t last_t_us;          /* +0x0C: frame period (us)                */
+    uint32_t last_imu_used;      /* +0x10: IMU samples embedded             */
+    uint32_t last_ibis_applied;  /* +0x14: IBIS-compensated samples         */
+    uint32_t last_readout_us;    /* +0x18: frame-0 readout span (us)        */
+    uint32_t last_flags;         /* +0x1C: bit0=mseq bit1=nctg_fb bit2=ibis bit3=lvr bit4=dup */
+    uint64_t last_orig_mov_sz;   /* +0x20: original MOV bytes               */
+    uint64_t last_final_mov_sz;  /* +0x28: post-embed MOV bytes             */
+    uint32_t imu_ticks;          /* +0x30: total ICM task hook invocations  */
+    uint32_t bvr_pkts;           /* +0x34: total BodyVR hook invocations    */
+    uint32_t meta_cnt;           /* +0x38: total VrCtx hook invocations     */
+    uint32_t worker_polls;       /* +0x3C: total CPU2 worker polls          */
+} Z8GfLiveDiag;
+
+_Static_assert(sizeof(Z8GfLiveDiag) == 64u, "Z8GfLiveDiag must be 64 B");
 
 #ifdef __cplusplus
 }

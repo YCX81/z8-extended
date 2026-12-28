@@ -177,10 +177,13 @@ void z8_gf_stream_snapshot(const Z8GfStreamCtx *ctx, Z8GfTelemSnapshot *out)
     out->last_nframes       = ctx->pending.gy_meta_count;
     out->last_ibis_active   = ctx->pending.bvr_seen_active;
     out->last_open_us       = ctx->open_us;
-    for (i = 0u; i + 1u < (uint32_t)sizeof(out->last_clip_base) && ctx->clip_base[i] != '\0'; ++i) {
-        out->last_clip_base[i] = ctx->clip_base[i];
+    {
+        const char *src_base = ctx->clip_base[0] ? ctx->clip_base : ctx->pending.clip_base;
+        for (i = 0u; i + 1u < (uint32_t)sizeof(out->last_clip_base) && src_base[i] != '\0'; ++i) {
+            out->last_clip_base[i] = src_base[i];
+        }
+        out->last_clip_base[i] = '\0';
     }
-    out->last_clip_base[i] = '\0';
 }
 
 /* ============================================================================
@@ -408,37 +411,50 @@ void z8_gf_on_mov_open(Z8GfStreamCtx *ctx)
     }
 }
 
-void z8_gf_on_rec_start(Z8GfStreamCtx *ctx)
+static int gf_streq(const char *a, const char *b)
+{
+    uint32_t i = 0u;
+    if (!a || !b) return 0;
+    while (a[i] && b[i]) {
+        if (a[i] != b[i]) return 0;
+        i++;
+    }
+    return a[i] == b[i];
+}
+
+static int gf_try_open_gy_for_clip(Z8GfStreamCtx *ctx)
 {
     char full_path[128];
+    char cand_base[96];
+    char cand_ext[8];
     char gy_path[128];
     uint32_t mp, ip, bp;
-    if (!ctx || ctx->magic != Z8_GF_STATE_MAGIC) return;
-    if ((__atomic_load_n(&ctx->config_flags, __ATOMIC_ACQUIRE) & Z8_GF_FLAG_ENABLE) == 0u) return;
-    if (!gf_ensure_buffers(ctx)) return;
 
-    if (ctx->gy_fd >= 0) {
-        gf_stage_flush(ctx);
-        ctx->ops->vfs_close(ctx->ops->ctx, ctx->gy_fd);
-        ctx->gy_fd = -1;
-    }
-
-    /* Refresh canonical dual-card clip base path */
+    if (ctx->gy_fd >= 0) return 1;
     if (ctx->ops->read_clip_path &&
         ctx->ops->read_clip_path(ctx->ops->ctx, full_path, (uint32_t)sizeof(full_path))) {
         if (z8_gf_split_clip_path(full_path,
-                                  ctx->clip_base, (uint32_t)sizeof(ctx->clip_base),
-                                  ctx->clip_ext,  (uint32_t)sizeof(ctx->clip_ext))) {
+                                  cand_base, (uint32_t)sizeof(cand_base),
+                                  cand_ext,  (uint32_t)sizeof(cand_ext))) {
+            /* Guard against reading the previous clip's stale MSG_PATH for up to
+             * 200 ms right after mov_open while frame 0 is initializing. */
+            if (ctx->open_count > 1u && ctx->pending.clip_base[0] != '\0' &&
+                gf_streq(cand_base, ctx->pending.clip_base)) {
+                uint64_t now = ctx->ops->now_us(ctx->ops->ctx);
+                if (now < ctx->open_us + UINT64_C(200000)) return 0;
+            }
+            gf_memcpy(ctx->clip_base, cand_base, (uint32_t)sizeof(ctx->clip_base));
+            gf_memcpy(ctx->clip_ext,  cand_ext,  (uint32_t)sizeof(ctx->clip_ext));
             ctx->clip_is_nev = (uint8_t)gf_ext_is_nev(ctx->clip_ext);
         }
     }
-    if (ctx->clip_base[0] == '\0') return;
-    if (!gf_build_gy_path(ctx->clip_base, gy_path, (uint32_t)sizeof(gy_path))) return;
+    if (ctx->clip_base[0] == '\0') return 0;
+    if (!gf_build_gy_path(ctx->clip_base, gy_path, (uint32_t)sizeof(gy_path))) return 0;
 
     ctx->gy_fd = ctx->ops->vfs_open(ctx->ops->ctx, gy_path, Z8_GF_VFS_O_CREAT_WR);
     if (ctx->gy_fd < 0) {
         ctx->last_err = Z8_GF_ERR_GY_OPEN;
-        return;
+        return 0;
     }
 
     ctx->stage_used        = 0u;
@@ -450,8 +466,8 @@ void z8_gf_on_rec_start(Z8GfStreamCtx *ctx)
     ctx->clip_lvr_active   = 0u;
 
     /* Pre-roll rewind: capture up to 768 metas, 1024 IMU samples (~5.1 s),
-     * and 1024 IBIS sub-samples (~3.4 s) BEFORE rec_start so frame 0 never
-     * misses pre-roll samples or exposure history! */
+     * and 1024 IBIS sub-samples BEFORE rec_start so frame 0 never misses
+     * pre-roll samples or exposure history! */
     mp = __atomic_load_n(&ctx->meta_prod, __ATOMIC_ACQUIRE);
     ip = __atomic_load_n(&ctx->imu_prod,  __ATOMIC_ACQUIRE);
     bp = __atomic_load_n(&ctx->ibis_prod, __ATOMIC_ACQUIRE);
@@ -460,12 +476,30 @@ void z8_gf_on_rec_start(Z8GfStreamCtx *ctx)
     ctx->imu_cons  = (ip > Z8_GF_PRE_ROLL_IMU)  ? (ip - Z8_GF_PRE_ROLL_IMU)  : 0u;
     ctx->ibis_cons = (bp > Z8_GF_PRE_ROLL_IBIS) ? (bp - Z8_GF_PRE_ROLL_IBIS) : 0u;
 
-    __atomic_store_n(&ctx->rec_active, 1u, __ATOMIC_RELEASE);
-    __atomic_fetch_or(&ctx->status_flags, Z8_GF_STAT_RECORDING, __ATOMIC_RELEASE);
-
     /* Immediately flush pre-roll snapshot */
     gf_drain_rings_to_gy(ctx);
     gf_stage_flush(ctx);
+    return 1;
+}
+
+void z8_gf_on_rec_start(Z8GfStreamCtx *ctx)
+{
+    if (!ctx || ctx->magic != Z8_GF_STATE_MAGIC) return;
+    if ((__atomic_load_n(&ctx->config_flags, __ATOMIC_ACQUIRE) & Z8_GF_FLAG_ENABLE) == 0u) return;
+    if (!gf_ensure_buffers(ctx)) return;
+
+    if (ctx->gy_fd >= 0) {
+        gf_stage_flush(ctx);
+        ctx->ops->vfs_close(ctx->ops->ctx, ctx->gy_fd);
+        ctx->gy_fd = -1;
+    }
+
+    /* Mark recording active immediately; if MSG_PATH is not yet populated at
+     * rec_start, z8_gf_on_imu_tick() retries gf_try_open_gy_for_clip() on the
+     * very next 10 ms tick once frame 0 publishes the clip path. */
+    __atomic_store_n(&ctx->rec_active, 1u, __ATOMIC_RELEASE);
+    __atomic_fetch_or(&ctx->status_flags, Z8_GF_STAT_RECORDING, __ATOMIC_RELEASE);
+    (void)gf_try_open_gy_for_clip(ctx);
 }
 
 void z8_gf_on_rec_stop(Z8GfStreamCtx *ctx)
@@ -473,6 +507,9 @@ void z8_gf_on_rec_stop(Z8GfStreamCtx *ctx)
     if (!ctx || ctx->magic != Z8_GF_STATE_MAGIC) return;
     if (!__atomic_load_n(&ctx->rec_active, __ATOMIC_ACQUIRE)) return;
 
+    if (ctx->gy_fd < 0) {
+        (void)gf_try_open_gy_for_clip(ctx);
+    }
     gf_drain_rings_to_gy(ctx);
     gf_stage_flush(ctx);
     if (ctx->gy_fd >= 0) {
@@ -484,8 +521,10 @@ void z8_gf_on_rec_stop(Z8GfStreamCtx *ctx)
     __atomic_fetch_and(&ctx->status_flags, ~Z8_GF_STAT_RECORDING, __ATOMIC_RELEASE);
 
     /* Latch clip metadata for synchronous post-record embedder */
+    if (ctx->clip_base[0] == '\0') return;
     gf_memset(&ctx->pending, 0u, (uint32_t)sizeof(ctx->pending));
     ctx->pending.open_us         = ctx->open_us;
+    ctx->pending.stop_us         = ctx->ops->now_us(ctx->ops->ctx);
     ctx->pending.open_mseq       = ctx->open_mseq;
     ctx->pending.gy_imu_count    = ctx->clip_imu_written;
     ctx->pending.gy_meta_count   = ctx->clip_meta_written;
@@ -496,6 +535,7 @@ void z8_gf_on_rec_stop(Z8GfStreamCtx *ctx)
     ctx->pending.is_nev          = ctx->clip_is_nev;
     gf_memcpy(ctx->pending.clip_base, ctx->clip_base, (uint32_t)sizeof(ctx->pending.clip_base));
     gf_memcpy(ctx->pending.clip_ext,  ctx->clip_ext,  (uint32_t)sizeof(ctx->pending.clip_ext));
+    ctx->clip_base[0] = '\0';
     __atomic_store_n(&ctx->pending.ready, 1u, __ATOMIC_RELEASE);
 }
 
@@ -694,6 +734,7 @@ void z8_gf_on_imu_tick(Z8GfStreamCtx *ctx, const int16_t stock_accel[3])
 
 drain_gy:
     if (__atomic_load_n(&ctx->rec_active, __ATOMIC_ACQUIRE)) {
-        gf_drain_rings_to_gy(ctx);
+        if (ctx->gy_fd < 0) (void)gf_try_open_gy_for_clip(ctx);
+        if (ctx->gy_fd >= 0) gf_drain_rings_to_gy(ctx);
     }
 }

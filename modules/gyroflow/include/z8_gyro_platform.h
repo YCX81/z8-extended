@@ -20,7 +20,7 @@ extern "C" {
 /* VFS open flags matching C3.11 ROM_CARD_OPEN (0x402DD4F8) */
 #define Z8_GF_VFS_O_RDONLY      0x000u
 #define Z8_GF_VFS_O_RDWR        0x001u
-#define Z8_GF_VFS_O_CREAT_WR    0x101u
+#define Z8_GF_VFS_O_CREAT_WR    0x301u
 
 /* VFS lseek whence */
 #define Z8_GF_SEEK_SET          0u

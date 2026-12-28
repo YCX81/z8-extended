@@ -36,7 +36,7 @@ extern "C" {
 #define Z8_GF_PRE_ROLL_IBIS         1024u /* Max pre-roll IBIS sub-samples        */
 #define Z8_GF_STAGE_CAP             24576u/* 24 KiB ~GY write staging buffer      */
 #define Z8_GF_I2C_TMP_CAP           2048u /* 2 KiB ICM FIFO drain scratch         */
-#define Z8_GF_I2C_CHUNK             256u  /* Max bytes per I2C burst              */
+#define Z8_GF_I2C_CHUNK             16u   /* Max 16 B (2 pkts) per Z8 I2C burst   */
 
 /* Hardware TM - HDMAC0_5 rolling-shutter readout tracker state */
 typedef struct {
@@ -55,6 +55,7 @@ typedef struct {
     uint32_t ready;               /* 1 when a newly closed clip awaits embed */
     uint32_t open_mseq;           /* VrCtx meta_seq snapshot at MOV open     */
     uint64_t open_us;             /* Monotonic timestamp at MOV open         */
+    uint64_t stop_us;             /* Monotonic timestamp at rec_stop         */
     uint32_t gy_records;          /* Total 32 B records flushed to ~GY       */
     uint32_t gy_imu_count;        /* Type 1 samples in ~GY                   */
     uint32_t gy_meta_count;       /* Type 2 metas in ~GY                     */

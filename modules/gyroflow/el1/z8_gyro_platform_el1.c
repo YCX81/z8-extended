@@ -67,6 +67,7 @@ typedef uint32_t (*c311_i2c_lock_fn)(uint32_t handle);
 typedef uint32_t (*c311_i2c_xfer_fn)(uint32_t handle, const void *msg);
 typedef uint32_t (*c311_i2c_unlock_fn)(uint32_t handle);
 typedef void *   (*c311_pool_alloc_fn)(uint32_t size, uint32_t pool);
+typedef void     (*c311_pool_free_fn)(void *ptr);
 typedef int32_t  (*c311_vfs_open_fn)(const char *path, uint32_t flags, uint32_t mode);
 typedef uint32_t (*c311_vfs_close_fn)(int32_t fd);
 typedef uint32_t (*c311_vfs_read_fn)(int32_t fd, void *buf, uint32_t len, uint32_t *got);
@@ -106,6 +107,32 @@ static void *el1_alloc_general(void *ctx, uint32_t size)
     (void)ctx;
     /* pool=0 -> 11 MiB General pool (NEVER touch 4 MiB Heap pool=1!) */
     return C311_FN(Z8_C311_FN_POOL_ALLOC, c311_pool_alloc_fn)(size, 0u);
+}
+
+static void el1_free_general(void *ctx, void *ptr)
+{
+    (void)ctx;
+    if (ptr) C311_FN(Z8_C311_FN_POOL_FREE, c311_pool_free_fn)(ptr);
+}
+
+static inline void el1_dcache_clean(const void *buf, uint32_t len)
+{
+    uintptr_t p   = (uintptr_t)buf & ~(uintptr_t)63u;
+    uintptr_t end = (uintptr_t)buf + (uintptr_t)len;
+    for (; p < end; p += 64u) {
+        __asm__ volatile("dc cvac, %0" : : "r"(p) : "memory");
+    }
+    __asm__ volatile("dsb sy" : : : "memory");
+}
+
+static inline void el1_dcache_civac(void *buf, uint32_t len)
+{
+    uintptr_t p   = (uintptr_t)buf & ~(uintptr_t)63u;
+    uintptr_t end = (uintptr_t)buf + (uintptr_t)len;
+    for (; p < end; p += 64u) {
+        __asm__ volatile("dc civac, %0" : : "r"(p) : "memory");
+    }
+    __asm__ volatile("dsb sy" : : : "memory");
 }
 
 static int el1_i2c_read(void *ctx, uint8_t reg, uint8_t *buf, uint32_t len)
@@ -171,8 +198,11 @@ static int el1_i2c_write(void *ctx, uint8_t reg, uint8_t val)
 
 static int32_t el1_vfs_open(void *ctx, const char *path, uint32_t flags)
 {
+    int32_t fd;
     (void)ctx;
-    return C311_FN(Z8_C311_FN_VFS_OPEN, c311_vfs_open_fn)(path, flags, 0x20u);
+    fd = C311_FN(Z8_C311_FN_VFS_OPEN, c311_vfs_open_fn)(path, flags, 0x20u);
+    if (fd < 0 || (uint32_t)fd == UINT32_C(0x7FFF0000)) return -1;
+    return fd;
 }
 
 static int el1_vfs_close(void *ctx, int32_t fd)
@@ -186,6 +216,7 @@ static int el1_vfs_read(void *ctx, int32_t fd, void *buf, uint32_t len, uint32_t
     uint32_t n = 0u;
     uint32_t rc;
     (void)ctx;
+    if (buf && len > 0u) el1_dcache_civac(buf, len);
     rc = C311_FN(Z8_C311_FN_VFS_READ, c311_vfs_read_fn)(fd, buf, len, &n);
     if (got) *got = n;
     return (rc == 0u) ? 0 : -1;
@@ -196,6 +227,7 @@ static int el1_vfs_write(void *ctx, int32_t fd, const void *buf, uint32_t len, u
     uint32_t n = 0u;
     uint32_t rc;
     (void)ctx;
+    if (buf && len > 0u) el1_dcache_clean(buf, len);
     rc = C311_FN(Z8_C311_FN_VFS_WRITE, c311_vfs_write_fn)(fd, buf, len, &n, (void *)0);
     if (written) *written = n;
     return (rc == 0u) ? 0 : -1;
@@ -263,7 +295,7 @@ static const Z8GfPlatformOps k_el1_ops = {
     el1_now_us,
     el1_cntpct_ticks,
     el1_alloc_general,
-    (void (*)(void *, void *))0,
+    el1_free_general,
     el1_i2c_read,
     el1_i2c_write,
     el1_vfs_open,
@@ -283,50 +315,114 @@ const Z8GfPlatformOps *z8_gf_el1_platform_ops(void)
     return &k_el1_ops;
 }
 
+#ifdef Z8_GF_FIXED_DRAM_STATE
+/* Zero-.data / zero-.bss mode: state lives in verified boot-cleared DRAM
+ * (0x0A1171D3C0..0x0A1171D7FF, strictly between BIRD_ANCHOR_VA and CVT1). */
+_Static_assert(sizeof(Z8GfStreamCtx) <= 0x380u, "Z8GfStreamCtx exceeds 896 B DRAM slot");
+
+static inline Z8GfStreamCtx *gf_el1_ctx(void)
+{
+    return (Z8GfStreamCtx *)(uintptr_t)Z8_GF_DRAM_CTX_VA;
+}
+
+static inline volatile Z8GfTelemSnapshot *gf_el1_snap_slot(void)
+{
+    return (volatile Z8GfTelemSnapshot *)(uintptr_t)Z8_GF_DRAM_SNAP_VA;
+}
+
+static inline volatile Z8GfLiveDiag *gf_el1_diag_slot(void)
+{
+    return (volatile Z8GfLiveDiag *)(uintptr_t)Z8_GF_DRAM_DIAG_VA;
+}
+
+/* Gate on z8-extended ACTIVE boot_phase == 2 (instant no-op on No-Card,
+ * SAFE.FLAG bypass, pre-boot, and standby quiesce). */
+static inline int gf_el1_runtime_allowed(void)
+{
+    const volatile uint32_t *nf = (const volatile uint32_t *)(uintptr_t)UINT64_C(0x0A1171B090);
+    const volatile uint32_t *qu = (const volatile uint32_t *)(uintptr_t)UINT64_C(0x0A1171B050);
+    if (__atomic_load_n(&qu[0], __ATOMIC_ACQUIRE) != 0u) return 0;
+    if (nf[0] != UINT32_C(0x31464E5A)) return 0; /* 'ZNF1' */
+    return (__atomic_load_n(&nf[1], __ATOMIC_ACQUIRE) == 2u); /* Z8_NF_BOOT_ACTIVE */
+}
+
+static void gf_el1_publish_snap(Z8GfStreamCtx *ctx)
+{
+    Z8GfTelemSnapshot tmp;
+    z8_gf_stream_snapshot(ctx, &tmp);
+    memcpy((void *)gf_el1_snap_slot(), &tmp, sizeof(tmp));
+}
+#else
 /* Global EL1 singleton instance (lives in NAND-relocatable .bss) */
 static Z8GfStreamCtx g_z8_gf_stream;
+
+static inline Z8GfStreamCtx *gf_el1_ctx(void) { return &g_z8_gf_stream; }
+static inline int gf_el1_runtime_allowed(void) { return 1; }
+#endif
 
 /* EL1 C entrypoints called from z8_gyro_trampolines.S */
 void z8_gf_el1_init(uint32_t config_flags)
 {
-    (void)z8_gf_stream_init(&g_z8_gf_stream, &k_el1_ops, config_flags);
+    Z8GfStreamCtx *ctx = gf_el1_ctx();
+    (void)z8_gf_stream_init(ctx, &k_el1_ops, config_flags);
+#ifdef Z8_GF_FIXED_DRAM_STATE
+    {
+        volatile Z8GfLiveDiag *d = gf_el1_diag_slot();
+        d->magic = UINT32_C(0x47444647); /* 'GFDG' */
+    }
+    gf_el1_publish_snap(ctx);
+#endif
 }
 
 void z8_gf_el1_irq_entry(uint32_t intid, uint64_t cntpct_ticks)
 {
-    z8_gf_on_irq(&g_z8_gf_stream, intid, cntpct_ticks);
+    Z8GfStreamCtx *ctx = gf_el1_ctx();
+    if (!gf_el1_runtime_allowed() || ctx->magic != Z8_GF_STATE_MAGIC) return;
+    z8_gf_on_irq(ctx, intid, cntpct_ticks);
 }
 
 void z8_gf_el1_imu_tick_entry(uintptr_t icm_ctx_x26)
 {
+    Z8GfStreamCtx *ctx = gf_el1_ctx();
     int16_t acc[3] = { 0, 0, 0 };
+    if (!gf_el1_runtime_allowed() || ctx->magic != Z8_GF_STATE_MAGIC) return;
     if (icm_ctx_x26 >= UINT64_C(0x0A00000000) && icm_ctx_x26 < UINT64_C(0x0A40000000)) {
         const volatile int16_t *p = (const volatile int16_t *)(icm_ctx_x26 + 0x28u);
         acc[0] = p[0];
         acc[1] = p[1];
         acc[2] = p[2];
     }
-    z8_gf_on_imu_tick(&g_z8_gf_stream, acc);
+    z8_gf_on_imu_tick(ctx, acc);
+#ifdef Z8_GF_FIXED_DRAM_STATE
+    gf_el1_diag_slot()->imu_ticks++;
+#endif
 }
 
 void z8_gf_el1_vrctx_meta_entry(uint64_t frame_ts_us, uintptr_t vrctx_x19)
 {
+    Z8GfStreamCtx *ctx = gf_el1_ctx();
     uint32_t eb = 0u, et = 0u;
+    if (!gf_el1_runtime_allowed() || ctx->magic != Z8_GF_STATE_MAGIC) return;
     if (vrctx_x19 >= UINT64_C(0x0A00000000) && vrctx_x19 < UINT64_C(0x0A40000000)) {
         eb = *(const volatile uint32_t *)(vrctx_x19 + 0x1BCCu);
         et = *(const volatile uint32_t *)(vrctx_x19 + 0x1BD0u);
     }
-    z8_gf_on_vrctx_meta(&g_z8_gf_stream, frame_ts_us, eb, et);
+    z8_gf_on_vrctx_meta(ctx, frame_ts_us, eb, et);
+#ifdef Z8_GF_FIXED_DRAM_STATE
+    gf_el1_diag_slot()->meta_cnt++;
+#endif
 }
 
 void z8_gf_el1_bvr_hall_entry(uintptr_t bvr_pkt_x0)
 {
+    Z8GfStreamCtx *ctx = gf_el1_ctx();
     uint8_t local[0x60];
     uint32_t i;
     Z8GfBvrPacket pkt;
     uint8_t dt_ms = 0u;
     uint8_t widx;
 
+    if (!gf_el1_runtime_allowed() || ctx->magic != Z8_GF_STATE_MAGIC) return;
     if (bvr_pkt_x0 < UINT64_C(0x0A00000000) || bvr_pkt_x0 >= UINT64_C(0x0A40000000)) return;
     for (i = 0u; i < 0x60u; ++i) {
         local[i] = ((const volatile uint8_t *)bvr_pkt_x0)[i];
@@ -336,23 +432,92 @@ void z8_gf_el1_bvr_hall_entry(uintptr_t bvr_pkt_x0)
     dt_ms = *(const volatile uint8_t *)(uintptr_t)(Z8_C311_DRAM_BVR_HALL_RING + 0x220u + widx);
 
     if (z8_gf_bvr_unpack_d0_pkt(local, 0x60u, el1_now_us((void *)0), dt_ms, 0u, &pkt)) {
-        z8_gf_on_bvr_hall(&g_z8_gf_stream, &pkt);
+        z8_gf_on_bvr_hall(ctx, &pkt);
+#ifdef Z8_GF_FIXED_DRAM_STATE
+        gf_el1_diag_slot()->bvr_pkts++;
+#endif
     }
 }
 
-void z8_gf_el1_mov_open_entry(void)  { z8_gf_on_mov_open(&g_z8_gf_stream); }
-void z8_gf_el1_rec_start_entry(void) { z8_gf_on_rec_start(&g_z8_gf_stream); }
-void z8_gf_el1_rec_stop_entry(void)  { z8_gf_on_rec_stop(&g_z8_gf_stream); }
+void z8_gf_el1_mov_open_entry(void)
+{
+    Z8GfStreamCtx *ctx = gf_el1_ctx();
+    if (!gf_el1_runtime_allowed() || ctx->magic != Z8_GF_STATE_MAGIC) return;
+    z8_gf_on_mov_open(ctx);
+}
+
+void z8_gf_el1_rec_start_entry(void)
+{
+    Z8GfStreamCtx *ctx = gf_el1_ctx();
+    if (!gf_el1_runtime_allowed() || ctx->magic != Z8_GF_STATE_MAGIC) return;
+    z8_gf_on_rec_start(ctx);
+}
+
+void z8_gf_el1_rec_stop_entry(void)
+{
+    Z8GfStreamCtx *ctx = gf_el1_ctx();
+    if (!gf_el1_runtime_allowed() || ctx->magic != Z8_GF_STATE_MAGIC) return;
+    z8_gf_on_rec_stop(ctx);
+}
 
 int z8_gf_el1_worker_poll(void)
 {
+    Z8GfStreamCtx *ctx = gf_el1_ctx();
     Z8GfEmbedResult res;
-    return z8_gf_process_pending_clip(&g_z8_gf_stream, &res);
+    int rc;
+
+    if (!gf_el1_runtime_allowed()) return Z8_GF_OK;
+
+    /* Lazy self-initialization on CPU2 worker once boot_phase == ACTIVE */
+    if (ctx->magic != Z8_GF_STATE_MAGIC) {
+        z8_gf_el1_init(Z8_GF_FLAG_ENABLE | Z8_GF_FLAG_IBIS_SYNERGY | Z8_GF_FLAG_NEV_SIDECAR_GCSV);
+    }
+
+#ifdef Z8_GF_FIXED_DRAM_STATE
+    gf_el1_diag_slot()->worker_polls++;
+#endif
+
+    /* Wait 600 ms settle window + rec_state == 0 after rec_stop so Nikon's
+     * own DCF / MOV close & thumbnail writer finishes cleanly before append. */
+    if (__atomic_load_n(&ctx->pending.ready, __ATOMIC_ACQUIRE)) {
+        uint64_t now = el1_now_us((void *)0);
+        uint32_t rec_st = *(const volatile uint32_t *)(uintptr_t)Z8_C311_DRAM_REC_STATE;
+        if (rec_st != 0u) return Z8_GF_OK;
+        if (ctx->pending.stop_us != 0u && now < ctx->pending.stop_us + UINT64_C(600000)) {
+            return Z8_GF_OK;
+        }
+        rc = z8_gf_process_pending_clip(ctx, &res);
+#ifdef Z8_GF_FIXED_DRAM_STATE
+        {
+            volatile Z8GfLiveDiag *d = gf_el1_diag_slot();
+            d->last_embed_err    = rc;
+            d->last_nframes      = res.nframes;
+            d->last_t_us         = res.t_us;
+            d->last_imu_used     = res.imu_used;
+            d->last_ibis_applied = res.ibis_applied_samples;
+            d->last_readout_us   = res.readout_us_f0;
+            d->last_flags        = (res.anchor_by_mseq ? 1u : 0u) |
+                                   (res.exp_nctg_fallback ? 2u : 0u) |
+                                   (res.ibis_active ? 4u : 0u) |
+                                   (res.lvr_gated ? 8u : 0u) |
+                                   (res.skipped_duplicate ? 16u : 0u);
+            d->last_orig_mov_sz  = res.orig_mov_size;
+            d->last_final_mov_sz = res.final_mov_size;
+        }
+        gf_el1_publish_snap(ctx);
+#endif
+        return rc;
+    }
+
+#ifdef Z8_GF_FIXED_DRAM_STATE
+    gf_el1_publish_snap(ctx);
+#endif
+    return Z8_GF_OK;
 }
 
 void z8_gf_el1_get_snapshot(Z8GfTelemSnapshot *out)
 {
-    z8_gf_stream_snapshot(&g_z8_gf_stream, out);
+    z8_gf_stream_snapshot(gf_el1_ctx(), out);
 }
 
 #endif /* !Z8_GF_HOST_TEST */
