@@ -4,15 +4,18 @@
 The builder calls WriteLedger.step() after each composition step. The ledger compares the
 image with its previous state, so every changed byte is seen, whichever code wrote it. It
 never writes to the image. A change is accepted only inside a ROM bank or a registered patch
-site of the owner of that step (modules/resources.json).
+site of the owner of that step (modules/resources.json). The smallest unit is one 4-byte word:
+two owners that change different bytes of one word must share it explicitly.
 """
 from __future__ import annotations
 
 import bisect
+import re
 import subprocess
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 BASE = 0x40160000
 WORD = 4
@@ -70,6 +73,25 @@ class SpanMap:
         self.lo[i:i + len(old)] = [x[0] for x in new]
 
 
+class Hook(NamedTuple):
+    """A stock site that leads to a named handler. `kind` is B, BL or PTR64."""
+    at: int
+    name: str
+    target: int
+    kind: str
+
+    @property
+    def size(self) -> int:
+        return 8 if self.kind == 'PTR64' else 4
+
+    def reached_by(self, data: bytes) -> bool:
+        word = int.from_bytes(data, 'little')
+        if self.kind == 'PTR64':
+            return word == self.target
+        delta = ((word & 0x3FFFFFF) ^ 0x2000000) - 0x2000000
+        return word >> 26 == {'B': 0x05, 'BL': 0x25}[self.kind] and self.at + delta * 4 == self.target
+
+
 @dataclass(frozen=True)
 class Area:
     """A span one owner may change. `shared` lists other owners that may change it too."""
@@ -86,12 +108,15 @@ class Area:
 
 class WriteLedger:
     def __init__(self, stock: bytes, areas: Iterable[Area]) -> None:
+        self.stock = bytes(stock)
         self.last = bytearray(stock)
         self.areas = SpanMap()
         self.written = SpanMap()
         self.problems: list[str] = []
         self.unregistered: list[dict] = []
-        self.hooked: set[int] = set()
+        self.hooks: dict[int, Hook] = {}
+        self.hook_owner: dict[int, str] = {}
+        self.unchecked: dict[int, str] = {}
         for a in areas:
             for _, _, b in self.areas.overlapping(a.lo, a.hi):
                 raise ValueError(f'{a.owner} {a.lo:#x}..{a.hi:#x} overlaps {b.owner} {b.lo:#x}..{b.hi:#x}')
@@ -123,53 +148,82 @@ class WriteLedger:
         """Attribute everything that changed since the previous step to `owner`."""
         for lo, hi, area in self._take(image):
             self._record(owner, lo, hi, area)
-            if area is not None and area.owner == owner and area.lo in self.hooked:
-                self.problems.append(f'{owner} changed its installed hook {area.lo:#x}')
+            if area is not None and area.owner == owner and area.symbol:
+                # An early stage may write a hook that a later one replaces, but not the other way round.
+                self.unchecked[area.lo] = f'{owner} changed the hook {area.lo:#x} for {area.symbol} outside a hook step'
 
-    def linked_step(self, image: bytes | bytearray) -> None:
-        """Attribute linker output to the owner of the ROM bank that holds it."""
+    def linked_step(self, image: bytes | bytearray, placed: SpanMap) -> None:
+        """Attribute linker output to the owner of each input section (see read_link_map).
+
+        The banks are a pool for all linked modules, and the linker keeps their sections apart.
+        Padding and strings merged by the linker belong to the owner of the ROM bank.
+        """
         for lo, hi, area in self._take(image):
-            if area is not None and not area.bank:
+            if area is None or not area.bank:
                 self.problems.append(f'Linker output {lo:#x}..{hi:#x} is outside every ROM bank')
-            self._record(area.owner if area else 'linker', lo, hi, area)
+                self.written.put(lo, hi, 'linker')
+                continue
+            at = lo
+            for slo, shi, owner in [*placed.overlapping(lo, hi), (hi, hi, '')]:
+                if slo > at:
+                    self.written.put(at, slo, area.owner)
+                if owner:
+                    self.written.put(max(at, slo), min(hi, shi), owner)
+                at = min(hi, shi)
 
-    def hook_step(self, image: bytes | bytearray, hooks: Iterable[tuple[int, str, int]],
+    def hook_step(self, image: bytes | bytearray, hooks: Iterable[Hook],
                   symbol_owner: dict[str, str], beside: str = 'unknown') -> None:
-        """Check installed branches: (site, handler, handler VA). A handler belongs to one owner.
+        """Check installed hooks. A handler belongs to one owner, and that owner needs the site.
 
         Changes that are not hooks are attributed to `beside`.
         """
-        expected: dict[int, tuple[str, int]] = {}
-        for at, name, target in hooks:
-            if at in expected:
-                self.problems.append(f'Two hooks at {at:#x}: {expected[at][0]} and {name}')
-            expected[at] = (name, target)
+        words: dict[int, Hook] = {}
+        for h in hooks:
+            if h.at in words or h.at in self.hooks:
+                self.problems.append(f'Two hooks at {h.at:#x}: {(words.get(h.at) or self.hooks[h.at]).name} and {h.name}')
+            self.hooks[h.at] = h
+            words.update({at: h for at in range(h.at, h.at + h.size, WORD)})
         for lo, hi, area in self._take(image):
             for at in range(lo, hi, WORD):
-                if at not in expected:
+                if at not in words:
                     self._record(beside, at, at + WORD, area)
-                    continue
-                name = expected[at][0]
-                self._record(symbol_owner.get(name, 'unknown'), at, at + WORD, area, name)
-                if area is not None and area.symbol != name:
-                    self.problems.append(f'{at:#x} is registered for {area.symbol or "no hook"}, not {name}')
-        for at, (name, target) in expected.items():
-            word = int.from_bytes(image[at - BASE:at - BASE + WORD], 'little')
-            delta = ((word & 0x3FFFFFF) ^ 0x2000000) - 0x2000000
-            self.hooked.add(at)
-            if word >> 26 not in (0x05, 0x25) or at + delta * 4 != target:
-                self.problems.append(f'Hook {at:#x} does not reach {name}')
+        # A hook needs its registration even where the site already held the right bytes.
+        for h in {h.at: h for h in words.values()}.values():
+            owner = symbol_owner.get(h.name, 'unknown')
+            self.hook_owner[h.at] = owner
+            self.unchecked.pop(h.at, None)
+            found = self.areas.overlapping(h.at, h.at + h.size)
+            area = found[0][2] if found and found[0][0] <= h.at and h.at + h.size <= found[0][1] else None
+            self._record(owner, h.at, h.at + h.size, area, h.name)
+            if area is not None and area.symbol != h.name:
+                self.problems.append(f'{h.at:#x} is registered for {area.symbol or "no hook"}, not {h.name}')
+            if not h.reached_by(self._bytes(image, h)):
+                self.problems.append(f'Hook {h.at:#x} does not reach {h.name}')
+
+    @staticmethod
+    def _bytes(image: bytes | bytearray, h: Hook) -> bytes:
+        return bytes(image[h.at - BASE:h.at - BASE + h.size])
 
     def finish(self, image: bytes | bytearray) -> None:
         """Fail if any change has no owner or a wrong one."""
         for lo, hi, _ in self._take(image):
             self.problems.append(f'{lo:#x}..{hi:#x} changed after the last recorded step')
+        self.problems += self.unchecked.values()
+        for h in self.hooks.values():
+            # Another owner of a shared site may chain its own handler in front, but not drop the hook.
+            chained = any(o != a.owner for _, _, a in self.areas.overlapping(h.at, h.at + 4)
+                          for _, _, o in self.written.overlapping(h.at, h.at + 4))
+            now = self._bytes(image, h)
+            if now == self._bytes(self.stock, h) or not (chained or h.reached_by(now)):
+                self.problems.append(f'Hook {h.at:#x} no longer reaches {h.name}')
         if self.problems:
             more = f' (+{len(self.problems) - 12} more)' if len(self.problems) > 12 else ''
             raise ValueError('Image ownership: ' + '; '.join(self.problems[:12]) + more)
 
     def report(self) -> dict:
-        return {'written': [{'lo': f'0x{lo:08X}', 'hi': f'0x{hi:08X}', 'owner': owner}
+        return {'hooks': [{'va': f'0x{h.at:08X}', 'handler': h.name, 'kind': h.kind,
+                           'owner': self.hook_owner[h.at]} for h in self.hooks.values()],
+                'written': [{'lo': f'0x{lo:08X}', 'hi': f'0x{hi:08X}', 'owner': owner}
                             for lo, hi, owner in self.written.items],
                 'unregistered': self.unregistered}
 
@@ -181,6 +235,24 @@ def source_owner(source: Path, root: Path) -> str:
     except ValueError:
         return 'unknown'
     return f'module:{parts[1]}' if parts[0] == 'modules' else parts[0]
+
+
+MAP_ROW_RE = re.compile(r'^ *([0-9a-f]+) +[0-9a-f]+ +([0-9a-f]+) +\d+ {9}(\S.*\.o):\(.*\)$')
+
+
+def read_link_map(text: str, object_owner: dict[Path, str]) -> SpanMap:
+    """Owner of every input section in an lld link map (-Map)."""
+    owners = {str(k): v for k, v in object_owner.items()}
+    rows = []
+    for line in text.splitlines():
+        m = MAP_ROW_RE.match(line)
+        if m and int(m[2], 16):
+            rows.append([int(m[1], 16), int(m[1], 16) + int(m[2], 16), owners[m[3]]])
+    placed = SpanMap()
+    for lo, hi, owner in sorted(rows):
+        last = placed.items[-1] if placed.items else None
+        placed.put(last[0] if last and last[1:] == (lo, owner) else lo, hi, owner)
+    return placed
 
 
 def symbol_owners(sources: dict[Path, str], nm: str = 'llvm-nm') -> dict[str, str]:

@@ -39,7 +39,7 @@ See [docs/architecture.md](docs/architecture.md) and [modules/registry.json](mod
      - **`0x40A06000..0x40A10000`** is permanently retired and asserted zero (`movie_hook.c` writable scratch alias `0xA10006000`).
      - **`0x40B0E000..0x40B10000`** is 100% zero-guarded for the NFP Log recording workspace.
    - Every hook, patched stock byte, fixed DRAM block and request bit has one registered owner:
-     - `modules/resources.json` holds hooks, shared patches, DRAM blocks and request bits. Edit it by hand. A site that two owners change needs `shared_with` and `why`.
+     - `modules/resources.json` holds hooks, shared patches, DRAM blocks and request bits. Edit it by hand. A site that two owners change needs `shared_with` and `why`. A module that writes down the address of another owner's DRAM block must be in the block's `used_by`.
      - `modules/patch_sites.json` holds the other patched stock bytes. Do not edit it by hand.
      - `verify.py --audit-source` rejects overlaps and unregistered addresses or bits. The build rejects every changed byte that its owner has not registered.
      - After such a build, review `<output-dir>/ownership.json` and run `python3 -B -m core.pipeline.resources <output-dir>/ownership.json`. It adds the patched bytes and prints the hook entries to paste.

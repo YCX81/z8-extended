@@ -21,7 +21,7 @@ import tokenize
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
-from core.pipeline.ownership import Area, SpanMap
+from core.pipeline.ownership import Area, SpanMap, source_owner
 from core.pipeline.registry import NFP_V052_UNRELOCATED_BANKS, REPO_ROOT, collect_banks, load_registry
 
 RESOURCES_PATH = REPO_ROOT / 'modules/resources.json'
@@ -33,7 +33,9 @@ RESERVED_DRAM = (0xA1162B000, 0xA1172B000)
 RW_ALIAS_DELTA = 0x9CF600000
 RW_ALIAS = (0x40168000 + RW_ALIAS_DELTA, 0x41600000 + RW_ALIAS_DELTA)
 STOCK_DATA_LO = 0x41647000
-CUSTOM_ROM = (0x408C0000, 0x40C00000)
+FREE_ROM = (0x408C0000, 0x40C00000)
+# Cached view of DRAM.
+CACHED_DELTA = 0x400000000
 
 SOURCE_DIRS = ('core', 'modules', 'compat')
 C_SUFFIXES = {'.c', '.h', '.S', '.inc'}
@@ -114,16 +116,21 @@ def dram_spans(resources: dict) -> list[tuple[int, int, dict]]:
     return sorted(((int(d['lo'], 16), int(d['hi'], 16), d) for d in resources['dram']), key=lambda x: x[:2])
 
 
+def dram_regions(resources: dict) -> list[tuple[int, int]]:
+    """Memory that blocks may use. Everything else belongs to the stock firmware."""
+    return [RESERVED_DRAM, *((int(r['lo'], 16), int(r['hi'], 16)) for r in resources.get('dram_regions', ()))]
+
+
 def audit_dram(resources: dict, areas: Iterable[Area]) -> list[str]:
     problems = []
-    spans = dram_spans(resources)
+    spans, regions = dram_spans(resources), dram_regions(resources)
     for lo, hi, d in spans:
         if lo >= hi:
             problems.append(f'Invalid DRAM block {d["name"]}')
         if any(not lo < int(f, 16) < hi for f in d.get('fields', ())):
             problems.append(f'DRAM block {d["name"]} has a field outside its range')
-        if not any(wlo <= lo and hi <= whi for wlo, whi in (RESERVED_DRAM, RW_ALIAS)):
-            problems.append(f'DRAM block {d["name"]} is outside the reserved memory')
+        if not any(wlo <= lo and hi <= whi for wlo, whi in regions):
+            problems.append(f'DRAM block {d["name"]} is outside the memory reserved for blocks')
         if RW_ALIAS[0] <= lo < RW_ALIAS[1]:
             for a in areas:
                 if a.lo < hi - RW_ALIAS_DELTA and lo - RW_ALIAS_DELTA < a.hi:
@@ -144,6 +151,8 @@ def audit_flags(resources: dict) -> list[str]:
             if b['bit'] in used:
                 problems.append(f'{word}: bit {b["bit"]} is used by {used[b["bit"]]} and {b["name"]}')
             used[b['bit']] = b['name']
+            if not b['name'].startswith(tuple(spec['prefixes'])):
+                problems.append(f'{word}: {b["name"]} has the prefix of another mask')
     return problems
 
 
@@ -153,53 +162,54 @@ COMMENT_RE = re.compile(r'/\*.*?\*/|//[^\n]*', re.S)
 DEFINE_RE = re.compile(r'^[ \t]*#[ \t]*define[ \t]+(\w+)[ \t]+(.+)$', re.M)
 STATIC_ASSERT_RE = re.compile(r'\b_Static_assert\s*\(.*?\)\s*;', re.S)
 LIMIT_SUFFIXES = ('_END', '_END_VA', '_LIMIT')
-LITERAL_RE = re.compile(r'\b0[xX]0*([aA][0-9a-fA-F]{8})(?![0-9a-fA-F])')
+LITERAL_RE = re.compile(r'\b0[xX]0*([aAeE][0-9a-fA-F]{8})(?![0-9a-fA-F])')
 OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.BitOr: operator.or_,
        ast.BitAnd: operator.and_, ast.LShift: operator.lshift, ast.RShift: operator.rshift}
 
 
 class Macros:
-    """Object-like C macros that are plain integer expressions."""
+    """Object-like C macros that are plain integer expressions.
+
+    A macro may have several definitions, so an expression has a set of possible values. A name
+    means the definition in the same file if there is one.
+    """
 
     def __init__(self) -> None:
-        self.defs: dict[str, list[tuple[str, str]]] = {}
+        self.defs: dict[str, dict[str, list[str]]] = {}
 
     def add(self, rel: str, text: str) -> None:
         for name, body in DEFINE_RE.findall(text.replace('\\\n', ' ')):
-            self.defs.setdefault(name, []).append((rel, body.strip()))
+            self.defs.setdefault(name, {}).setdefault(rel, []).append(body.strip())
 
     def values(self) -> Iterator[tuple[str, str, int]]:
-        for name, bodies in self.defs.items():
-            for rel, body in bodies:
-                value = self._eval(body, 0)
-                if value is not None:
+        for name, files in self.defs.items():
+            for rel, bodies in files.items():
+                for value in sorted({v for body in bodies for v in self._eval(body, rel, 0)}):
                     yield rel, name, value
 
-    def _eval(self, body: str, depth: int) -> int | None:
+    def _eval(self, body: str, rel: str, depth: int) -> set[int]:
         if depth > 8 or len(body) > 400:
-            return None
+            return set()
         body = re.sub(r'\bU?INT(?:32|64|PTR)_C\s*\(([^()]*)\)', r'(\1)', body)
         body = re.sub(r'\(\s*(?:const\s+|volatile\s+)*(?:u?int(?:8|16|32|64|ptr)_t|size_t|unsigned(?:\s+\w+)?)\s*\)', '', body)
         body = re.sub(r'\b(0[xX][0-9a-fA-F]+|\d+)[uUlL]+\b', r'\1', body)
         try:
-            return self._node(ast.parse(body.strip(), mode='eval').body, depth)
+            return self._node(ast.parse(body.strip(), mode='eval').body, rel, depth)
         except (SyntaxError, ValueError, OverflowError):
-            return None
+            return set()
 
-    def _node(self, node: ast.expr, depth: int) -> int | None:
+    def _node(self, node: ast.expr, rel: str, depth: int) -> set[int]:
         if isinstance(node, ast.Constant) and type(node.value) is int:
-            return node.value
+            return {node.value}
         if isinstance(node, ast.BinOp) and type(node.op) in OPS:
-            a, b = self._node(node.left, depth), self._node(node.right, depth)
-            if a is None or b is None or isinstance(node.op, (ast.LShift, ast.RShift)) and not 0 <= b < 64:
-                return None
-            return OPS[type(node.op)](a, b)
+            shift = isinstance(node.op, (ast.LShift, ast.RShift))
+            left, right = self._node(node.left, rel, depth), self._node(node.right, rel, depth)
+            return {OPS[type(node.op)](a, b) for a in left for b in right if not shift or 0 <= b < 64}
         if isinstance(node, ast.Name):
-            for _, body in self.defs.get(node.id, ()):
-                value = self._eval(body, depth + 1)
-                if value is not None:
-                    return value
-        return None
+            files = self.defs.get(node.id, {})
+            found = {rel: files[rel]} if rel in files else files
+            return {v for at, bodies in found.items() for body in bodies for v in self._eval(body, at, depth + 1)}
+        return set()
 
 
 def source_texts(root: Path) -> Iterator[tuple[str, str]]:
@@ -207,7 +217,8 @@ def source_texts(root: Path) -> Iterator[tuple[str, str]]:
     for top in SOURCE_DIRS:
         for path in sorted((root / top).rglob('*')):
             rel = path.relative_to(root)
-            if {'tests', 'test', 'host', '__pycache__'} & set(rel.parts) or path.name.startswith('test_'):
+            if {'tests', 'test', 'host', '__pycache__'} & set(rel.parts) or path.name.startswith('test_') \
+                    or path.name.endswith('_test.py') or path == root / 'core/pipeline/resources.py':
                 continue
             if path.suffix in C_SUFFIXES:
                 text = path.read_text(encoding='utf-8', errors='replace')
@@ -218,41 +229,64 @@ def source_texts(root: Path) -> Iterator[tuple[str, str]]:
 
 
 def audit_sources(resources: dict, root: Path = REPO_ROOT) -> list[str]:
-    """Every fixed address and request bit in the sources must be registered."""
-    known, ends = {RESERVED_DRAM[0]}, {RESERVED_DRAM[1]}
+    """Every fixed address and request bit in the sources must be registered.
+
+    A module may write down only the addresses of its own blocks and of those that list it in
+    `used_by`. The shared headers in core/include may name every block.
+    """
+    known: dict[int, dict | None] = {lo: None for lo, _ in dram_regions(resources)}
+    ends = {hi for _, hi in dram_regions(resources)}
     for lo, hi, d in dram_spans(resources):
-        known |= {lo, *(int(f, 16) for f in d.get('fields', ()))}
+        known |= {va: d for va in (lo, *(int(f, 16) for f in d.get('fields', ())))}
         ends.add(hi)
     unused = {(u['source'], int(u['address'], 16)) for u in resources.get('unused_addresses', ())}
     flags = {b['name']: b['bit'] for spec in resources['flags'].values() for b in spec['bits']}
+    groups = {name for spec in resources['flags'].values() for name in spec.get('groups', ())}
     prefixes = tuple(p for spec in resources['flags'].values() for p in spec['prefixes'])
+    flag_re = re.compile(r'\b(?:' + '|'.join(map(re.escape, prefixes)) + r')\w+')
+    ours = [*dram_regions(resources), RW_ALIAS]
 
     found: dict[tuple[str, int], str] = {}
+    problems: list[str] = []
     macros = Macros()
     for rel, text in source_texts(root):
         # Adapters name upstream addresses that they relocate, so only our own block counts there.
-        windows = (RESERVED_DRAM,) if rel.startswith('compat/') else (RESERVED_DRAM, RW_ALIAS)
+        windows = [RESERVED_DRAM] if rel.startswith('compat/') else ours
         plain = DEFINE_RE.sub(lambda m: '' if m[1].endswith(LIMIT_SUFFIXES) else m[0], STATIC_ASSERT_RE.sub('', text))
         for m in LITERAL_RE.finditer(plain):
             va = int(m[1], 16)
+            va -= CACHED_DELTA if va >= 0xE00000000 else 0
             if any(lo <= va < hi for lo, hi in windows):
                 found.setdefault((rel, va), 'literal')
+        # This also finds bits that are not object-like macros, such as enum constants.
+        problems += [f'{rel}: {name} is not registered in modules/resources.json'
+                     for name in sorted(set(flag_re.findall(text)) - set(flags) - groups)]
         if not rel.endswith('.py'):
             macros.add(rel, text)
-    problems, defined = [], set()
+    values: dict[tuple[str, str], set[int]] = {}
     for rel, name, value in macros.values():
-        if any(lo <= value < hi for lo, hi in (RESERVED_DRAM, RW_ALIAS)):
+        va = value - CACHED_DELTA if value >= 0xE00000000 else value
+        if any(lo <= va < hi for lo, hi in ours):
             # The end of a block is free memory for the next one, so only a limit may name it.
-            if value not in ends or not name.endswith(LIMIT_SUFFIXES):
-                found[rel, value] = name
-        if name.startswith(prefixes) and value and value & (value - 1) == 0:
-            defined.add(name)
-            bit = value.bit_length() - 1
-            if flags.get(name) != bit:
-                problems.append(f'{rel}: {name} uses bit {bit}, registered: {flags.get(name, "none")}')
-    problems += [f'{rel}: fixed address {va:#x} ({name}) is not registered in modules/resources.json'
-                 for (rel, va), name in sorted(found.items()) if va not in known and (rel, va) not in unused]
-    problems += [f'{name} is registered but no source defines it' for name in sorted(set(flags) - defined)]
+            if va not in ends or not name.endswith(LIMIT_SUFFIXES):
+                found[rel, va] = name
+        if name in flags:
+            values.setdefault((name, rel), set()).add(value)
+    for (rel, va), name in sorted(found.items()):
+        if (rel, va) in unused:
+            continue
+        if va not in known:
+            problems.append(f'{rel}: fixed address {va:#x} ({name}) is not registered in modules/resources.json')
+            continue
+        block, owner = known[va], source_owner(root / rel, root)
+        if block and not rel.startswith(('core/include/', 'compat/')) and owner not in (block['owner'], *block.get('used_by', ())):
+            problems.append(f'{rel}: {va:#x} ({name}) is in {block["name"]} of {block["owner"]}, which does not list {owner} in used_by')
+    for name, bit in flags.items():
+        for rel in macros.defs.get(name, {}):
+            if (got := values.get((name, rel), set())) != {1 << bit}:
+                problems.append(f'{rel}: {name} is {", ".join(map(hex, sorted(got))) or "not a plain expression"}, '
+                                f'registered: bit {bit}')
+    problems += [f'{name} is registered but no source defines it' for name in sorted(set(flags) - set(macros.defs))]
     return problems
 
 
@@ -262,7 +296,7 @@ def audit_resources(root: Path = REPO_ROOT) -> list[str]:
     resources = load_resources(root / 'modules/resources.json')
     areas = all_areas(registry, resources, load_patch_sites(root / 'modules/patch_sites.json'))
     owners = {'core', 'compat:nfp', 'compat:spaf', *(f'module:{m}' for m in registry['modules'])}
-    named = {a.owner for a in areas} | {o for a in areas for o in a.shared} | {d['owner'] for d in resources['dram']}
+    named = {a.owner for a in areas} | {o for a in areas for o in a.shared} | {o for d in resources['dram'] for o in (d['owner'], *d.get('used_by', ()))}
     named |= {b['owner'] for spec in resources['flags'].values() for b in spec['bits']}
     problems = [f'Unknown owner {o}' for o in sorted(named - owners)]
     problems += [f'Shared site {h["va"]} needs a reason' for kind in ('hooks', 'patches') for h in resources[kind]
@@ -275,7 +309,12 @@ def audit_resources(root: Path = REPO_ROOT) -> list[str]:
 
 def merge_sites(sites: dict[str, list[tuple[int, int]]], new: Iterable[tuple[str, int, int]],
                 fixed: Iterable[Area]) -> dict[str, list[tuple[int, int]]]:
-    """Add new spans. Join close ones of the same owner unless another owner sits between them."""
+    """Add new spans.
+
+    Stock code is listed word by word, so an unchanged instruction never counts as registered.
+    In stock tables and in free ROM an owner claims the small gaps between its words too,
+    unless they belong to someone else.
+    """
     taken = SpanMap()
     for a in fixed:
         taken.put(a.lo, a.hi, a.owner)
@@ -286,7 +325,7 @@ def merge_sites(sites: dict[str, list[tuple[int, int]]], new: Iterable[tuple[str
     out: dict[str, list[tuple[int, int]]] = {}
     for lo, hi, owner in todo:
         spans = out.setdefault(owner, [])
-        gap = 0x200 if lo >= STOCK_DATA_LO or CUSTOM_ROM[0] <= lo < CUSTOM_ROM[1] else 0x10
+        gap = 0x200 if lo >= STOCK_DATA_LO or FREE_ROM[0] <= lo < FREE_ROM[1] else 0
         if spans and lo - spans[-1][1] <= gap and not any(
                 other != owner for _, _, other in taken.overlapping(spans[-1][1], lo)):
             spans[-1] = (spans[-1][0], max(hi, spans[-1][1]))
@@ -310,7 +349,9 @@ def main(argv: list[str]) -> int:
     for name in argv:
         for u in json.loads(Path(name).read_text(encoding='utf-8'))['unregistered']:
             if 'handler' in u:
-                hooks[u['lo']] = {'va': u['lo'], 'owner': u['owner'], 'handler': u['handler']}
+                size = int(u['hi'], 16) - int(u['lo'], 16)
+                hooks[u['lo']] = {'va': u['lo'], 'owner': u['owner'], 'handler': u['handler'],
+                                  **({'bytes': size} if size != 4 else {})}
             else:
                 new.append((u['owner'], int(u['lo'], 16), int(u['hi'], 16)))
     sites = load_patch_sites()

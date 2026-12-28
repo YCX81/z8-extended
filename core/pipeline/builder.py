@@ -36,9 +36,9 @@ from core.package import (
     stamp_identity,
 )
 from core.package.z8_package import eg_module_name, package_filename, sha256_bytes, sha256_file
-from core.pipeline.ownership import WriteLedger, source_owner, symbol_owners
+from core.pipeline.ownership import Hook, WriteLedger, read_link_map, source_owner, symbol_owners
 from core.pipeline.registry import REPO_ROOT, build_plan, load_registry
-from core.pipeline.resources import areas_for_plan
+from core.pipeline.resources import RW_ALIAS, RW_ALIAS_DELTA, areas_for_plan, audit_resources, dram_regions, load_resources
 
 CS_PATHS = 0x40A2F000
 CS_LIMIT = 0x40A30000
@@ -745,6 +745,8 @@ def run_build(
     stock_main_path.write_bytes(stock)
     assert len(stock) == MAIN_BYTES and sha256_bytes(stock) == STOCK_MAIN_SHA256
     img = bytearray(stock)
+    if problems := audit_resources():
+        raise ValueError('Resource registry: ' + '; '.join(problems[:12]))
     ledger = WriteLedger(stock, areas_for_plan(plan))
 
     # Optional external NFP v0.5.2 compatibility composition (NON-FORK)
@@ -2084,7 +2086,7 @@ SECTIONS {{
     keep_s1 = [f'--undefined={s}' for s in sorted(exports_s1 & defined_g)]
     subprocess.run([
         'ld.lld', '--gc-sections', '--icf=safe', *keep_s1,
-        '-T', str(ld1_path), *map(str, all_s1_objs), '-o', str(elf1),
+        '-T', str(ld1_path), '-Map', str(s1 / 'payload.map'), *map(str, all_s1_objs), '-o', str(elf1),
     ], check=True)
     undef = [l for l in subprocess.check_output(['llvm-nm', '-u', str(elf1)], text=True).splitlines() if l.strip()]
     assert not undef, f'Undefined symbols: {undef}'
@@ -2268,7 +2270,8 @@ SECTIONS {
     )
     pb_elf = s1 / 'pb_payload.elf'
     pb_keep = [f'--undefined={s}' for _, _, s, _ in pb_sites] + [f'--undefined={s}' for s in pb_disp_exports]
-    subprocess.run(['ld.lld', '--gc-sections', '--icf=safe', *pb_keep, '-T', str(pb_ld), *map(str, pb_objs), '-o', str(pb_elf)], check=True)
+    subprocess.run(['ld.lld', '--gc-sections', '--icf=safe', *pb_keep, '-T', str(pb_ld), '-Map', str(s1 / 'pb_payload.map'),
+                    *map(str, pb_objs), '-o', str(pb_elf)], check=True)
     pb_undef = [l for l in subprocess.check_output(['llvm-nm', '-u', str(pb_elf)], text=True).splitlines() if l.strip()]
     assert not pb_undef, f'Undefined symbols in pb_payload.elf: {pb_undef}'
     pb_bin_path = s1 / 'pb.bin'
@@ -2287,15 +2290,25 @@ SECTIONS {
     }
     symbols.update({k: v for k, v in pb_syms.items() if k.startswith('pb_')})
 
+    # Every linked section belongs to the module of its source file, whichever bank holds it.
+    generated = {sq_tables: sq_src_dir}
+    script_built = {o: filmsim_dir for o in filmsim_objs}
+    object_owner = {}
+    for o in [*all_s1_objs, *pb_objs]:
+        src = cc_pool.sources.get(o) or script_built[o]
+        object_owner[o] = source_owner(generated.get(src, src), REPO_ROOT)
+    placed = read_link_map((s1 / 'payload.map').read_text(encoding='utf-8')
+                           + (s1 / 'pb_payload.map').read_text(encoding='utf-8'), object_owner)
+
     s1_img = bytearray(stage0_bytes)
     assert not any(s1_img[pb_lo - BASE:pb_hi - BASE]), 'pb-fix37 bank 0x40196000..0x4019F020 not zero in stage0'
     s1_img[pb_lo - BASE:pb_lo - BASE + len(pb_bin)] = pb_bin
-    ledger.linked_step(s1_img)
+    ledger.linked_step(s1_img, placed)
     for at, exp_hex, sname, is_call in pb_sites:
         assert s1_img[at - BASE:at - BASE + 4].hex() == exp_hex, (hex(at), sname)
         s1_img[at - BASE:at - BASE + 4] = enc_branch(at, pb_syms[sname], link=is_call)
-    ledger.hook_step(s1_img, [(at, sname, pb_syms[sname]) for at, _, sname, _ in pb_sites],
-                     {sname: 'core' for _, _, sname, _ in pb_sites})
+    ledger.hook_step(s1_img, [Hook(at, sname, pb_syms[sname], 'BL' if is_call else 'B')
+                              for at, _, sname, is_call in pb_sites], symbol_owners({o: object_owner[o] for o in pb_objs}))
     for disp_off, disp_sym in (
         (0xC0, 'pb_output_target_enabled'),
         (0xC8, 'pb_output_target_enable'),
@@ -2333,7 +2346,7 @@ SECTIONS {
         assert cur <= hi and not audit_split_llsc_raw(bytes(data), lo)
         assert not any(s1_img[lo - BASE:hi - BASE]), f'Bank {rname} ({lo:#x}..{hi:#x}) not zero!'
         s1_img[lo - BASE:lo - BASE + len(data)] = data
-    ledger.linked_step(s1_img)
+    ledger.linked_step(s1_img, placed)
 
     # Verify retired .enroll_ux (0x40A06000..0x40A10000) remains strictly zero
     assert not any(s1_img[RETIRED_ENROLL_UX[1] - BASE:RETIRED_ENROLL_UX[2] - BASE]), (
@@ -2356,14 +2369,8 @@ SECTIONS {
         f"movz_movk={alias_audit['movz_movk_hits'][:5]}"
     )
 
-    generated = {sq_tables: sq_src_dir}
-    script_built = {o: filmsim_dir for o in filmsim_objs}
-    object_owner = {}
-    for o in all_s1_objs:
-        src = cc_pool.sources.get(o) or script_built[o]
-        object_owner[o] = source_owner(generated.get(src, src), REPO_ROOT)
     symbol_owner = symbol_owners(object_owner)
-    installed: list[tuple[int, str, int]] = []
+    installed: list[Hook] = []
 
     # Install hooks (zero lab HIL / zero AFY1 / zero C2 timing / zero usb_unblock; usb-diag optional default OFF)
     for at, exp_hex, sname, is_call in [
@@ -2445,7 +2452,7 @@ SECTIONS {
         (0x40FF1194, '1f2d0094', 'z8_cv_thresh_s2_trampoline', True),
         *(BIRD_AF_HOOKS if plan.get('bird_af_enabled') else ()),
     ]:
-        installed.append((at, sname, symbols[sname]))
+        installed.append(Hook(at, sname, symbols[sname], 'BL' if is_call else 'B'))
         if sname != 'live_writer_wrap':
             assert s1_img[at - BASE:at - BASE + 4].hex() == exp_hex, (hex(at), sname)
         s1_img[at - BASE:at - BASE + 4] = enc_branch(at, symbols[sname], link=is_call)
@@ -2462,20 +2469,24 @@ SECTIONS {
     guards = json.loads((hooks_dir / 'callsite-guards-r5.json').read_text(encoding='utf-8'))
     dup_bytes, _ = patch_shutter.patch(rev_bytes, sha256_bytes(rev_bytes), symbols, guards)
 
+    installed = [Hook(patch_review.SITE, 'live_review_pop', symbols['live_review_pop'], 'BL'),
+                 *(Hook(int(h['site'], 0), h['symbol'], symbols[h['symbol']], h['branch']) for h in guards['hooks'])]
     hf_img = bytearray(dup_bytes)
     for h in json.loads((live_src / 'hangfix_hooks.json').read_text(encoding='utf-8'))['hooks']:
         at = int(h['address'], 16)
         tgt = symbols[h['target_symbol']]
+        installed.append(Hook(at, h['target_symbol'], tgt, h['kind']))
         if h['kind'] == 'PTR64':
             hf_img[at - BASE:at - BASE + 8] = struct.pack('<Q', tgt)
         else:
             hf_img[at - BASE:at - BASE + 4] = enc_branch(at, tgt, link=(h['kind'] == 'BL'))
-    ledger.step('module:live-photo', hf_img)
+    ledger.hook_step(hf_img, installed, symbol_owner, beside='module:live-photo')
 
     patch_photo = load_mod('z8ext_patch_photo', filmsim_dir / 'patch_photo_v69.py')
     photo_bytes, _ = patch_photo.apply(bytes(hf_img), symbols, expected_base_sha256=sha256_bytes(bytes(hf_img)), require_bank=True)
     v_img = bytearray(photo_bytes)
-    ledger.step('module:filmsim-hdf', v_img)
+    ledger.hook_step(v_img, [Hook(at, sname, symbols[sname], 'BL' if is_call else 'B')
+                             for at, _, sname, is_call, _ in patch_photo.SITES], symbol_owner, beside='module:filmsim-hdf')
 
     # RAM init patches: Setup Ext (2) + Native S&Q (8) + Native Photo f2 (3) + optional Photo LUT Row 47 (2)
     gen_ext = load_mod('z8ext_gen_ext', ext_menu_dir / 'gen_ext_menu_tables.py')
@@ -2586,6 +2597,9 @@ SECTIONS {
     main_bytes = final_main.read_bytes()
     (out / 'ownership.json').write_text(json.dumps(ledger.report(), indent=0) + '\n', encoding='utf-8')
     ledger.finish(main_bytes)
+    for lo, hi in dram_regions(load_resources()):
+        if RW_ALIAS[0] <= lo < RW_ALIAS[1] and any(main_bytes[lo - RW_ALIAS_DELTA - BASE:hi - RW_ALIAS_DELTA - BASE]):
+            raise ValueError(f'Writable region {lo:#x}..{hi:#x} covers code or data of the image')
     for name, (lo, hi) in reserve.items():
         if main_bytes[lo - BASE:hi - BASE] != s1_img[lo - BASE:hi - BASE]:
             raise ValueError(f'{name} modified after linking')

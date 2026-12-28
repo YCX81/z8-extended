@@ -12,7 +12,7 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
-from core.pipeline.ownership import BASE, Area, SpanMap, WriteLedger, changed_words, symbol_owners
+from core.pipeline.ownership import BASE, Area, Hook, SpanMap, WriteLedger, changed_words, read_link_map, symbol_owners
 from core.pipeline.registry import REPO_ROOT, build_plan, load_registry
 from core.pipeline.resources import (
     Macros,
@@ -81,6 +81,25 @@ class RegistryTests(unittest.TestCase):
     def test_dram_block_outside_reserved_memory(self):
         self.assertTrue(audit_dram(self.block('stray', 0xA03000000, 0xA03000010), self.areas))
 
+    def test_dram_block_on_stock_code(self):
+        # The writable view of the code area also shows stock code.
+        self.assertTrue(audit_dram(self.block('state', 0xA10200000, 0xA10200020), self.areas))
+
+    def test_reserved_tails_are_taken(self):
+        for lo in (0xA1171E820, 0xA11723730):
+            self.assertTrue(audit_dram(self.block('state', lo, lo + 32, 'module:bird-af'), self.areas), hex(lo))
+
+    def test_gui_object_pool_size(self):
+        pool = next(d for d in self.resources['dram'] if d['name'] == 'gui_object_pool_1')
+        self.assertIn(f'240, cur, 0x1C0, pad, {pool["lo"]}, {pool["lo"]} + 240 * 0x1C0)',
+                      (REPO_ROOT / 'core/pipeline/builder.py').read_text(encoding='utf-8'))
+        self.assertEqual(int(pool['hi'], 16), int(pool['lo'], 16) + 240 * 0x1C0)
+
+    def test_bit_in_the_wrong_mask(self):
+        res = copy.deepcopy(self.resources)
+        res['flags']['enabled_mask']['bits'].append({'bit': 13, 'name': 'Z8_NF_SAVE_DEMO', 'owner': 'core'})
+        self.assertEqual(audit_flags(res), ['enabled_mask: Z8_NF_SAVE_DEMO has the prefix of another mask'])
+
     def test_request_bit_used_twice(self):
         res = copy.deepcopy(self.resources)
         bits = res['flags']['save_dirty_mask']['bits']
@@ -116,14 +135,16 @@ class RegistryTests(unittest.TestCase):
 
 
 class SourceScanTests(unittest.TestCase):
-    def audit(self, text: str, name: str = 'modules/demo/demo.h') -> list[str]:
+    def audit(self, text: str, name: str = 'core/demo/demo.h', other: str = '', bits=(), used_by=()) -> list[str]:
         res = {'schema': '', 'hooks': [], 'patches': [],
-               'dram': [{'name': 'a', 'lo': '0xA1171B000', 'hi': '0xA1171B100', 'owner': 'core', 'fields': ['0xA1171B010']}],
-               'flags': {'save': {'prefixes': ['Z8_NF_SAVE_'], 'bits': []}}}
+               'dram': [{'name': 'a', 'lo': '0xA1171B000', 'hi': '0xA1171B100', 'owner': 'core', 'fields': ['0xA1171B010'],
+                         'used_by': list(used_by)}],
+               'flags': {'save': {'prefixes': ['Z8_NF_SAVE_'], 'bits': [{'bit': b, 'name': n, 'owner': 'core'} for n, b in bits]}}}
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, name)
             path.parent.mkdir(parents=True)
             path.write_text(text, encoding='utf-8')
+            (path.parent / 'other.c').write_text(other, encoding='utf-8')
             return audit_sources(res, Path(tmp))
 
     def test_registered_addresses(self):
@@ -131,15 +152,15 @@ class SourceScanTests(unittest.TestCase):
 
     def test_end_of_a_block_is_not_a_place_for_state(self):
         self.assertEqual(len(self.audit('#define STATE_VA UINT64_C(0xA1171B100)\n')), 1)
-        self.assertEqual(len(self.audit('void f(void) { *(int *)0xA1171B100 = 1; }\n', 'modules/demo/a.c')), 1)
+        self.assertEqual(len(self.audit('void f(void) { *(int *)0xA1171B100 = 1; }\n', 'core/demo/a.c')), 1)
         self.assertEqual(self.audit('_Static_assert(A + sizeof(T) <= UINT64_C(0xA1171B100), "fits");\n'), [])
 
     def test_new_address(self):
         self.assertEqual(len(self.audit('#define S UINT64_C(0xA1171D3A0)\n')), 1)
         self.assertEqual(len(self.audit('#define A UINT64_C(0xA1171B000)\n#define S \\\n  ((uintptr_t)A + 0x20u)\n')), 1)
-        self.assertEqual(len(self.audit('void f(void) { *(int *)0xa1171d3a0 = 1; }\n', 'modules/demo/a.c')), 1)
+        self.assertEqual(len(self.audit('void f(void) { *(int *)0xa1171d3a0 = 1; }\n', 'core/demo/a.c')), 1)
         self.assertEqual(len(self.audit('#define Q ((struct q *)(uintptr_t)UINT64_C(0xa1171d3a0))\n')), 1)
-        self.assertEqual(len(self.audit('STATE = 0xA1171D3A0\n', 'modules/demo/a.py')), 1)
+        self.assertEqual(len(self.audit('STATE = 0xA1171D3A0\n', 'core/demo/a.py')), 1)
 
     def test_state_behind_code_area(self):
         self.assertEqual(len(self.audit('#define S UINT64_C(0xA10005C00)\n')), 1)
@@ -149,6 +170,28 @@ class SourceScanTests(unittest.TestCase):
 
     def test_new_request_bit(self):
         self.assertEqual(len(self.audit('#define Z8_NF_SAVE_NEW (1u << 20)\n')), 1)
+
+    def test_address_of_another_module(self):
+        for text in ('#define MINE UINT64_C(0xA1171B000)\n', 'int *p = (int *)(0xA1171B000 + 4);\n',
+                     'int *p = (int *)0xE1171B000;\n'):
+            found = self.audit(text, 'modules/demo/a.c')
+            self.assertTrue(found and 'does not list module:demo' in found[0], text)
+            self.assertEqual(self.audit(text, 'modules/demo/a.c', used_by=['module:demo']), [])
+
+    def test_request_bit_forms(self):
+        name = 'Z8_NF_SAVE_DEMO'
+        for text in ('#define BIT(n) (1u << (n))\n#define Z8_NF_SAVE_DEMO BIT(13)\n', 'enum { Z8_NF_SAVE_DEMO = 1u << 13 };\n'):
+            self.assertTrue(self.audit(text), text)
+            self.assertTrue(self.audit(text, bits=[(name, 13)]), text)
+        self.assertEqual(self.audit('#define Z8_NF_SAVE_DEMO (1u << 13)\n', bits=[(name, 13)]), [])
+        self.assertTrue(self.audit('#define Z8_NF_SAVE_DEMO (1u << 13)\n', bits=[(name, 20)]))
+        self.assertTrue(self.audit('#define Z8_NF_SAVE_DEMO (3u << 13)\n', bits=[(name, 13)]))
+
+    def test_same_macro_name_in_two_files(self):
+        text = '#define IDX 20\n#define Z8_NF_SAVE_DEMO (1u << IDX)\n'
+        self.assertEqual(self.audit(text, other='#define IDX 13\n', bits=[('Z8_NF_SAVE_DEMO', 20)]), [])
+        text = text.replace('20', '13')
+        self.assertTrue(self.audit(text, other='#define IDX 20\n', bits=[('Z8_NF_SAVE_DEMO', 20)]))
 
     def test_macro_arithmetic(self):
         m = Macros()
@@ -200,14 +243,27 @@ class LedgerTests(unittest.TestCase):
         self.put(0x100)
         self.assertProblem('changed after the last recorded step')
 
+    def test_linker_output_belongs_to_its_source(self):
+        a, b = Path('/x/a.c.o'), Path('/x/b.c.o')
+        text = (f'{BASE + 0x100:16x} {BASE + 0x100:16x}       20     4 .text\n'
+                f'{BASE + 0x100:16x} {BASE + 0x100:16x}        8     4         {a}:(.text.f)\n'
+                f'{BASE + 0x100:16x} {BASE + 0x100:16x}        8     1                 f\n'
+                f'{BASE + 0x110:16x} {BASE + 0x110:16x}       10     4         {b}:(.text.g)\n')
+        self.put(0x100, b'\1' * 0x20)
+        self.ledger.linked_step(self.image, read_link_map(text, {a: 'module:a', b: 'module:b'}))
+        self.ledger.finish(self.image)
+        self.assertEqual([(int(w['lo'], 16) - BASE, w['owner']) for w in self.ledger.report()['written']],
+                         [(0x100, 'module:a'), (0x108, 'core'), (0x110, 'module:b')])
+
     def test_linker_output_outside_banks(self):
         self.put(0x400)
-        self.ledger.linked_step(self.image)
+        self.ledger.linked_step(self.image, SpanMap())
         self.assertProblem('outside every ROM bank')
 
-    def hook(self, name: str, owner: str, target: int = BASE + 0x210, claimed: int = BASE + 0x210):
+    def hook(self, name: str, owner: str, target: int = BASE + 0x210, claimed: int = BASE + 0x210,
+             kind: str = 'B'):
         self.put(0x400, branch(BASE + 0x400, target))
-        self.ledger.hook_step(self.image, [(BASE + 0x400, name, claimed)], {name: owner})
+        self.ledger.hook_step(self.image, [Hook(BASE + 0x400, name, claimed, kind)], {name: owner})
 
     def test_hook(self):
         self.hook('a_entry', 'module:a')
@@ -223,7 +279,7 @@ class LedgerTests(unittest.TestCase):
 
     def test_unregistered_hook_names_its_handler(self):
         self.put(0x500, branch(BASE + 0x500, BASE + 0x210))
-        self.ledger.hook_step(self.image, [(BASE + 0x500, 'new_entry', BASE + 0x210)], {'new_entry': 'module:a'})
+        self.ledger.hook_step(self.image, [Hook(BASE + 0x500, 'new_entry', BASE + 0x210, 'B')], {'new_entry': 'module:a'})
         self.assertEqual(self.ledger.report()['unregistered'],
                          [{'lo': '0x40160500', 'hi': '0x40160504', 'owner': 'module:a', 'handler': 'new_entry'}])
         self.assertProblem('module:a changed unregistered bytes 0x40160500')
@@ -232,16 +288,62 @@ class LedgerTests(unittest.TestCase):
         self.hook('a_entry', 'module:a', target=BASE + 0x214)
         self.assertProblem('does not reach a_entry')
 
+    def test_hook_with_wrong_instruction(self):
+        self.hook('a_entry', 'module:a', kind='BL')
+        self.assertProblem('does not reach a_entry')
+
+    def test_hook_registration_is_checked_without_a_change(self):
+        self.put(0x400, branch(BASE + 0x400, BASE + 0x210))
+        self.ledger = WriteLedger(self.image, [Area(BASE + 0x400, BASE + 0x404, 'module:a', symbol='a_entry')])
+        self.hook('b_entry', 'core')
+        self.assertProblem('registered for a_entry, not b_entry')
+
+    def test_pointer_hook(self):
+        areas = [Area(BASE + 0x400, BASE + 0x408, 'module:a', symbol='a_entry')]
+        for value, ok in ((BASE + 0x210, True), (BASE + 0x214, False)):
+            image = bytearray(self.stock)
+            image[0x400:0x408] = value.to_bytes(8, 'little')
+            ledger = WriteLedger(self.stock, areas)
+            ledger.hook_step(image, [Hook(BASE + 0x400, 'a_entry', BASE + 0x210, 'PTR64')], {'a_entry': 'module:a'})
+            if ok:
+                ledger.finish(image)
+            else:
+                self.assertRaisesRegex(ValueError, 'does not reach a_entry', ledger.finish, image)
+
+    def test_shared_owner_may_chain_but_not_drop_a_hook(self):
+        for word, ok in ((branch(BASE + 0x400, BASE + 0x100), True), (bytes(4), False)):
+            image = bytearray(self.stock)
+            ledger = WriteLedger(self.stock, [Area(BASE + 0x400, BASE + 0x404, 'module:a', ('core',), symbol='a_entry')])
+            image[0x400:0x404] = branch(BASE + 0x400, BASE + 0x210)
+            ledger.hook_step(image, [Hook(BASE + 0x400, 'a_entry', BASE + 0x210, 'B')], {'a_entry': 'module:a'})
+            image[0x400:0x404] = word
+            ledger.step('core', image)
+            if ok:
+                ledger.finish(image)
+            else:
+                self.assertRaisesRegex(ValueError, 'no longer reaches a_entry', ledger.finish, image)
+
     def test_hook_changed_later(self):
         self.hook('a_entry', 'module:a')
         self.put(0x400)
         self.ledger.step('module:a', self.image)
-        self.assertProblem('changed its installed hook')
+        self.assertProblem('outside a hook step')
+
+    def test_hook_written_as_a_plain_patch(self):
+        self.put(0x400, branch(BASE + 0x400, BASE + 0x214))
+        self.ledger.step('module:a', self.image)
+        self.assertProblem('outside a hook step')
+
+    def test_early_hook_replaced_by_the_final_one(self):
+        self.put(0x400, branch(BASE + 0x400, BASE + 0x214))
+        self.ledger.step('module:a', self.image)
+        self.hook('a_entry', 'module:a')
+        self.ledger.finish(self.image)
 
     def test_two_hooks_at_one_site(self):
         site = BASE + 0x400
         self.put(0x400, branch(site, BASE + 0x210))
-        self.ledger.hook_step(self.image, [(site, 'a_entry', BASE + 0x210)] * 2, {'a_entry': 'module:a'})
+        self.ledger.hook_step(self.image, [Hook(site, 'a_entry', BASE + 0x210, 'B')] * 2, {'a_entry': 'module:a'})
         self.assertProblem('Two hooks')
 
     def test_overlapping_areas(self):
@@ -266,12 +368,14 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(m.items, [(0, 40, 'a'), (40, 60, 'b'), (60, 100, 'a')])
         self.assertEqual(m.overlapping(39, 41), [(0, 40, 'a'), (40, 60, 'b')])
 
-    def test_sites_join_only_without_a_neighbour(self):
-        lo = 0x40400000
-        near = [('core', lo, lo + 4), ('core', lo + 12, lo + 16)]
-        self.assertEqual(merge_sites({}, near, []), {'core': [(lo, lo + 16)]})
-        got = merge_sites({}, [*near, ('module:a', lo + 8, lo + 12)], [])
-        self.assertEqual(got['core'], [(lo, lo + 4), (lo + 12, lo + 16)])
+    def test_sites_never_cover_an_unchanged_instruction(self):
+        code, table = 0x40400000, 0x42B00000
+        def two(lo):
+            return [('core', lo, lo + 4), ('core', lo + 8, lo + 12)]
+        self.assertEqual(merge_sites({}, two(code), []), {'core': [(code, code + 4), (code + 8, code + 12)]})
+        self.assertEqual(merge_sites({}, two(table), []), {'core': [(table, table + 12)]})
+        got = merge_sites({}, [*two(table), ('module:a', table + 4, table + 8)], [])
+        self.assertEqual(got['core'], [(table, table + 4), (table + 8, table + 12)])
 
     def test_symbol_defined_twice_has_no_owner(self):
         listing = '/x/a.c.o: 0000000000000000 T one\n/x/b.c.o: 0000000000000000 T one\n/x/b.c.o: 0000000000000000 T two\n'

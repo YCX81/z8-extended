@@ -31,7 +31,7 @@
  *   0xA1171D800..0xA1171DBFF : Z8CvThreshState (1,024 B, 'CVT1' ARM CV threshold & admission hook)
  *   0xA1171DC00..0xA1171E3FF : C2T timing (2,048 B)
  *   0xA1171E400..0xA1171E7FF : M1 ARM (1,024 B)
- *   0xA1171E800..0xA1171E81F : Slot 3 telemetry (32 B)
+ *   0xA1171E800..0xA1171E83F : Slot 3 telemetry (64 B)
  *   0xA1171E840..0xA1171E87F : L0 tap sync (64 B)
  *   0xA1171E900..0xA1171F3FF : ZSP1 pol_cand_t cands[32] (2,816 B)
  *   0xA1171F400..0xA1171F4FF : Z8HdfAsyncTelem (256 B, 'HDA1' async background HDF telemetry; RO/plain stores)
