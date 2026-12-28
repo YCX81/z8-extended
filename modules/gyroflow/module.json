@@ -1,0 +1,17 @@
+{
+  "schema": "z8-extended.module/v1",
+  "id": "gyroflow",
+  "units": ["el1/z8_gyro_ols.c", "el1/z8_gyro_ibis.c", "el1/z8_gyro_stream.c", "el1/z8_gyro_embed.c", "el1/z8_gyro_platform_el1.c", "el1/z8_gyro_trampolines.S"],
+  "include": ["include"],
+  "exports": [],
+  "events": {"tick": "z8_gf_el1_tick"},
+  "hooks": [
+    {"va": "0x40C8AC64", "stock": "5153c079", "kind": "B", "handler": "z8_gf_tramp_imu_tick", "why": "IMU task"},
+    {"va": "0x40C00A54", "stock": "f30300aa", "kind": "B", "handler": "z8_gf_tramp_irq", "why": "Interrupt wrapper"},
+    {"va": "0x40F795A0", "stock": "683e06f9", "kind": "B", "handler": "z8_gf_tramp_vrctx_meta", "why": "Frame exposure"},
+    {"va": "0x40CF2968", "stock": "680200f9", "kind": "B", "handler": "z8_gf_tramp_mov_open", "why": "Movie file is open"},
+    {"va": "0x40CE42D8", "stock": "7f0200b9", "kind": "B", "handler": "z8_gf_tramp_rec_start", "why": "Recording starts"},
+    {"va": "0x40CEEFE0", "stock": "e0031f2a", "kind": "B", "handler": "z8_gf_tramp_rec_stop", "why": "Recording ends"},
+    {"va": "0x40EBD24C", "stock": "c0035fd6", "kind": "B", "handler": "z8_gf_tramp_bvr_hall", "why": "Sensor position"}
+  ]
+}

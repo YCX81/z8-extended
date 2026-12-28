@@ -244,6 +244,16 @@
       "depends": ["core", "lut-3d", "sq-video", "face-priority"],
       "banks": [],
       "summary": "While a Picture Control button is held, the front dial selects any LUT of the card in the stock dial display. Creative Picture Controls keep their effect level there. Adds the function Select LUT for photo i-menu tiles (f1). Only while the LUT master switch is on."
+    },
+    "gyroflow": {
+      "name": "Gyroflow Gyro Data for Videos (Default OFF)",
+      "path": "modules/gyroflow",
+      "license": "GPL-3.0-only",
+      "optional": true,
+      "default_enabled": false,
+      "depends": ["core"],
+      "banks": [],
+      "summary": "Records the motion sensor at 200 Hz during movie recording, with exposure, rolling shutter readout and the position of the stabilized image sensor, and adds the data to the finished MOV or MP4 file for Gyroflow. N-RAW clips get a .gcsv file. The data is added in the background after the recording. Off by default in Z8 Extensions."
     }
   },
   "compat_adapters": {
