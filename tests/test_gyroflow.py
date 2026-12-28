@@ -117,6 +117,7 @@ class GyroflowModuleTests(unittest.TestCase):
                 str(mod_dir / 'el1/z8_gyro_ibis.c'),
                 str(mod_dir / 'el1/z8_gyro_stream.c'),
                 str(mod_dir / 'el1/z8_gyro_embed.c'),
+                str(mod_dir / 'el1/z8_gyro_jobs.c'),
                 '-lm', '-lpthread', '-o', str(bin_path),
             ], check=True)
 
@@ -125,7 +126,7 @@ class GyroflowModuleTests(unittest.TestCase):
                 [str(bin_path), '--dump-dir', str(td)],
                 capture_output=True, text=True, check=True,
             )
-            self.assertIn('ALL 7 GYROFLOW PHASE 1 + PHASE 2 SUITES PASSED!', run.stdout)
+            self.assertIn('ALL 10 GYROFLOW PHASE 1 + PHASE 2 SUITES PASSED!', run.stdout)
 
             # 1. Cross-verify C-generated Phase 1 MOV via Python independent verifier
             p1 = z8_gyro_tool.verify_mov_file(td / 'phase1.MOV')
@@ -147,7 +148,7 @@ class GyroflowModuleTests(unittest.TestCase):
             self.assertEqual(rb['moov_count'], 1)
             self.assertFalse(rb['has_gyroflow_track'])
             self.assertEqual(len(rb['free_boxes']), 1)
-            self.assertGreater(rb['free_boxes'][0]['size'], 24576)
+            self.assertGreaterEqual(rb['free_boxes'][0]['size'], 16 + 47 * 512)
             self.assertEqual((td / 'rollback.z8a').stat().st_size, 272)
 
             # 3. Cross-verify C-generated Phase 2 IBIS-synergy MOV & ~GY v2 stream
@@ -191,6 +192,7 @@ class GyroflowModuleTests(unittest.TestCase):
             out_ins = json.loads(subprocess.check_output(cli + ['inspect', str(td / 'phase2_ibis.~GY')], text=True))
             self.assertGreater(out_ins['ibis_bvr_active'], 200)
             self.assertGreater(out_ins['ibis_rate_hz'], 200.0)
+            self.assertGreater(out_ins['clip']['open_mseq'], 0)
 
             out_ver = json.loads(subprocess.check_output(cli + ['verify-mov', str(td / 'phase2_ibis.MOV')], text=True))
             self.assertEqual(out_ver['frames_decoded'], 30)

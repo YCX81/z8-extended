@@ -3,8 +3,8 @@
  * readout tracker + VrCtx metadata ring + BodyVR 5-point IBIS Hall tap +
  * 24 KiB buffered ~GY streaming writer).
  *
- * All large buffers are allocated lazily from the 11 MiB General pool (pool=0)
- * or supplied statically by a host harness; zero allocations from Heap pool=1.
+ * The buffers come from the 11 MiB General pool (pool=0), never from the Heap pool.
+ * They exist only while the feature is on.
  */
 #ifndef Z8_GYRO_STREAM_H
 #define Z8_GYRO_STREAM_H
@@ -50,29 +50,22 @@ typedef struct {
     uint32_t n_rejected;
 } Z8GfReadoutTracker;
 
-/* Clip completion handoff record (latched at rec_stop for background embedder) */
+/* A recorded clip whose data is not in the movie yet */
+#define Z8_GF_QUEUE_CAP             16u
 typedef struct {
-    uint32_t ready;               /* 1 when a newly closed clip awaits embed */
-    uint32_t open_mseq;           /* VrCtx meta_seq snapshot at MOV open     */
-    uint64_t open_us;             /* Monotonic timestamp at MOV open         */
-    uint64_t stop_us;             /* Monotonic timestamp at rec_stop         */
-    uint32_t gy_records;          /* Total 32 B records flushed to ~GY       */
-    uint32_t gy_imu_count;        /* Type 1 samples in ~GY                   */
-    uint32_t gy_meta_count;       /* Type 2 metas in ~GY                     */
-    uint32_t gy_ibis_count;       /* Type 3 IBIS samples in ~GY              */
-    uint8_t  bvr_seen_active;     /* 1 if IBIS was active during clip        */
-    uint8_t  lvr_seen_active;     /* 1 if lens optical VR was active         */
-    uint8_t  is_nev;              /* 1 if clip path ends with .NEV/.nev      */
-    uint8_t  pad;
-    char     clip_base[64];       /* Canonical "<drive>:\<dir>\<stem>"       */
-    char     clip_ext[8];         /* Original extension (".MOV", ".NEV",...) */
-} Z8GfPendingClip;
+    uint64_t open_us;             /* When the movie file opened. 0: see the ~GY file */
+    uint64_t stop_us;             /* When the recording ended. 0: before this start  */
+    uint32_t open_mseq;           /* Frame metadata before the movie file opened     */
+    uint32_t flags;               /* Z8_GF_FLAG_* when the recording began           */
+    uint32_t parked;              /* Its card is not in the camera                   */
+    char     base[64];            /* "<drive>:\\<dir>\\<stem>"                       */
+    char     ext[8];              /* ".MOV", ".MP4", ".NEV"                          */
+} Z8GfClip;
 
 /* Main EL1 capture runtime (allocated or statically anchored) */
 typedef struct {
     uint32_t               magic;
     uint32_t               config_flags;
-    uint32_t               status_flags;
     const Z8GfPlatformOps *ops;
     Z8GyroIbisCalib        ibis_calib;
 
@@ -82,6 +75,7 @@ typedef struct {
     Z8GyIbisRecord        *ibis_ring;
     uint8_t               *stage_buf;
     uint8_t               *i2c_tmp;
+    uint32_t               users;          /* Hooks that use the buffers now */
 
     /* Lock-free SPSC ring indices (atomic release/acquire) */
     uint32_t               imu_prod;
@@ -93,9 +87,8 @@ typedef struct {
 
     /* ICM-42605 driver state */
     uint8_t                icm_armed;
-    uint8_t                stock_pwr_saved;
-    uint8_t                stock_pwr_val;
-    uint8_t                pad0;
+    uint8_t                stock_saved;
+    uint8_t                stock_pwr, stock_gyro, stock_fifo, stock_fifo1;
     uint32_t               setup_check_tick;
     uint64_t               backoff_until_us;
     uint32_t               icm_overflows;
@@ -110,53 +103,48 @@ typedef struct {
     /* BodyVR real inter-packet period tracking (avoids stale 5 ms dt_ms reg) */
     uint64_t               last_bvr_pkt_us;
 
-    /* Lock-free async start/stop handoff (movie task -> single VFS worker) */
+    /* Start and stop of recordings, from the movie task to the worker. A recording runs
+     * while start_gen != stop_gen. */
     uint32_t               start_gen;
     uint32_t               seen_start_gen;
     uint32_t               stop_gen;
-    uint32_t               seen_stop_gen;
     uint32_t               stream_open_pending;
-    uint32_t               io_lock;
     uint64_t               stop_req_us;
 
     /* Active recording / ~GY streaming file state (solely owned by VFS thread) */
     uint32_t               rec_active;
+    uint32_t               mov_opened;     /* Since the last recording began */
     int32_t                gy_fd;
     uint32_t               stage_used;
     uint32_t               gy_writes;
     uint32_t               gy_write_errs;
-    uint32_t               clip_imu_written;
-    uint32_t               clip_meta_written;
-    uint32_t               clip_ibis_written;
-    uint8_t                clip_bvr_active;
-    uint8_t                clip_lvr_active;
-    uint8_t                clip_is_nev;
-    uint8_t                pad1;
     uint64_t               open_us;
     uint32_t               open_mseq;
-    uint32_t               open_count;
-    char                   clip_base[64];
-    char                   clip_ext[8];
+    Z8GfClip               clip;           /* Being recorded */
+    char                   last_base[64];  /* The one before */
 
-    /* Latched handoff for post-record embedder */
-    Z8GfPendingClip        pending;
+    /* Clips for z8_gyro_jobs.c, the first one is in work. Worker only */
+    Z8GfClip               queue[Z8_GF_QUEUE_CAP];
+    uint32_t               queued;
+    uint32_t               queue_lost;
 
-    /* Telemetry counters */
     int32_t                last_err;
     uint32_t               clips_embedded_ok;
     uint32_t               clips_gcsv_ok;
     uint32_t               clips_failed;
 } Z8GfStreamCtx;
 
-/* Lifecycle */
+/* Lifecycle. The worker calls all of these except set_flags, which any task may call. */
 int  z8_gf_stream_init(Z8GfStreamCtx *ctx,
                        const Z8GfPlatformOps *ops,
                        uint32_t config_flags);
 int  z8_gf_stream_prealloc(Z8GfStreamCtx *ctx);
 void z8_gf_stream_service(Z8GfStreamCtx *ctx);
 void z8_gf_stream_set_flags(Z8GfStreamCtx *ctx, uint32_t config_flags);
-void z8_gf_stream_set_ibis_calib(Z8GfStreamCtx *ctx, const Z8GyroIbisCalib *calib);
-void z8_gf_stream_snapshot(const Z8GfStreamCtx *ctx, Z8GfTelemSnapshot *out);
+/* Free the buffers. Returns 0 while the feature is on or a hook still uses them. */
+int  z8_gf_stream_release(Z8GfStreamCtx *ctx);
+/* Neither a recording nor an open ~GY file */
+int  z8_gf_stream_idle(const Z8GfStreamCtx *ctx);
 
 /* Hook callbacks (invoked by z8_gyro_trampolines.S on EL1 or directly in host tests) */
 void z8_gf_on_irq(Z8GfStreamCtx *ctx, uint32_t intid, uint64_t cntpct_ticks);

@@ -147,6 +147,7 @@ On boot, the firmware waits up to `3.0 s` for inserted cards to mount:
 | next | `FX Area with DX Lens` | `Off` / `On` | **Inline toggle**, see [FX Area with DX Lens](#16-fx-area-with-dx-lens-dxfx01cfg) |
 | next | `Video Dual-Card` | `Stock` / `Custom` | Opens [Video Dual-Card Recording](#111-video-dual-card-recording-optional-modulesvideo-dual-card) |
 | next *(NFP only)* | `Burst speed` | `30/120` / `40/120` / `30/140` / `40/140` | Opens [High-Speed Burst Rate](#high-speed-burst-rate-moduleshs-rate-c30-at-40-fps-and-c120-at-140-fps) |
+| next *(`--enable gyroflow`)* | `Gyroflow data` | `Off` / `On` / `Raw gyro` | **Inline toggle**, see [Gyroflow Data](#112-gyroflow-data---enable-gyroflow) |
 | next | `Diagnostics & Reset` | — | Opens [Diagnostics & Reset](#12-diagnostics--reset-z8-extensions--diagnostics--reset) |
 | last | `Back` | — | Returns to Setup Menu |
 
@@ -475,6 +476,14 @@ Expands Photo & Video Custom Picture Controls from 9 stock slots (`C-1..C-9`) up
   - **`RAW Proxy`** (N-RAW / ProRes RAW HQ): `Primary Only` (stock default), `Secondary Only`, `Dual-Card`, or `Off` (omits proxy allocation cleanly). Primary RAW always records to the primary slot only.
   - **`Standard Video`** (H.264 / H.265 / ProRes 422 HQ): `Primary Only` (stock default) or `Dual-Card` (simultaneous single-segment recording to both slots).
 - **Safety Guarantees**: Pre-checks secondary card readiness, free space via stock remaining-time calculation, and folder/file limits before recording starts; falls back gracefully to single-card recording when only one card is inserted; aborts via stock error handling if either card fails mid-recording while preserving valid `moov` closure on the healthy card; automatically triggers a normal stop before 4 GiB when either active card is `<= 32 GB` FAT32.
+
+### 11.2 Gyroflow Data (`--enable gyroflow`)
+
+- **Location**: **`Z8 Extensions` → `Gyroflow data`**: `Off` (default), `On` or `Raw gyro`. Saved in `FWEXT/GYROFLO0.CFG` / `GYROFLO1.CFG`.
+- **What it does**: shortly after a recording (about a minute for a long one) the movie file contains the data that Gyroflow needs. Open the movie in Gyroflow; no other file and no synchronization is needed. For N-RAW, load the `.gcsv` file with the same name as motion data.
+- **`On` or `Raw gyro`**: with in-body stabilization, `On` subtracts the movement of the image sensor from the gyro data. `Raw gyro` keeps the data as measured. Without in-body stabilization both are the same. With a stabilized lens nothing is subtracted, so switch the lens stabilization off.
+- **While the data is written** you can record, take photos and switch the camera off. The camera continues later, also after a restart or when you insert the card again. The movie can be played at any time.
+- **Files**: a `.~GY` file stays next to each movie. You can delete it once the movie has its data. If something fails, a small `.z8a` file tells why, and the movie stays as the camera recorded it.
 
 ---
 

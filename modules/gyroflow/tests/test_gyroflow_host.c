@@ -10,7 +10,7 @@
  *   2. TM/HDMAC0_5 hardware readout tracker (4K oversampled 14.3 ms vs 120p 5.1 ms, echo reject)
  *   3. ICM-42605 I2C driver, bogus/desync/overflow, BodyVR 5-pt reverse unpack & dual-card path
  *   4. End-to-end Phase 1 streaming ~GY -> MOV tail embed (independent ISOBMFF + Protobuf check,
- *      k-2 exposure, NCTG 1/16 fallback, 5400 us anchor, auto bias, duplicate skip, ~GY cleanup)
+ *      k-2 exposure, NCTG 1/16 fallback, 5400 us anchor, auto bias, duplicate skip)
  *   5. Failure protection (partial-write 64-bit `free` box rollback + .z8a diag + ~GY preserved)
  *      and N-RAW (.NEV) sidecar .gcsv export (zero touch on .NEV)
  *   6. Phase 2 IBIS synergy physics verification:
@@ -18,6 +18,10 @@
  *      - VR ON @ 24/50/135 mm with 80% IBIS compensation + rail saturation + roll twist ->
  *        proves >95% RMSE reduction vs uncompensated ICM gyro!
  *      - LVR safety gate check
+ *   8. The job in steps of any length writes the same bytes, and the movie is valid after a power
+ *      loss at any byte, after which a new job completes it
+ *   9. Queue: several clips, a new recording during a job, restart, card removed or changed, deleted clip
+ *  10. Switched off: sensor registers and memory back to stock, no file access
  *   7. Multi-threaded TSan concurrency stress (4 concurrent producer/consumer threads)
  */
 #include <assert.h>
@@ -35,6 +39,7 @@
 #include "z8_gyro_ibis.h"
 #include "z8_gyro_stream.h"
 #include "z8_gyro_embed.h"
+#include "z8_gyro_jobs.h"
 
 /* ============================================================================
  * In-Memory Mock VFS + ICM-42605 FIFO + General-Pool Allocator
@@ -80,6 +85,16 @@ typedef struct {
     MockFile files[MOCK_MAX_FILES];
     MockFd   fds[MOCK_MAX_FDS];
     uint32_t write_fail_after_bytes;
+    uint8_t  list[128];
+    int      have_list;
+    uint32_t list_writes;
+    /* Power loss: bytes that still reach the card. Negative: no limit */
+    int64_t  bytes_left;
+    int      no_card;      /* Every file operation fails */
+    uint32_t file_ops;
+    uint32_t op_us;        /* Time of one file operation */
+    int      i2c_write_fail;
+    uint32_t alloc_fail_at;
     uint32_t total_written_bytes;
 } MockEnv;
 
@@ -92,6 +107,7 @@ static void mock_init(MockEnv *e)
     e->period_ms = 50u;
     e->focal_num = 5000u;
     e->focal_den = 100u; /* 50.0 mm */
+    e->bytes_left = -1;
 }
 
 static void mock_destroy(MockEnv *e)
@@ -170,9 +186,10 @@ static void *mock_alloc(void *ctx, uint32_t sz)
 {
     MockEnv *e = (MockEnv *)ctx;
     pthread_mutex_lock(&e->mu);
-    e->alloc_count++;
+    int fail = e->alloc_fail_at != 0u && e->alloc_count + 1u == e->alloc_fail_at;
+    if (!fail) e->alloc_count++;
     pthread_mutex_unlock(&e->mu);
-    return calloc(1, sz);
+    return fail ? NULL : malloc(sz);
 }
 
 static void mock_free(void *ctx, void *p)
@@ -232,6 +249,11 @@ static int mock_i2c_write(void *ctx, uint8_t reg, uint8_t val)
 {
     MockEnv *e = (MockEnv *)ctx;
     pthread_mutex_lock(&e->mu);
+    if (e->i2c_write_fail > 0) {
+        e->i2c_write_fail--;
+        pthread_mutex_unlock(&e->mu);
+        return -1;
+    }
     if (reg < sizeof(e->icm_regs)) {
         e->icm_regs[reg] = val;
         if (reg == Z8_ICM_REG_SIGNAL_RESET && (val & 0x02u)) {
@@ -246,6 +268,9 @@ static int32_t mock_vfs_open(void *ctx, const char *path, uint32_t flags)
 {
     MockEnv *e = (MockEnv *)ctx;
     pthread_mutex_lock(&e->mu);
+    e->file_ops++;
+    e->now_us += e->op_us;
+    if (e->no_card) { pthread_mutex_unlock(&e->mu); return -1; }
     MockFile *f = mock_find_file(e, path);
     if ((flags & Z8_GF_VFS_O_CREAT_WR) == Z8_GF_VFS_O_CREAT_WR) {
         f = mock_create_file(e, path, NULL, 0);
@@ -284,7 +309,8 @@ static int mock_vfs_read(void *ctx, int32_t fd, void *buf, uint32_t len, uint32_
 {
     MockEnv *e = (MockEnv *)ctx;
     pthread_mutex_lock(&e->mu);
-    if (fd < 0 || fd >= MOCK_MAX_FDS || !e->fds[fd].open) {
+    e->now_us += e->op_us;
+    if (e->no_card || fd < 0 || fd >= MOCK_MAX_FDS || !e->fds[fd].open) {
         pthread_mutex_unlock(&e->mu);
         return -1;
     }
@@ -302,7 +328,8 @@ static int mock_vfs_write(void *ctx, int32_t fd, const void *buf, uint32_t len, 
 {
     MockEnv *e = (MockEnv *)ctx;
     pthread_mutex_lock(&e->mu);
-    if (fd < 0 || fd >= MOCK_MAX_FDS || !e->fds[fd].open) {
+    e->now_us += e->op_us;
+    if (e->no_card || fd < 0 || fd >= MOCK_MAX_FDS || !e->fds[fd].open) {
         pthread_mutex_unlock(&e->mu);
         return -1;
     }
@@ -310,6 +337,10 @@ static int mock_vfs_write(void *ctx, int32_t fd, const void *buf, uint32_t len, 
         e->total_written_bytes + len > e->write_fail_after_bytes) {
         pthread_mutex_unlock(&e->mu);
         return -1;
+    }
+    if (e->bytes_left >= 0) {
+        if ((int64_t)len > e->bytes_left) len = (uint32_t)e->bytes_left;
+        e->bytes_left -= len;
     }
     MockFile *f = &e->files[e->fds[fd].file_idx];
     size_t end = e->fds[fd].pos + len;
@@ -334,7 +365,8 @@ static int mock_vfs_seek64(void *ctx, int32_t fd, int64_t off, uint32_t whence, 
 {
     MockEnv *e = (MockEnv *)ctx;
     pthread_mutex_lock(&e->mu);
-    if (fd < 0 || fd >= MOCK_MAX_FDS || !e->fds[fd].open) {
+    e->now_us += e->op_us;
+    if (e->no_card || fd < 0 || fd >= MOCK_MAX_FDS || !e->fds[fd].open) {
         pthread_mutex_unlock(&e->mu);
         return -1;
     }
@@ -352,16 +384,36 @@ static int mock_vfs_seek64(void *ctx, int32_t fd, int64_t off, uint32_t whence, 
     return 0;
 }
 
-static int mock_vfs_remove(void *ctx, const char *path)
+static void mock_delete(MockEnv *e, const char *path)
 {
-    MockEnv *e = (MockEnv *)ctx;
-    pthread_mutex_lock(&e->mu);
     MockFile *f = mock_find_file(e, path);
-    if (!f) { pthread_mutex_unlock(&e->mu); return -1; }
+    assert(f != NULL);
     free(f->data);
     memset(f, 0, sizeof(*f));
-    pthread_mutex_unlock(&e->mu);
-    return 0;
+}
+
+static int mock_list_read(void *ctx, uint8_t list[128])
+{
+    MockEnv *e = (MockEnv *)ctx;
+    if (!e->have_list) return 0;
+    memcpy(list, e->list, 128u);
+    return 1;
+}
+
+static int mock_list_write(void *ctx, const uint8_t list[128])
+{
+    MockEnv *e = (MockEnv *)ctx;
+    memcpy(e->list, list, 128u);
+    e->have_list = 1;
+    e->list_writes++;
+    return 1;
+}
+
+static int mock_open_fds(const MockEnv *e)
+{
+    int n = 0;
+    for (int i = 0; i < MOCK_MAX_FDS; ++i) n += e->fds[i].open;
+    return n;
 }
 
 static void mock_read_focal(void *ctx, uint16_t *n, uint16_t *d)
@@ -408,10 +460,60 @@ static Z8GfPlatformOps mock_ops(MockEnv *e)
         mock_alloc, mock_free,
         mock_i2c_read, mock_i2c_write,
         mock_vfs_open, mock_vfs_close, mock_vfs_read, mock_vfs_write,
-        mock_vfs_seek64, mock_vfs_remove,
+        mock_vfs_seek64,
         mock_read_focal, mock_read_clip_path, mock_read_rec_flags, mock_set_period,
+        mock_list_read, mock_list_write,
     };
     return ops;
+}
+
+/* A whole job in steps of budget_us. Between two steps no file may be open. */
+static int run_job(const Z8GfPlatformOps *ops, const char *base, const char *ext, uint64_t open_us,
+                   uint32_t open_mseq, uint32_t flags, const Z8GyroIbisCalib *calib, uint32_t budget_us,
+                   Z8GfEmbedResult *res)
+{
+    Z8GfClip clip;
+    Z8GfJob job;
+    int rc;
+    memset(&clip, 0, sizeof(clip));
+    clip.open_us = open_us;
+    clip.open_mseq = open_mseq;
+    clip.flags = flags;
+    snprintf(clip.base, sizeof(clip.base), "%s", base);
+    snprintf(clip.ext, sizeof(clip.ext), "%s", ext);
+    assert(z8_gf_job_begin(&job, ops, &clip, calib, NULL) == Z8_GF_OK);
+    do {
+        int before = mock_open_fds((MockEnv *)ops->ctx);
+        rc = z8_gf_job_step(&job, budget_us);
+        assert(mock_open_fds((MockEnv *)ops->ctx) == before);
+        if (rc == Z8_GF_RETRY) rc = job.last_err;
+        if (rc < 0) rc = z8_gf_job_give_up(&job, rc);
+    } while (rc == Z8_GF_BUSY);
+    *res = job.res;
+    z8_gf_job_end(&job);
+    return rc;
+}
+
+static int embed_mov(const Z8GfPlatformOps *ops, const char *base, const char *ext, uint64_t open_us,
+                     uint32_t open_mseq, uint32_t flags, const Z8GyroIbisCalib *calib, Z8GfEmbedResult *res)
+{
+    return run_job(ops, base, ext, open_us, open_mseq, flags, calib, UINT32_MAX, res);
+}
+
+/* The clip that a recording just queued */
+static int embed_queued(Z8GfStreamCtx *ctx, Z8GfEmbedResult *res)
+{
+    Z8GfClip *c = &ctx->queue[0];
+    assert(ctx->queued == 1u);
+    ctx->queued = 0u;
+    return embed_mov(ctx->ops, c->base, c->ext, c->open_us, c->open_mseq, c->flags, &ctx->ibis_calib, res);
+}
+
+static void stream_off(Z8GfStreamCtx *ctx)
+{
+    z8_gf_stream_set_flags(ctx, 0u);
+    z8_gf_stream_service(ctx);
+    assert(z8_gf_stream_release(ctx) == 1);
 }
 
 /* ============================================================================
@@ -593,6 +695,7 @@ static void test_suite2_readout_tracker(void)
     Z8GfPlatformOps ops = mock_ops(&env);
     Z8GfStreamCtx ctx;
     assert(z8_gf_stream_init(&ctx, &ops, Z8_GF_FLAG_ENABLE) == Z8_GF_OK);
+    assert(z8_gf_stream_prealloc(&ctx) == Z8_GF_OK);
 
     /* Phase A: 4K extended oversampling ON (~14350 us readout) */
     uint64_t t = 100000ULL;
@@ -631,6 +734,7 @@ static void test_suite3_icm_and_bvr_unpack(void)
     Z8GfPlatformOps ops = mock_ops(&env);
     Z8GfStreamCtx ctx;
     assert(z8_gf_stream_init(&ctx, &ops, Z8_GF_FLAG_ENABLE) == Z8_GF_OK);
+    assert(z8_gf_stream_prealloc(&ctx) == Z8_GF_OK);
 
     /* Dual-card path splitting */
     char base[96], ext[8];
@@ -696,11 +800,8 @@ static void test_suite3_icm_and_bvr_unpack(void)
     assert(bp.bvr_active == 0u);
 
     /* Free General-pool buffers allocated by stream_ctx */
-    mock_free(&env, ctx.imu_ring);
-    mock_free(&env, ctx.meta_ring);
-    mock_free(&env, ctx.ibis_ring);
-    mock_free(&env, ctx.stage_buf);
-    mock_free(&env, ctx.i2c_tmp);
+    stream_off(&ctx);
+    assert(env.alloc_count == env.free_count);
     mock_destroy(&env);
     printf("[PASS] Suite 3: ICM-42605 driver, desync/bogus guard, BodyVR 5-pt unpack, dual-card paths\n");
 }
@@ -726,7 +827,8 @@ static void test_suite4_5_e2e_mov_and_safety(const char *dump_dir)
     mock_init(&env);
     Z8GfPlatformOps ops = mock_ops(&env);
     Z8GfStreamCtx ctx;
-    assert(z8_gf_stream_init(&ctx, &ops, Z8_GF_FLAG_ENABLE | Z8_GF_FLAG_NEV_SIDECAR_GCSV) == Z8_GF_OK);
+    assert(z8_gf_stream_init(&ctx, &ops, Z8_GF_FLAG_ENABLE) == Z8_GF_OK);
+    assert(z8_gf_stream_prealloc(&ctx) == Z8_GF_OK);
 
     /* Build a synthetic 60p (T = 16667 us, 30 frames = 0.5 s) Nikon Z8 MOV */
     uint8_t mov_buf[4096];
@@ -772,13 +874,15 @@ static void test_suite4_5_e2e_mov_and_safety(const char *dump_dir)
             mock_fifo_push_pkt(&env, 0x20u, gx, gy, gz, 0);
             if (s == 1 || s == 2) z8_gf_on_imu_tick(&ctx, acc);
         }
+        z8_gf_stream_service(&ctx);
         t += frame_us;
     }
     env.now_us = t;
     z8_gf_on_rec_stop(&ctx);
+    z8_gf_stream_service(&ctx);
 
     Z8GfEmbedResult res;
-    assert(z8_gf_process_pending_clip(&ctx, &res) == Z8_GF_OK);
+    assert(embed_queued(&ctx, &res) == Z8_GF_OK);
     assert(res.nframes == nframes);
     assert(res.anchor_by_mseq == 1u);
     assert(res.exp_nctg_fallback == 0u);
@@ -821,7 +925,7 @@ static void test_suite4_5_e2e_mov_and_safety(const char *dump_dir)
 
     /* Anti-duplicate guard: re-running embed on same MOV must skip cleanly! */
     Z8GfEmbedResult dup_res;
-    assert(z8_gf_embed_mov_sync(&ops, "A:\\DCIM\\100NCZ_8\\DSC_0100", ".MOV",
+    assert(embed_mov(&ops, "A:\\DCIM\\100NCZ_8\\DSC_0100", ".MOV",
                                 ctx.open_us, ctx.open_mseq, Z8_GF_FLAG_ENABLE,
                                 &ctx.ibis_calib, &dup_res) == Z8_GF_OK);
     assert(dup_res.skipped_duplicate == 1u);
@@ -842,9 +946,9 @@ static void test_suite4_5_e2e_mov_and_safety(const char *dump_dir)
         assert(gy0 != NULL);
         mock_create_file(&env, "A:\\DCIM\\100NCZ_8\\DSC_0101.~GY", gy0->data, 200u * Z8_GY_REC_BYTES);
         Z8GfEmbedResult fail_early;
-        int frc0 = z8_gf_embed_mov_sync(&ops, "A:\\DCIM\\100NCZ_8\\DSC_0101", ".MOV",
+        int frc0 = embed_mov(&ops, "A:\\DCIM\\100NCZ_8\\DSC_0101", ".MOV",
                                         ctx.open_us, ctx.open_mseq,
-                                        Z8_GF_FLAG_ENABLE | Z8_GF_FLAG_DELETE_GY_ON_OK,
+                                        Z8_GF_FLAG_ENABLE,
                                         &ctx.ibis_calib, &fail_early);
         assert(frc0 == Z8_GF_ERR_GY_FRAMES_EOF);
         MockFile *mf_early = mock_find_file(&env, "A:\\DCIM\\100NCZ_8\\DSC_0101.MOV");
@@ -864,15 +968,15 @@ static void test_suite4_5_e2e_mov_and_safety(const char *dump_dir)
         mock_create_file(&env, "A:\\DCIM\\100NCZ_8\\DSC_0109.~GY", gy0->data, gy0->len);
 
         Z8GfEmbedResult fail_res;
-        int frc = z8_gf_embed_mov_sync(&ops, "A:\\DCIM\\100NCZ_8\\DSC_0109", ".MOV",
+        int frc = embed_mov(&ops, "A:\\DCIM\\100NCZ_8\\DSC_0109", ".MOV",
                                        ctx.open_us, ctx.open_mseq,
-                                       Z8_GF_FLAG_ENABLE | Z8_GF_FLAG_DELETE_GY_ON_OK,
+                                       Z8_GF_FLAG_ENABLE,
                                        &ctx.ibis_calib, &fail_res);
         assert(frc == Z8_GF_ERR_GY_FRAMES_EOF);
         MockFile *mf_bad = mock_find_file(&env, "A:\\DCIM\\100NCZ_8\\DSC_0109.MOV");
         assert(mf_bad != NULL);
         assert(memcmp(mf_bad->data, mov70, mov70_sz) == 0); /* front moov intact */
-        assert(mf_bad->len > mov70_sz + 24576u);
+        assert(mf_bad->len >= mov70_sz + 16u + 47u * 512u); /* 47 whole frames fill the buffer */
         /* Tail MUST be cleanly neutered as 64-bit `free` box matching exact tail size! */
         assert(memcmp(mf_bad->data + mov70_sz + 4, "free", 4) == 0);
         uint64_t free_sz = 0;
@@ -897,8 +1001,8 @@ static void test_suite4_5_e2e_mov_and_safety(const char *dump_dir)
         mock_create_file(&env, "B:\\DCIM\\100NCZ_8\\DSC_0200.~GY", gy0->data, gy0->len);
 
         Z8GfEmbedResult csv_res;
-        assert(z8_gf_export_gcsv_sync(&ops, "B:\\DCIM\\100NCZ_8\\DSC_0200",
-                                      ctx.open_us, ctx.open_mseq, 54000u,
+        assert(embed_mov(&ops, "B:\\DCIM\\100NCZ_8\\DSC_0200", ".NEV",
+                                      ctx.open_us, ctx.open_mseq,
                                       Z8_GF_FLAG_ENABLE, &ctx.ibis_calib, &csv_res) == Z8_GF_OK);
         MockFile *nev = mock_find_file(&env, "B:\\DCIM\\100NCZ_8\\DSC_0200.NEV");
         MockFile *csv = mock_find_file(&env, "B:\\DCIM\\100NCZ_8\\DSC_0200.gcsv");
@@ -908,19 +1012,6 @@ static void test_suite4_5_e2e_mov_and_safety(const char *dump_dir)
         dump_host_file(dump_dir, "nraw_sidecar.gcsv", csv->data, csv->len);
     }
 
-    /* Suite 5c: ~GY auto-delete on clean MOV embed when Z8_GF_FLAG_DELETE_GY_ON_OK is set */
-    {
-        mock_create_file(&env, "A:\\DCIM\\100NCZ_8\\DSC_0102.MOV", mov_buf, orig_mov_sz);
-        MockFile *gy0 = mock_find_file(&env, "A:\\DCIM\\100NCZ_8\\DSC_0100.~GY");
-        mock_create_file(&env, "A:\\DCIM\\100NCZ_8\\DSC_0102.~GY", gy0->data, gy0->len);
-        Z8GfEmbedResult del_res;
-        assert(z8_gf_embed_mov_sync(&ops, "A:\\DCIM\\100NCZ_8\\DSC_0102", ".MOV",
-                                    ctx.open_us, ctx.open_mseq,
-                                    Z8_GF_FLAG_ENABLE | Z8_GF_FLAG_DELETE_GY_ON_OK,
-                                    &ctx.ibis_calib, &del_res) == Z8_GF_OK);
-        assert(mock_find_file(&env, "A:\\DCIM\\100NCZ_8\\DSC_0102.~GY") == NULL);
-    }
-
     /* Suite 4b: Full End-to-End Phase 2 BodyVR IBIS Synergy Pipeline (Stream -> ~GY v2 -> MOV Embed) */
     {
         MockEnv env2;
@@ -928,6 +1019,7 @@ static void test_suite4_5_e2e_mov_and_safety(const char *dump_dir)
         Z8GfPlatformOps ops2 = mock_ops(&env2);
         Z8GfStreamCtx ctx2;
         assert(z8_gf_stream_init(&ctx2, &ops2, Z8_GF_FLAG_ENABLE | Z8_GF_FLAG_IBIS_SYNERGY) == Z8_GF_OK);
+    assert(z8_gf_stream_prealloc(&ctx2) == Z8_GF_OK);
 
         snprintf(env2.clip_path, sizeof(env2.clip_path), "A:\\DCIM\\100NCZ_8\\DSC_0300.MOV");
         mock_create_file(&env2, env2.clip_path, mov_buf, orig_mov_sz);
@@ -1004,13 +1096,15 @@ static void test_suite4_5_e2e_mov_and_safety(const char *dump_dir)
                 }
                 next_imu_us += 5000ULL;
             }
+            z8_gf_stream_service(&ctx2);
             t2 = frame_end_us;
         }
         env2.now_us = t2;
         z8_gf_on_rec_stop(&ctx2);
+        z8_gf_stream_service(&ctx2);
 
         Z8GfEmbedResult res2;
-        assert(z8_gf_process_pending_clip(&ctx2, &res2) == Z8_GF_OK);
+        assert(embed_queued(&ctx2, &res2) == Z8_GF_OK);
         assert(res2.nframes == nframes);
         assert(res2.ibis_applied_samples >= nframes * 2u);
         assert(res2.lvr_gated == 0u);
@@ -1021,23 +1115,17 @@ static void test_suite4_5_e2e_mov_and_safety(const char *dump_dir)
         dump_host_file(dump_dir, "phase2_ibis.MOV", mf2->data, mf2->len);
         dump_host_file(dump_dir, "phase2_ibis.~GY", gy2->data, gy2->len);
 
-        mock_free(&env2, ctx2.imu_ring);
-        mock_free(&env2, ctx2.meta_ring);
-        mock_free(&env2, ctx2.ibis_ring);
-        mock_free(&env2, ctx2.stage_buf);
-        mock_free(&env2, ctx2.i2c_tmp);
+        stream_off(&ctx2);
+        assert(env2.alloc_count == env2.free_count);
         mock_destroy(&env2);
         printf("[PASS] Suite 4b: E2E Phase 2 BodyVR IBIS-synergy MOV embed (ibis_applied=%u/%u)\n",
                res2.ibis_applied_samples, res2.imu_used);
     }
 
-    mock_free(&env, ctx.imu_ring);
-    mock_free(&env, ctx.meta_ring);
-    mock_free(&env, ctx.ibis_ring);
-    mock_free(&env, ctx.stage_buf);
-    mock_free(&env, ctx.i2c_tmp);
+    stream_off(&ctx);
+    assert(env.alloc_count == env.free_count);
     mock_destroy(&env);
-    printf("[PASS] Suite 4 & 5: Phase 1 MOV embed, duplicate guard, free-box rollback, .z8a, ~GY cleanup, NEV .gcsv\n");
+    printf("[PASS] Suite 4 & 5: Phase 1 MOV embed, duplicate guard, free-box rollback, .z8a, NEV .gcsv\n");
 }
 
 /* ============================================================================
@@ -1278,8 +1366,7 @@ static void test_suite7_tsan_concurrency(void)
     Z8GfPlatformOps ops = mock_ops(&env);
     Z8GfStreamCtx ctx;
     assert(z8_gf_stream_init(&ctx, &ops,
-                             Z8_GF_FLAG_ENABLE | Z8_GF_FLAG_IBIS_SYNERGY |
-                             Z8_GF_FLAG_ASYNC_WRITER) == Z8_GF_OK);
+                             Z8_GF_FLAG_ENABLE | Z8_GF_FLAG_IBIS_SYNERGY) == Z8_GF_OK);
     assert(z8_gf_stream_prealloc(&ctx) == Z8_GF_OK);
 
     /* Verify BodyVR real inter-packet period overrides stale 5 ms dt_ms reg */
@@ -1407,9 +1494,6 @@ static void test_suite7_tsan_concurrency(void)
 
     for (int iter = 0; iter < 200; ++iter) {
         z8_gf_stream_service(&ctx);
-        Z8GfTelemSnapshot snap;
-        z8_gf_stream_snapshot(&ctx, &snap);
-        assert(snap.magic == Z8_GF_STATE_MAGIC);
     }
 
     pthread_join(th_rec, NULL);
@@ -1421,13 +1505,378 @@ static void test_suite7_tsan_concurrency(void)
     z8_gf_stream_service(&ctx);
     assert(ctx.gy_writes < 20000u && ctx.gy_write_errs == 0u); /* Bounded <= ~40 writes/service */
 
-    mock_free(&env, ctx.imu_ring);
-    mock_free(&env, ctx.meta_ring);
-    mock_free(&env, ctx.ibis_ring);
-    mock_free(&env, ctx.stage_buf);
-    mock_free(&env, ctx.i2c_tmp);
+    stream_off(&ctx);
+    assert(env.alloc_count == env.free_count);
     mock_destroy(&env);
     printf("[PASS] Suite 7: 5-thread async-writer TSan stress + >48 KiB streaming MOOV + BodyVR dt (0 races!)\n");
+}
+
+/* ============================================================================
+ * Suites 8 to 10: steps, power loss, queue, switch
+ * ============================================================================ */
+#define FRAME_120P_US 8333u
+
+/* Record a stabilized 120p clip: pre-roll, frames, and what the hooks report. Nothing but the camera's
+ * file and ~GY is on the card afterwards, and the clip is in the queue. */
+static void record_clip(MockEnv *e, Z8GfStreamCtx *ctx, const char *path, uint32_t nframes)
+{
+    int16_t acc[3] = { 100, -50, 16384 };
+    uint8_t mov[4096];
+    size_t n = build_synthetic_nikon_mov(mov, sizeof(mov), 1920u, 1080u, 120000u, 1000u, nframes,
+                                         240u, 10u, 1u, 125u, "NIKKOR Z 24-120mm f/4 S");
+    uint64_t t = e->now_us + 1000u;
+    uint32_t done = 0u;
+    for (uint32_t f = 0u; f < 100u + nframes; ++f) {
+        Z8GfBvrPacket bp;
+        if (f == 90u) {
+            e->now_us = t;
+            snprintf(e->clip_path, sizeof(e->clip_path), "%s", path);
+            z8_gf_on_mov_open(ctx);
+        }
+        if (f >= 92u) z8_gf_on_rec_start(ctx);
+        z8_gf_on_irq(ctx, Z8_C311_INTID_HDMAC0_5, t * 24ULL);
+        z8_gf_on_irq(ctx, Z8_C311_INTID_TM, (t + 5000ULL) * 24ULL);
+        z8_gf_on_vrctx_meta(ctx, t, 1u, 41u);
+        memset(&bp, 0, sizeof(bp));
+        bp.pkt_ts_us = t + FRAME_120P_US;
+        bp.bvr_active = 1u;
+        for (int p = 0; p < 5; ++p) bp.hall_x[p] = (int16_t)(3000.0 * sin((f + p / 5.0) * 0.11));
+        z8_gf_on_bvr_hall(ctx, &bp);
+        for (; done * 5000ULL < (f + 1ULL) * FRAME_120P_US; ++done) {
+            int16_t g = (int16_t)(400.0 * sin(done * 0.07));
+            mock_fifo_push_pkt(e, 0x20u, g, (int16_t)(g / 2), 7, 0);
+        }
+        t += FRAME_120P_US;
+        e->now_us = t;
+        z8_gf_on_imu_tick(ctx, acc);
+        z8_gf_stream_service(ctx);
+    }
+    z8_gf_on_rec_stop(ctx);
+    z8_gf_stream_service(ctx);
+    mock_create_file(e, path, mov, n);
+}
+
+static void start_camera(MockEnv *e, Z8GfPlatformOps *ops, Z8GfStreamCtx *ctx)
+{
+    *ops = mock_ops(e);
+    assert(z8_gf_stream_init(ctx, ops, 0u) == Z8_GF_OK);
+    assert(z8_gf_stream_prealloc(ctx) == Z8_GF_OK);
+    z8_gf_stream_set_flags(ctx, Z8_GF_FLAG_ENABLE | Z8_GF_FLAG_IBIS_SYNERGY);
+}
+
+static uint64_t box_be(const uint8_t *p, int n)
+{
+    uint64_t v = 0u;
+    while (n-- > 0) v = (v << 8) | *p++;
+    return v;
+}
+
+/* Every box ends inside the file and the last one at its end. Returns how many moov boxes a reader finds.
+ * Less than a box header may follow: the first bytes of a file system block that got no further. */
+static int check_boxes(const MockFile *f)
+{
+    size_t pos = 0u;
+    int moovs = 0;
+    while (f->len - pos >= 8u) {
+        uint64_t sz = box_be(f->data + pos, 4);
+        if (sz == 1u) { assert(f->len - pos >= 16u); sz = box_be(f->data + pos + 8u, 8); }
+        else if (sz == 0u) sz = f->len - pos;
+        assert(sz >= 8u && sz <= f->len - pos);
+        moovs += memcmp(f->data + pos + 4, "moov", 4) == 0;
+        pos += (size_t)sz;
+    }
+    return moovs;
+}
+
+#define CLIP_A "A:\\DCIM\\100NCZ_8\\DSC_0001"
+#define CLIP_B "B:\\DCIM\\100NCZ_8\\DSC_0002"
+#define CLIP_C "A:\\DCIM\\100NCZ_8\\DSC_0003"
+
+static void test_suite8_steps_and_power_loss(void)
+{
+    MockEnv e;
+    Z8GfPlatformOps ops;
+    Z8GfStreamCtx ctx;
+    Z8GfEmbedResult ref, res;
+    const uint32_t flags = Z8_GF_FLAG_ENABLE | Z8_GF_FLAG_IBIS_SYNERGY;
+    static const uint32_t budgets[] = { 0u, 1000u, 15000u };
+    uint8_t *want, *orig;
+    size_t want_len, orig_len;
+    uint32_t cuts = 0u;
+
+    mock_init(&e);
+    start_camera(&e, &ops, &ctx);
+    record_clip(&e, &ctx, CLIP_A ".MP4", 100u);
+    MockFile *f = mock_find_file(&e, CLIP_A ".MP4");
+    orig_len = f->len;
+    orig = malloc(orig_len);
+    memcpy(orig, f->data, orig_len);
+
+    const Z8GfClip c = ctx.queue[0];
+    ctx.queued = 0u;
+    e.op_us = 300u;
+    assert(embed_mov(&ops, CLIP_A, ".MP4", c.open_us, c.open_mseq, flags, &ctx.ibis_calib, &ref) == Z8_GF_OK);
+    assert(ref.nframes == 100u && ref.anchor_by_mseq == 1u && ref.ibis_active == 1u);
+    /* Every sample inside the clip has a sensor position, also those of the first frame. */
+    assert(ref.imu_used >= 160u && ref.ibis_applied_samples == ref.imu_used);
+    want_len = f->len;
+    want = malloc(want_len);
+    memcpy(want, f->data, want_len);
+    assert(check_boxes(f) == 2 && want_len == orig_len + 16u + 100u * 512u + 498u);
+
+    /* The same bytes in steps of any length, also with the times from the ~GY file */
+    for (uint32_t i = 0u; i < 2u * 3u; ++i) {
+        mock_create_file(&e, CLIP_A ".MP4", orig, orig_len);
+        assert(run_job(&ops, CLIP_A, ".MP4", i < 3u ? c.open_us : 0u, i < 3u ? c.open_mseq : 0u,
+                       i < 3u ? flags : 0u, &ctx.ibis_calib, budgets[i % 3u], &res) == Z8_GF_OK);
+        assert(f->len == want_len && memcmp(f->data, want, want_len) == 0);
+        assert(memcmp(&res, &ref, sizeof(res)) == 0);
+    }
+
+    /* Power loss after `cut` bytes, then a new start */
+    const uint32_t total = (uint32_t)(want_len - orig_len) + 8u;
+    for (uint32_t cut = 0u; cut < total; cut += (cut < 40u || cut > total - 40u) ? 1u : 211u) {
+        mock_create_file(&e, CLIP_A ".MP4", orig, orig_len);
+        e.bytes_left = cut;
+        assert(embed_mov(&ops, CLIP_A, ".MP4", c.open_us, c.open_mseq, flags, &ctx.ibis_calib, &res) < 0);
+        assert(f->len >= orig_len && memcmp(f->data, orig, orig_len) == 0);
+        int moovs = check_boxes(f);
+        /* Only the last write, which turns `free` into `mdat`, shows the second moov. */
+        assert(moovs == 1 || cut > total - 8u);
+        e.bytes_left = -1;
+        assert(embed_mov(&ops, CLIP_A, ".MP4", 0u, 0u, 0u, &ctx.ibis_calib, &res) == Z8_GF_OK);
+        assert(f->len == want_len && check_boxes(f) == 2);
+        assert(res.skipped_duplicate || memcmp(f->data, want, want_len) == 0);
+        assert(!res.skipped_duplicate || moovs == 2);
+        cuts++;
+    }
+
+    /* A card that is full: the box gets its length, and a later job uses its place. */
+    mock_create_file(&e, CLIP_A ".MP4", orig, orig_len);
+    e.write_fail_after_bytes = e.total_written_bytes + 30000u;
+    assert(embed_mov(&ops, CLIP_A, ".MP4", c.open_us, c.open_mseq, flags, &ctx.ibis_calib, &res) == Z8_GF_ERR_MOV_WRITE);
+    e.write_fail_after_bytes = 0u;
+    assert(check_boxes(f) == 1 && f->len > orig_len + 24576u);
+    assert(memcmp(f->data + orig_len, "\0\0\0\1free", 8) == 0);
+    assert(box_be(f->data + orig_len + 8u, 8) == f->len - orig_len);
+    assert(embed_mov(&ops, CLIP_A, ".MP4", c.open_us, c.open_mseq, flags, &ctx.ibis_calib, &res) == Z8_GF_OK);
+    assert(f->len == want_len && memcmp(f->data, want, want_len) == 0);
+
+    /* A movie that the camera did not close stays as it is. */
+    orig[orig_len - 1024u + 2u] = 0x7Fu;  /* mdat longer than the file */
+    mock_create_file(&e, CLIP_A ".MP4", orig, orig_len);
+    assert(embed_mov(&ops, CLIP_A, ".MP4", c.open_us, c.open_mseq, flags, &ctx.ibis_calib, &res) == Z8_GF_ERR_MOV_PARSE);
+    assert(f->len == orig_len && memcmp(f->data, orig, orig_len) == 0);
+
+    free(orig);
+    free(want);
+    stream_off(&ctx);
+    assert(e.alloc_count == e.free_count);
+    mock_destroy(&e);
+    printf("[PASS] Suite 8: steps of any length, %u power losses, full card, unclosed movie\n", cuts);
+}
+
+/* The worker for `ms` milliseconds */
+static void run_worker(MockEnv *e, Z8GfStreamCtx *ctx, Z8GfJobs *jobs, uint32_t ms)
+{
+    for (uint64_t end = e->now_us + ms * 1000ULL; e->now_us < end; e->now_us += 20000u) {
+        z8_gf_stream_service(ctx);
+        z8_gf_jobs_turn(jobs, ctx, 1);
+        assert(mock_open_fds(e) == 0 || ctx->gy_fd >= 0);
+    }
+}
+
+/* Until a job has written a part of its output */
+static void run_until_writing(MockEnv *e, Z8GfStreamCtx *ctx, Z8GfJobs *jobs)
+{
+    for (int i = 0; i < 200 && !(z8_gf_job_active(&jobs->job) && jobs->job.out_done > 0u); ++i) {
+        run_worker(e, ctx, jobs, 20u);
+    }
+    assert(z8_gf_job_active(&jobs->job) && jobs->job.out_done > 0u);
+}
+
+static int complete(MockEnv *e, const char *path)
+{
+    MockFile *f = mock_find_file(e, path);
+    return f != NULL && check_boxes(f) == 2;
+}
+
+static void test_suite9_queue(void)
+{
+    MockEnv e;
+    Z8GfPlatformOps ops;
+    static Z8GfStreamCtx ctx;
+    static Z8GfJobs jobs;
+
+    mock_init(&e);
+    e.op_us = 2000u;  /* A slow card */
+    start_camera(&e, &ops, &ctx);
+    memset(&jobs, 0, sizeof(jobs));
+
+    /* A second clip while the first one is in work, a third at once after it */
+    record_clip(&e, &ctx, CLIP_A ".MP4", 400u);
+    run_worker(&e, &ctx, &jobs, 500u);
+    assert(!z8_gf_job_active(&jobs.job));              /* The camera still finishes the file */
+    run_worker(&e, &ctx, &jobs, 300u);
+    assert(z8_gf_job_active(&jobs.job) && !complete(&e, CLIP_A ".MP4"));
+    record_clip(&e, &ctx, CLIP_B ".MP4", 60u);
+    record_clip(&e, &ctx, CLIP_C ".MP4", 60u);
+    assert(ctx.queued == 3u);
+    run_worker(&e, &ctx, &jobs, 10000u);
+    assert(z8_gf_jobs_empty(&jobs, &ctx) && jobs.movies_ok == 3u && jobs.failed == 0u);
+    assert(complete(&e, CLIP_A ".MP4") && complete(&e, CLIP_B ".MP4") && complete(&e, CLIP_C ".MP4"));
+
+    /* Switched off during a job, and the next start reads the list */
+    record_clip(&e, &ctx, CLIP_A ".MP4", 400u);
+    record_clip(&e, &ctx, CLIP_B ".MP4", 60u);
+    run_until_writing(&e, &ctx, &jobs);
+    jobs.stop = 1u;
+    uint32_t ops_before = e.file_ops;
+    run_worker(&e, &ctx, &jobs, 1000u);
+    assert(e.file_ops == ops_before);
+    assert(check_boxes(mock_find_file(&e, CLIP_A ".MP4")) == 1);
+    z8_gf_job_end(&jobs.job);
+    stream_off(&ctx);
+    memset(&ctx, 0, sizeof(ctx));
+    memset(&jobs, 0, sizeof(jobs));
+    start_camera(&e, &ops, &ctx);
+    z8_gf_jobs_reload(&jobs);
+    run_worker(&e, &ctx, &jobs, 10000u);
+    assert(jobs.movies_ok == 2u && complete(&e, CLIP_A ".MP4") && complete(&e, CLIP_B ".MP4"));
+    assert(e.list[8] == 0u);
+
+    /* The card is pulled out in the middle and comes back a minute later. */
+    record_clip(&e, &ctx, CLIP_A ".MP4", 400u);
+    run_until_writing(&e, &ctx, &jobs);
+    e.no_card = 1;
+    run_worker(&e, &ctx, &jobs, 60000u);
+    assert(ctx.queued == 1u && ctx.queue[0].parked == 1u && z8_gf_jobs_empty(&jobs, &ctx));
+    e.no_card = 0;
+    record_clip(&e, &ctx, CLIP_C ".MP4", 60u);         /* A parked clip does not hold up others. */
+    run_worker(&e, &ctx, &jobs, 5000u);
+    assert(complete(&e, CLIP_C ".MP4") && !complete(&e, CLIP_A ".MP4"));
+    z8_gf_jobs_reload(&jobs);
+    run_worker(&e, &ctx, &jobs, 10000u);
+    assert(ctx.queued == 0u && complete(&e, CLIP_A ".MP4") && jobs.failed == 0u);
+
+    /* The user deletes the clip that is in work. */
+    record_clip(&e, &ctx, CLIP_B ".MP4", 400u);
+    run_until_writing(&e, &ctx, &jobs);
+    mock_delete(&e, CLIP_B ".MP4");
+    run_worker(&e, &ctx, &jobs, 60000u);
+    assert(ctx.queued == 0u && jobs.failed == 1u && mock_find_file(&e, CLIP_B ".MP4") == NULL);
+
+    /* Another file takes its place: it gets its own data or none, never a piece of the old job. */
+    record_clip(&e, &ctx, CLIP_B ".MP4", 400u);
+    run_until_writing(&e, &ctx, &jobs);
+    static const uint8_t other[300] = { 1, 2, 3 };
+    mock_create_file(&e, CLIP_B ".MP4", other, sizeof(other));
+    run_worker(&e, &ctx, &jobs, 60000u);
+    MockFile *f = mock_find_file(&e, CLIP_B ".MP4");
+    assert(ctx.queued == 0u && f->len == sizeof(other) && memcmp(f->data, other, sizeof(other)) == 0);
+
+    /* N-RAW with a proxy: the proxy gets the data and the .NEV file a .gcsv, the same in any steps. */
+    record_clip(&e, &ctx, CLIP_C ".MP4", 200u);
+    mock_create_file(&e, CLIP_C ".NEV", other, sizeof(other));
+    const Z8GfClip c = ctx.queue[0];
+    uint32_t csv_before = jobs.csv_ok;
+    run_worker(&e, &ctx, &jobs, 20000u);
+    f = mock_find_file(&e, CLIP_C ".gcsv");
+    assert(jobs.csv_ok == csv_before + 1u && complete(&e, CLIP_C ".MP4") && f != NULL);
+    uint8_t *csv = malloc(f->len);
+    size_t csv_len = f->len;
+    memcpy(csv, f->data, csv_len);
+    Z8GfEmbedResult res;
+    assert(embed_mov(&ops, CLIP_C, ".NEV", c.open_us, c.open_mseq, c.flags, &ctx.ibis_calib, &res) == Z8_GF_OK);
+    assert(f->len == csv_len && memcmp(f->data, csv, csv_len) == 0);
+    assert(res.imu_used > 300u && res.imu_used - res.ibis_applied_samples <= 2u);
+    free(csv);
+
+    /* More clips than the queue holds: the first ones are kept. */
+    for (uint32_t i = 0u; i < Z8_GF_QUEUE_CAP + 2u; ++i) {
+        record_clip(&e, &ctx, i & 1u ? CLIP_A ".MP4" : CLIP_B ".MP4", 20u);
+    }
+    assert(ctx.queued == Z8_GF_QUEUE_CAP && ctx.queue_lost == 2u);
+    run_worker(&e, &ctx, &jobs, 60000u);
+    assert(ctx.queued == 0u);
+
+    stream_off(&ctx);
+    assert(e.alloc_count == e.free_count && mock_open_fds(&e) == 0);
+    mock_destroy(&e);
+    printf("[PASS] Suite 9: queue, recording during a job, restart, card removed, clip deleted or replaced, N-RAW\n");
+}
+
+static void test_suite10_switch(void)
+{
+    MockEnv e;
+    Z8GfPlatformOps ops;
+    static Z8GfStreamCtx ctx;
+    int16_t acc[3] = { 0, 0, 16384 };
+    uint8_t stock[128];
+
+    mock_init(&e);
+    e.icm_regs[Z8_ICM_REG_GYRO_CONFIG0] = 0x06u;
+    memcpy(stock, e.icm_regs, sizeof(stock));
+    start_camera(&e, &ops, &ctx);
+
+    for (int round = 0; round < 3; ++round) {
+        assert(z8_gf_stream_prealloc(&ctx) == Z8_GF_OK);
+        z8_gf_stream_set_flags(&ctx, Z8_GF_FLAG_ENABLE);
+        for (int i = 0; i < 3; ++i) {
+            e.now_us += 10000u;
+            mock_fifo_push_pkt(&e, 0x20u, 1, 2, 3, 0);
+            z8_gf_on_imu_tick(&ctx, acc);
+        }
+        assert(ctx.icm_armed && e.period_ms == 10u && ctx.imu_prod > 0u);
+        z8_gf_stream_set_flags(&ctx, 0u);
+        if (round == 2) e.i2c_write_fail = 2;   /* A busy bus: the next calls try again. */
+        for (int i = 0; i < 4; ++i) z8_gf_on_imu_tick(&ctx, acc);
+        assert(!ctx.icm_armed && e.period_ms == 50u);
+        e.icm_regs[Z8_ICM_REG_SIGNAL_RESET] = 0u;
+        assert(memcmp(stock, e.icm_regs, sizeof(stock)) == 0);
+        z8_gf_on_vrctx_meta(&ctx, e.now_us, 1u, 41u);
+        assert(ctx.meta_prod == 0u);
+        assert(z8_gf_stream_release(&ctx) == 1 && e.alloc_count == e.free_count);
+    }
+
+    /* A sensor that kept this setup over a restart does not get it back as the stock one. */
+    e.icm_regs[Z8_ICM_REG_FIFO_CONFIG] = 0x40u;
+    e.icm_regs[Z8_ICM_REG_PWR_MGMT0] = 0x0Fu;
+    ctx.stock_saved = 0u;
+    assert(z8_gf_stream_prealloc(&ctx) == Z8_GF_OK);
+    z8_gf_stream_set_flags(&ctx, Z8_GF_FLAG_ENABLE);
+    z8_gf_on_imu_tick(&ctx, acc);
+    z8_gf_stream_set_flags(&ctx, 0u);
+    z8_gf_on_imu_tick(&ctx, acc);
+    assert(e.icm_regs[Z8_ICM_REG_FIFO_CONFIG] == 0u && e.icm_regs[Z8_ICM_REG_PWR_MGMT0] == 0x03u);
+
+    /* Switched off during a recording: the file is closed and the clip gets no data. */
+    assert(e.file_ops == 0u);
+    snprintf(e.clip_path, sizeof(e.clip_path), "%s", CLIP_A ".MP4");
+    z8_gf_stream_set_flags(&ctx, Z8_GF_FLAG_ENABLE);
+    z8_gf_on_mov_open(&ctx);
+    z8_gf_on_rec_start(&ctx);
+    e.now_us += 300000u;
+    z8_gf_stream_service(&ctx);
+    assert(ctx.gy_fd >= 0 && !z8_gf_stream_idle(&ctx));
+    stream_off(&ctx);
+    assert(mock_open_fds(&e) == 0 && ctx.queued == 0u);
+    /* Switched on again in the middle of it: nothing happens until the next movie file. */
+    assert(z8_gf_stream_prealloc(&ctx) == Z8_GF_OK);
+    z8_gf_stream_set_flags(&ctx, Z8_GF_FLAG_ENABLE);
+    z8_gf_on_rec_stop(&ctx);
+    z8_gf_on_rec_start(&ctx);
+    z8_gf_stream_service(&ctx);
+    assert(ctx.gy_fd < 0 && ctx.queued == 0u);
+
+    /* Too little memory: nothing stays allocated. */
+    stream_off(&ctx);
+    e.alloc_fail_at = e.alloc_count + 3u;
+    assert(z8_gf_stream_prealloc(&ctx) == Z8_GF_ERR_ALLOC && e.alloc_count == e.free_count);
+    e.alloc_fail_at = 0u;
+
+    mock_destroy(&e);
+    printf("[PASS] Suite 10: off means stock registers, no memory and no files\n");
 }
 
 int main(int argc, char **argv)
@@ -1444,6 +1893,9 @@ int main(int argc, char **argv)
     test_suite4_5_e2e_mov_and_safety(dump_dir);
     test_suite6_ibis_synergy_physics();
     test_suite7_tsan_concurrency();
-    printf("ALL 7 GYROFLOW PHASE 1 + PHASE 2 SUITES PASSED!\n");
+    test_suite8_steps_and_power_loss();
+    test_suite9_queue();
+    test_suite10_switch();
+    printf("ALL 10 GYROFLOW PHASE 1 + PHASE 2 SUITES PASSED!\n");
     return 0;
 }

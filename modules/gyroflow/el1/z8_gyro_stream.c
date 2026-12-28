@@ -42,11 +42,6 @@ static uint32_t gf_strlen(const char *s)
     return n;
 }
 
-static char gf_upper(char c)
-{
-    return (c >= 'a' && c <= 'z') ? (char)(c - ('a' - 'A')) : c;
-}
-
 int z8_gf_split_clip_path(const char *full_path,
                           char *base_out, uint32_t base_cap,
                           char *ext_out, uint32_t ext_cap)
@@ -77,16 +72,6 @@ int z8_gf_split_clip_path(const char *full_path,
     return 1;
 }
 
-static int gf_ext_is_nev(const char *ext)
-{
-    if (!ext) return 0;
-    return ext[0] == '.' &&
-           gf_upper(ext[1]) == 'N' &&
-           gf_upper(ext[2]) == 'E' &&
-           gf_upper(ext[3]) == 'V' &&
-           ext[4] == '\0';
-}
-
 static int gf_build_gy_path(const char *base, char *out, uint32_t cap)
 {
     uint32_t n = gf_strlen(base);
@@ -101,38 +86,66 @@ static int gf_build_gy_path(const char *base, char *out, uint32_t cap)
     return 1;
 }
 
-static int gf_ensure_buffers(Z8GfStreamCtx *ctx)
+/* A hook uses the buffers only between these two. z8_gf_stream_release() frees them after
+ * the flag is clear and the count is zero. */
+static int gf_enter(Z8GfStreamCtx *ctx)
 {
-    if (!ctx || !ctx->ops || !ctx->ops->alloc_general) return 0;
-    if (!ctx->imu_ring) {
-        ctx->imu_ring = (Z8GyImuRecord *)ctx->ops->alloc_general(
-            ctx->ops->ctx, Z8_GF_IMU_RING_CAP * (uint32_t)sizeof(Z8GyImuRecord));
-        if (!ctx->imu_ring) return 0;
-    }
-    if (!ctx->meta_ring) {
-        ctx->meta_ring = (Z8GyMetaRecord *)ctx->ops->alloc_general(
-            ctx->ops->ctx, Z8_GF_META_RING_CAP * (uint32_t)sizeof(Z8GyMetaRecord));
-        if (!ctx->meta_ring) return 0;
-    }
-    if (!ctx->ibis_ring) {
-        ctx->ibis_ring = (Z8GyIbisRecord *)ctx->ops->alloc_general(
-            ctx->ops->ctx, Z8_GF_IBIS_RING_CAP * (uint32_t)sizeof(Z8GyIbisRecord));
-        if (!ctx->ibis_ring) return 0;
-    }
-    if (!ctx->stage_buf) {
-        ctx->stage_buf = (uint8_t *)ctx->ops->alloc_general(ctx->ops->ctx, Z8_GF_STAGE_CAP);
-        if (!ctx->stage_buf) return 0;
-    }
-    if (!ctx->i2c_tmp) {
-        ctx->i2c_tmp = (uint8_t *)ctx->ops->alloc_general(ctx->ops->ctx, Z8_GF_I2C_TMP_CAP);
-        if (!ctx->i2c_tmp) return 0;
-    }
+    __atomic_fetch_add(&ctx->users, 1u, __ATOMIC_SEQ_CST);
+    if ((__atomic_load_n(&ctx->config_flags, __ATOMIC_SEQ_CST) & Z8_GF_FLAG_ENABLE) != 0u) return 1;
+    __atomic_fetch_sub(&ctx->users, 1u, __ATOMIC_SEQ_CST);
+    return 0;
+}
+
+static void gf_leave(Z8GfStreamCtx *ctx)
+{
+    __atomic_fetch_sub(&ctx->users, 1u, __ATOMIC_SEQ_CST);
+}
+
+static void gf_free(Z8GfStreamCtx *ctx, void *p)
+{
+    if (p) ctx->ops->free_general(ctx->ops->ctx, p);
+}
+
+int z8_gf_stream_release(Z8GfStreamCtx *ctx)
+{
+    if ((__atomic_load_n(&ctx->config_flags, __ATOMIC_SEQ_CST) & Z8_GF_FLAG_ENABLE) != 0u ||
+        __atomic_load_n(&ctx->users, __ATOMIC_SEQ_CST) != 0u || ctx->gy_fd >= 0) return 0;
+    gf_free(ctx, ctx->imu_ring);
+    gf_free(ctx, ctx->meta_ring);
+    gf_free(ctx, ctx->ibis_ring);
+    gf_free(ctx, ctx->stage_buf);
+    gf_free(ctx, ctx->i2c_tmp);
+    ctx->imu_ring  = (Z8GyImuRecord *)0;
+    ctx->meta_ring = (Z8GyMetaRecord *)0;
+    ctx->ibis_ring = (Z8GyIbisRecord *)0;
+    ctx->stage_buf = (uint8_t *)0;
+    ctx->i2c_tmp   = (uint8_t *)0;
+    /* What was in the rings is gone. */
+    ctx->imu_prod = ctx->imu_cons = 0u;
+    ctx->meta_prod = ctx->meta_cons = 0u;
+    ctx->ibis_prod = ctx->ibis_cons = 0u;
     return 1;
 }
 
+int z8_gf_stream_idle(const Z8GfStreamCtx *ctx)
+{
+    return ctx->gy_fd < 0 && ctx->stream_open_pending == 0u &&
+           __atomic_load_n(&ctx->start_gen, __ATOMIC_ACQUIRE) == ctx->seen_start_gen;
+}
+
+/* Call it before the flag is set: the hooks do not check the pointers. */
 int z8_gf_stream_prealloc(Z8GfStreamCtx *ctx)
 {
-    return gf_ensure_buffers(ctx) ? Z8_GF_OK : Z8_GF_ERR_ALLOC;
+    const Z8GfPlatformOps *ops = ctx->ops;
+    if (ctx->imu_ring) return Z8_GF_OK;
+    ctx->imu_ring  = (Z8GyImuRecord *)ops->alloc_general(ops->ctx, Z8_GF_IMU_RING_CAP * Z8_GY_REC_BYTES);
+    ctx->meta_ring = (Z8GyMetaRecord *)ops->alloc_general(ops->ctx, Z8_GF_META_RING_CAP * Z8_GY_REC_BYTES);
+    ctx->ibis_ring = (Z8GyIbisRecord *)ops->alloc_general(ops->ctx, Z8_GF_IBIS_RING_CAP * Z8_GY_REC_BYTES);
+    ctx->stage_buf = (uint8_t *)ops->alloc_general(ops->ctx, Z8_GF_STAGE_CAP);
+    ctx->i2c_tmp   = (uint8_t *)ops->alloc_general(ops->ctx, Z8_GF_I2C_TMP_CAP);
+    if (ctx->imu_ring && ctx->meta_ring && ctx->ibis_ring && ctx->stage_buf && ctx->i2c_tmp) return Z8_GF_OK;
+    (void)z8_gf_stream_release(ctx);
+    return Z8_GF_ERR_ALLOC;
 }
 
 int z8_gf_stream_init(Z8GfStreamCtx *ctx,
@@ -152,43 +165,7 @@ int z8_gf_stream_init(Z8GfStreamCtx *ctx,
 
 void z8_gf_stream_set_flags(Z8GfStreamCtx *ctx, uint32_t config_flags)
 {
-    if (!ctx) return;
-    __atomic_store_n(&ctx->config_flags, config_flags, __ATOMIC_RELEASE);
-}
-
-void z8_gf_stream_set_ibis_calib(Z8GfStreamCtx *ctx, const Z8GyroIbisCalib *calib)
-{
-    if (!ctx || !calib) return;
-    ctx->ibis_calib = *calib;
-}
-
-void z8_gf_stream_snapshot(const Z8GfStreamCtx *ctx, Z8GfTelemSnapshot *out)
-{
-    uint32_t i;
-    if (!ctx || !out) return;
-    gf_memset(out, 0u, (uint32_t)sizeof(*out));
-    out->magic              = ctx->magic;
-    out->abi_version        = Z8_GF_ABI_VERSION;
-    out->config_flags       = __atomic_load_n(&ctx->config_flags, __ATOMIC_ACQUIRE);
-    out->status_flags       = __atomic_load_n(&ctx->status_flags, __ATOMIC_ACQUIRE);
-    out->last_err           = ctx->last_err;
-    out->clips_embedded_ok  = ctx->clips_embedded_ok;
-    out->clips_gcsv_ok      = ctx->clips_gcsv_ok;
-    out->clips_failed       = ctx->clips_failed;
-    out->imu_samples_total  = __atomic_load_n(&ctx->imu_prod, __ATOMIC_ACQUIRE);
-    out->ibis_samples_total = __atomic_load_n(&ctx->ibis_prod, __ATOMIC_ACQUIRE);
-    out->last_readout_us    = __atomic_load_n(&ctx->readout.readout_us, __ATOMIC_ACQUIRE);
-    out->last_odr_us        = __atomic_load_n(&ctx->ols.odr_q16, __ATOMIC_RELAXED) >> 16;
-    out->last_nframes       = ctx->pending.gy_meta_count;
-    out->last_ibis_active   = ctx->pending.bvr_seen_active;
-    out->last_open_us       = __atomic_load_n(&ctx->open_us, __ATOMIC_RELAXED);
-    {
-        const char *src_base = ctx->clip_base[0] ? ctx->clip_base : ctx->pending.clip_base;
-        for (i = 0u; i + 1u < (uint32_t)sizeof(out->last_clip_base) && src_base[i] != '\0'; ++i) {
-            out->last_clip_base[i] = src_base[i];
-        }
-        out->last_clip_base[i] = '\0';
-    }
+    __atomic_store_n(&ctx->config_flags, config_flags, __ATOMIC_SEQ_CST);
 }
 
 /* ============================================================================
@@ -266,9 +243,7 @@ void z8_gf_on_vrctx_meta(Z8GfStreamCtx *ctx,
 {
     uint32_t prod;
     Z8GyMetaRecord *slot;
-    if (!ctx || ctx->magic != Z8_GF_STATE_MAGIC) return;
-    if ((__atomic_load_n(&ctx->config_flags, __ATOMIC_ACQUIRE) & Z8_GF_FLAG_ENABLE) == 0u) return;
-    if (!ctx->meta_ring) return;
+    if (!ctx || __atomic_load_n(&ctx->magic, __ATOMIC_ACQUIRE) != Z8_GF_STATE_MAGIC || !gf_enter(ctx)) return;
 
     prod = __atomic_load_n(&ctx->meta_prod, __ATOMIC_RELAXED);
     slot = &ctx->meta_ring[prod & (Z8_GF_META_RING_CAP - 1u)];
@@ -282,6 +257,7 @@ void z8_gf_on_vrctx_meta(Z8GfStreamCtx *ctx,
                             ? ctx->ops->read_rec_flags(ctx->ops->ctx)
                             : 0u;
     __atomic_store_n(&ctx->meta_prod, prod + 1u, __ATOMIC_RELEASE);
+    gf_leave(ctx);
 }
 
 /* ============================================================================
@@ -294,8 +270,7 @@ void z8_gf_on_bvr_hall(Z8GfStreamCtx *ctx, const Z8GfBvrPacket *pkt)
     uint32_t prod;
     uint64_t dt_us = 0u;
     if (!ctx || !pkt || __atomic_load_n(&ctx->magic, __ATOMIC_ACQUIRE) != Z8_GF_STATE_MAGIC) return;
-    if ((__atomic_load_n(&ctx->config_flags, __ATOMIC_ACQUIRE) & Z8_GF_FLAG_ENABLE) == 0u) return;
-    if (!ctx->ibis_ring) return;
+    if (!gf_enter(ctx)) return;
 
     /* Prefer actual measured inter-packet interval (real Z8 silicon often reports
      * a fixed 5 ms in 0x0A03B92810+0x220 even at 60 Hz = 16.67 ms or 24 Hz = 41.7 ms).
@@ -333,6 +308,7 @@ void z8_gf_on_bvr_hall(Z8GfStreamCtx *ctx, const Z8GfBvrPacket *pkt)
         dst->bvr_gyro_roll  = pkt->bvr_gyro[2];
     }
     __atomic_store_n(&ctx->ibis_prod, prod + 5u, __ATOMIC_RELEASE);
+    gf_leave(ctx);
 }
 
 /* ============================================================================
@@ -350,7 +326,9 @@ static void gf_stage_flush(Z8GfStreamCtx *ctx)
         if (ctx->ops->vfs_write(ctx->ops->ctx, ctx->gy_fd,
                                 ctx->stage_buf + off, chunk, &done) != 0 ||
             done != chunk) {
+            /* The rest would not start at a multiple of 32 bytes. Card full or gone. */
             ctx->gy_write_errs++;
+            ctx->last_err = Z8_GF_ERR_GY_OPEN;
             break;
         }
         ctx->gy_writes++;
@@ -393,7 +371,6 @@ static void gf_drain_rings_to_gy(Z8GfStreamCtx *ctx)
         const Z8GyMetaRecord *r = &ctx->meta_ring[ctx->meta_cons & (Z8_GF_META_RING_CAP - 1u)];
         gf_stage_append32(ctx, r);
         ctx->meta_cons++;
-        ctx->clip_meta_written++;
     }
 
     avail = ip - ctx->imu_cons;
@@ -408,7 +385,6 @@ static void gf_drain_rings_to_gy(Z8GfStreamCtx *ctx)
         const Z8GyImuRecord *r = &ctx->imu_ring[ctx->imu_cons & (Z8_GF_IMU_RING_CAP - 1u)];
         gf_stage_append32(ctx, r);
         ctx->imu_cons++;
-        ctx->clip_imu_written++;
     }
 
     avail = bp - ctx->ibis_cons;
@@ -421,110 +397,66 @@ static void gf_drain_rings_to_gy(Z8GfStreamCtx *ctx)
     }
     for (n = 0u; n < avail; ++n) {
         const Z8GyIbisRecord *r = &ctx->ibis_ring[ctx->ibis_cons & (Z8_GF_IBIS_RING_CAP - 1u)];
-        if (r->bvr_active) ctx->clip_bvr_active = 1u;
-        if (r->lvr_active) ctx->clip_lvr_active = 1u;
         gf_stage_append32(ctx, r);
         ctx->ibis_cons++;
-        ctx->clip_ibis_written++;
     }
 }
 
 void z8_gf_on_mov_open(Z8GfStreamCtx *ctx)
 {
-    uint32_t flags;
     if (!ctx || __atomic_load_n(&ctx->magic, __ATOMIC_ACQUIRE) != Z8_GF_STATE_MAGIC) return;
-    flags = __atomic_load_n(&ctx->config_flags, __ATOMIC_ACQUIRE);
-    if ((flags & Z8_GF_FLAG_ENABLE) == 0u) return;
+    if ((__atomic_load_n(&ctx->config_flags, __ATOMIC_ACQUIRE) & Z8_GF_FLAG_ENABLE) == 0u) return;
 
     /* Ignore secondary file opens once a recording session is already active */
     if (__atomic_load_n(&ctx->rec_active, __ATOMIC_ACQUIRE) != 0u) return;
 
     __atomic_store_n(&ctx->open_us,   ctx->ops->now_us(ctx->ops->ctx), __ATOMIC_RELAXED);
     __atomic_store_n(&ctx->open_mseq, __atomic_load_n(&ctx->meta_prod, __ATOMIC_ACQUIRE), __ATOMIC_RELAXED);
-    __atomic_fetch_add(&ctx->open_count, 1u, __ATOMIC_RELEASE);
-
-    /* In async-writer mode, clip_base/clip_ext belong solely to the VFS worker */
-    if ((flags & Z8_GF_FLAG_ASYNC_WRITER) != 0u) return;
-
-    {
-        char full_path[128];
-        if (ctx->ops->read_clip_path &&
-            ctx->ops->read_clip_path(ctx->ops->ctx, full_path, (uint32_t)sizeof(full_path))) {
-            char cand_base[64];
-            char cand_ext[8];
-            gf_memset(cand_base, 0u, (uint32_t)sizeof(cand_base));
-            gf_memset(cand_ext,  0u, (uint32_t)sizeof(cand_ext));
-            if (z8_gf_split_clip_path(full_path,
-                                      cand_base, (uint32_t)sizeof(cand_base),
-                                      cand_ext,  (uint32_t)sizeof(cand_ext))) {
-                gf_memcpy(ctx->clip_base, cand_base, (uint32_t)sizeof(ctx->clip_base));
-                gf_memcpy(ctx->clip_ext,  cand_ext,  (uint32_t)sizeof(ctx->clip_ext));
-                ctx->clip_is_nev = (uint8_t)gf_ext_is_nev(ctx->clip_ext);
-            }
-        }
-    }
+    __atomic_store_n(&ctx->mov_opened, 1u, __ATOMIC_RELEASE);
 }
 
 static int gf_streq(const char *a, const char *b)
 {
     uint32_t i = 0u;
-    if (!a || !b) return 0;
-    while (a[i] && b[i]) {
-        if (a[i] != b[i]) return 0;
-        i++;
-    }
+    while (a[i] && a[i] == b[i]) i++;
     return a[i] == b[i];
 }
 
 static int gf_try_open_gy_for_clip(Z8GfStreamCtx *ctx)
 {
     char full_path[128];
-    char cand_base[64];
-    char cand_ext[8];
     char gy_path[128];
+    Z8GfClip *clip = &ctx->clip;
+    Z8GyClipRecord rec;
     uint32_t mp, ip, bp;
-    uint32_t ocnt;
 
-    if (ctx->gy_fd >= 0) return 1;
-    gf_memset(full_path, 0u, (uint32_t)sizeof(full_path));
-    gf_memset(cand_base, 0u, (uint32_t)sizeof(cand_base));
-    gf_memset(cand_ext,  0u, (uint32_t)sizeof(cand_ext));
-
-    ocnt = __atomic_load_n(&ctx->open_count, __ATOMIC_ACQUIRE);
-    if (ctx->ops->read_clip_path &&
-        ctx->ops->read_clip_path(ctx->ops->ctx, full_path, (uint32_t)sizeof(full_path))) {
-        if (z8_gf_split_clip_path(full_path,
-                                  cand_base, (uint32_t)sizeof(cand_base),
-                                  cand_ext,  (uint32_t)sizeof(cand_ext))) {
-            /* Guard against reading the previous clip's stale MSG_PATH for up to
-             * 200 ms right after mov_open while frame 0 is initializing. */
-            if (ocnt > 1u && ctx->pending.clip_base[0] != '\0' &&
-                gf_streq(cand_base, ctx->pending.clip_base)) {
-                uint64_t now = ctx->ops->now_us(ctx->ops->ctx);
-                uint64_t ous = __atomic_load_n(&ctx->open_us, __ATOMIC_RELAXED);
-                if (now < ous + UINT64_C(200000)) return 0;
-            }
-            gf_memcpy(ctx->clip_base, cand_base, (uint32_t)sizeof(ctx->clip_base));
-            gf_memcpy(ctx->clip_ext,  cand_ext,  (uint32_t)sizeof(ctx->clip_ext));
-            ctx->clip_is_nev = (uint8_t)gf_ext_is_nev(ctx->clip_ext);
-        }
-    }
-    if (ctx->clip_base[0] == '\0') return 0;
-    if (!gf_build_gy_path(ctx->clip_base, gy_path, (uint32_t)sizeof(gy_path))) return 0;
+    gf_memset(clip, 0u, (uint32_t)sizeof(*clip));
+    clip->open_us   = __atomic_load_n(&ctx->open_us, __ATOMIC_RELAXED);
+    clip->open_mseq = __atomic_load_n(&ctx->open_mseq, __ATOMIC_RELAXED);
+    clip->flags     = __atomic_load_n(&ctx->config_flags, __ATOMIC_ACQUIRE);
+    if (!ctx->ops->read_clip_path(ctx->ops->ctx, full_path, (uint32_t)sizeof(full_path)) ||
+        !z8_gf_split_clip_path(full_path, clip->base, (uint32_t)sizeof(clip->base),
+                               clip->ext, (uint32_t)sizeof(clip->ext))) return 0;
+    /* The stock code writes the new path up to 200 ms after it opened the file. */
+    if (gf_streq(clip->base, ctx->last_base) &&
+        ctx->ops->now_us(ctx->ops->ctx) < clip->open_us + UINT64_C(200000)) return 0;
+    if (!gf_build_gy_path(clip->base, gy_path, (uint32_t)sizeof(gy_path))) return 0;
 
     ctx->gy_fd = ctx->ops->vfs_open(ctx->ops->ctx, gy_path, Z8_GF_VFS_O_CREAT_WR);
     if (ctx->gy_fd < 0) {
         ctx->last_err = Z8_GF_ERR_GY_OPEN;
         return 0;
     }
+    gf_memcpy(ctx->last_base, clip->base, (uint32_t)sizeof(ctx->last_base));
 
-    ctx->stage_used        = 0u;
-    ctx->gy_write_errs     = 0u;
-    ctx->clip_imu_written  = 0u;
-    ctx->clip_meta_written = 0u;
-    ctx->clip_ibis_written = 0u;
-    ctx->clip_bvr_active   = 0u;
-    ctx->clip_lvr_active   = 0u;
+    ctx->stage_used    = 0u;
+    ctx->gy_write_errs = 0u;
+    gf_memset(&rec, 0u, (uint32_t)sizeof(rec));
+    rec.type         = Z8_GY_TYPE_CLIP;
+    rec.open_mseq    = clip->open_mseq;
+    rec.open_us      = clip->open_us;
+    rec.config_flags = clip->flags;
+    gf_stage_append32(ctx, &rec);
 
     /* Pre-roll rewind: capture up to 768 metas, 1024 IMU samples (~5.1 s),
      * and 1024 IBIS sub-samples BEFORE rec_start so frame 0 never misses
@@ -543,145 +475,80 @@ static int gf_try_open_gy_for_clip(Z8GfStreamCtx *ctx)
     return 1;
 }
 
-static void gf_latch_pending_clip(Z8GfStreamCtx *ctx, uint64_t stop_us)
+/* The recording ended: write the rest, close, and queue the clip. */
+static void gf_finish_clip(Z8GfStreamCtx *ctx)
 {
-    uint32_t ocnt;
-    if (ctx->clip_base[0] == '\0') return;
-    ocnt = __atomic_load_n(&ctx->open_count, __ATOMIC_ACQUIRE);
-    (void)ocnt;
-    gf_memset(&ctx->pending, 0u, (uint32_t)sizeof(ctx->pending));
-    ctx->pending.open_us         = __atomic_load_n(&ctx->open_us, __ATOMIC_RELAXED);
-    ctx->pending.stop_us         = stop_us;
-    ctx->pending.open_mseq       = __atomic_load_n(&ctx->open_mseq, __ATOMIC_RELAXED);
-    ctx->pending.gy_imu_count    = ctx->clip_imu_written;
-    ctx->pending.gy_meta_count   = ctx->clip_meta_written;
-    ctx->pending.gy_ibis_count   = ctx->clip_ibis_written;
-    ctx->pending.gy_records      = ctx->clip_imu_written + ctx->clip_meta_written + ctx->clip_ibis_written;
-    ctx->pending.bvr_seen_active = ctx->clip_bvr_active;
-    ctx->pending.lvr_seen_active = ctx->clip_lvr_active;
-    ctx->pending.is_nev          = ctx->clip_is_nev;
-    gf_memcpy(ctx->pending.clip_base, ctx->clip_base, (uint32_t)sizeof(ctx->pending.clip_base));
-    gf_memcpy(ctx->pending.clip_ext,  ctx->clip_ext,  (uint32_t)sizeof(ctx->pending.clip_ext));
-    ctx->clip_base[0] = '\0';
-    __atomic_store_n(&ctx->pending.ready, 1u, __ATOMIC_RELEASE);
+    ctx->stream_open_pending = 0u;
+    if (ctx->gy_fd < 0) return;
+    gf_drain_rings_to_gy(ctx);
+    gf_stage_flush(ctx);
+    if (ctx->ops->vfs_close(ctx->ops->ctx, ctx->gy_fd) != 0) ctx->gy_write_errs++;
+    ctx->gy_fd = -1;
+    if (ctx->gy_write_errs != 0u) return;
+    if (ctx->queued >= Z8_GF_QUEUE_CAP) {
+        ctx->queue_lost++;   /* The ~GY file stays for z8_gyro_tool.py. */
+        return;
+    }
+    ctx->clip.stop_us = __atomic_load_n(&ctx->stop_req_us, __ATOMIC_RELAXED);
+    gf_memcpy(&ctx->queue[ctx->queued], &ctx->clip, (uint32_t)sizeof(ctx->clip));
+    ctx->queued++;
 }
 
 void z8_gf_on_rec_start(Z8GfStreamCtx *ctx)
 {
-    uint32_t flags;
     if (!ctx || __atomic_load_n(&ctx->magic, __ATOMIC_ACQUIRE) != Z8_GF_STATE_MAGIC) return;
-    flags = __atomic_load_n(&ctx->config_flags, __ATOMIC_ACQUIRE);
-    if ((flags & Z8_GF_FLAG_ENABLE) == 0u) return;
+    if ((__atomic_load_n(&ctx->config_flags, __ATOMIC_ACQUIRE) & Z8_GF_FLAG_ENABLE) == 0u) return;
 
     /* 0x40CE42D8 fires on EVERY written video frame (e.g. 2x per frame in N-RAW+proxy).
-     * Only the 0 -> 1 edge starts a new clip stream; subsequent per-frame calls are no-ops! */
-    if (__atomic_exchange_n(&ctx->rec_active, 1u, __ATOMIC_ACQ_REL) != 0u) return;
-    __atomic_fetch_or(&ctx->status_flags, Z8_GF_STAT_RECORDING, __ATOMIC_RELEASE);
-
-    /* Async single-worker mode (EL1 default): ZERO VFS I/O on movie task! */
-    if ((flags & Z8_GF_FLAG_ASYNC_WRITER) != 0u) {
-        __atomic_fetch_add(&ctx->start_gen, 1u, __ATOMIC_RELEASE);
-        return;
-    }
-
-    if (!gf_ensure_buffers(ctx)) return;
-    if (__atomic_exchange_n(&ctx->io_lock, 1u, __ATOMIC_ACQUIRE) != 0u) return;
-    if (ctx->gy_fd >= 0) {
-        gf_stage_flush(ctx);
-        ctx->ops->vfs_close(ctx->ops->ctx, ctx->gy_fd);
-        ctx->gy_fd = -1;
-    }
-    (void)gf_try_open_gy_for_clip(ctx);
-    __atomic_store_n(&ctx->io_lock, 0u, __ATOMIC_RELEASE);
+     * Only the first one after a movie file opened starts a clip. Without an opened file the
+     * feature was switched on during the recording, and the first frame is unknown. */
+    if (__atomic_load_n(&ctx->rec_active, __ATOMIC_ACQUIRE) != 0u ||
+        __atomic_exchange_n(&ctx->mov_opened, 0u, __ATOMIC_ACQ_REL) == 0u) return;
+    __atomic_store_n(&ctx->rec_active, 1u, __ATOMIC_RELEASE);
+    __atomic_fetch_add(&ctx->start_gen, 1u, __ATOMIC_RELEASE);
 }
 
 void z8_gf_on_rec_stop(Z8GfStreamCtx *ctx)
 {
-    uint32_t flags;
-    uint64_t now;
     if (!ctx || __atomic_load_n(&ctx->magic, __ATOMIC_ACQUIRE) != Z8_GF_STATE_MAGIC) return;
     if (!__atomic_load_n(&ctx->rec_active, __ATOMIC_ACQUIRE)) return;
-
-    now = ctx->ops->now_us(ctx->ops->ctx);
+    __atomic_store_n(&ctx->stop_req_us, ctx->ops->now_us(ctx->ops->ctx), __ATOMIC_RELAXED);
     __atomic_store_n(&ctx->rec_active, 0u, __ATOMIC_RELEASE);
-    __atomic_fetch_and(&ctx->status_flags, ~Z8_GF_STAT_RECORDING, __ATOMIC_RELEASE);
+    __atomic_fetch_add(&ctx->stop_gen, 1u, __ATOMIC_RELEASE);
+}
 
-    flags = __atomic_load_n(&ctx->config_flags, __ATOMIC_ACQUIRE);
-    if ((flags & Z8_GF_FLAG_ASYNC_WRITER) != 0u) {
-        __atomic_store_n(&ctx->stop_req_us, now, __ATOMIC_RELAXED);
-        __atomic_fetch_add(&ctx->stop_gen, 1u, __ATOMIC_RELEASE);
+/* The worker owns the ~GY file. The movie task and the IMU task never touch the card. */
+void z8_gf_stream_service(Z8GfStreamCtx *ctx)
+{
+    uint32_t sgen, egen;
+    if (!ctx || __atomic_load_n(&ctx->magic, __ATOMIC_ACQUIRE) != Z8_GF_STATE_MAGIC) return;
+
+    sgen = __atomic_load_n(&ctx->start_gen, __ATOMIC_ACQUIRE);
+    egen = __atomic_load_n(&ctx->stop_gen, __ATOMIC_ACQUIRE);
+    if ((__atomic_load_n(&ctx->config_flags, __ATOMIC_ACQUIRE) & Z8_GF_FLAG_ENABLE) == 0u) {
+        ctx->seen_start_gen = sgen;
+        if (ctx->gy_fd >= 0 && sgen != egen) {
+            /* Switched off during the recording: the data ends before the movie does. */
+            ctx->gy_write_errs++;
+        }
+        gf_finish_clip(ctx);
         return;
     }
 
-    if (__atomic_exchange_n(&ctx->io_lock, 1u, __ATOMIC_ACQUIRE) != 0u) return;
-    if (ctx->gy_fd < 0) {
-        (void)gf_try_open_gy_for_clip(ctx);
-    }
-    gf_drain_rings_to_gy(ctx);
-    gf_stage_flush(ctx);
-    if (ctx->gy_fd >= 0) {
-        ctx->ops->vfs_close(ctx->ops->ctx, ctx->gy_fd);
-        ctx->gy_fd = -1;
-    }
-    gf_latch_pending_clip(ctx, now);
-    __atomic_store_n(&ctx->io_lock, 0u, __ATOMIC_RELEASE);
-}
-
-/* Single-consumer VFS pump: solely owns ~GY open / drain / flush / close on
- * the background worker thread when Z8_GF_FLAG_ASYNC_WRITER is enabled. */
-void z8_gf_stream_service(Z8GfStreamCtx *ctx)
-{
-    uint32_t flags, sgen, egen;
-    if (!ctx || __atomic_load_n(&ctx->magic, __ATOMIC_ACQUIRE) != Z8_GF_STATE_MAGIC || !ctx->ops) return;
-    flags = __atomic_load_n(&ctx->config_flags, __ATOMIC_ACQUIRE);
-    if ((flags & Z8_GF_FLAG_ENABLE) == 0u) return;
-    if (!gf_ensure_buffers(ctx)) return;
-    if (__atomic_exchange_n(&ctx->io_lock, 1u, __ATOMIC_ACQUIRE) != 0u) return;
-
-    sgen = __atomic_load_n(&ctx->start_gen, __ATOMIC_ACQUIRE);
     if (sgen != ctx->seen_start_gen) {
-        ctx->seen_start_gen = sgen;
-        if (ctx->gy_fd >= 0) {
-            gf_drain_rings_to_gy(ctx);
-            gf_stage_flush(ctx);
-            ctx->ops->vfs_close(ctx->ops->ctx, ctx->gy_fd);
-            ctx->gy_fd = -1;
-        }
-        ctx->clip_base[0] = '\0';
-        ctx->clip_ext[0]  = '\0';
+        gf_finish_clip(ctx);   /* The one before, if its end was not seen yet */
+        ctx->seen_start_gen      = sgen;
         ctx->stream_open_pending = 1u;
     }
-
-    if (ctx->stream_open_pending && ctx->gy_fd < 0) {
-        if (gf_try_open_gy_for_clip(ctx)) {
-            ctx->stream_open_pending = 0u;
-        }
+    if (ctx->stream_open_pending && gf_try_open_gy_for_clip(ctx)) {
+        ctx->stream_open_pending = 0u;
     }
-
     if (ctx->gy_fd >= 0) {
         gf_drain_rings_to_gy(ctx);
     }
-
-    egen = __atomic_load_n(&ctx->stop_gen, __ATOMIC_ACQUIRE);
-    if (egen != ctx->seen_stop_gen) {
-        uint64_t stop_us = __atomic_load_n(&ctx->stop_req_us, __ATOMIC_RELAXED);
-        ctx->seen_stop_gen = egen;
-        if (ctx->stream_open_pending && ctx->gy_fd < 0) {
-            if (gf_try_open_gy_for_clip(ctx)) {
-                ctx->stream_open_pending = 0u;
-            }
-        }
-        ctx->stream_open_pending = 0u;
-        if (ctx->gy_fd >= 0) {
-            gf_drain_rings_to_gy(ctx);
-            gf_stage_flush(ctx);
-            ctx->ops->vfs_close(ctx->ops->ctx, ctx->gy_fd);
-            ctx->gy_fd = -1;
-            gf_latch_pending_clip(ctx, stop_us ? stop_us : ctx->ops->now_us(ctx->ops->ctx));
-        }
+    if (egen == ctx->seen_start_gen) {
+        gf_finish_clip(ctx);
     }
-
-    __atomic_store_n(&ctx->io_lock, 0u, __ATOMIC_RELEASE);
 }
 
 /* ============================================================================
@@ -689,23 +556,41 @@ void z8_gf_stream_service(Z8GfStreamCtx *ctx)
  * ============================================================================ */
 static int icm_program_200hz_fifo(Z8GfStreamCtx *ctx)
 {
-    uint8_t pwr = 0u;
-    if (!ctx->stock_pwr_saved) {
-        if (ctx->ops->i2c_read(ctx->ops->ctx, Z8_ICM_REG_PWR_MGMT0, &pwr, 1u) == 0) {
-            ctx->stock_pwr_val   = pwr;
-            ctx->stock_pwr_saved = 1u;
+    const Z8GfPlatformOps *ops = ctx->ops;
+    uint8_t pwr;
+    if (!ctx->stock_saved) {
+        if (ops->i2c_read(ops->ctx, Z8_ICM_REG_PWR_MGMT0,    &ctx->stock_pwr,   1u) != 0) return 0;
+        if (ops->i2c_read(ops->ctx, Z8_ICM_REG_GYRO_CONFIG0, &ctx->stock_gyro,  1u) != 0) return 0;
+        if (ops->i2c_read(ops->ctx, Z8_ICM_REG_FIFO_CONFIG,  &ctx->stock_fifo,  1u) != 0) return 0;
+        if (ops->i2c_read(ops->ctx, Z8_ICM_REG_FIFO_CONFIG1, &ctx->stock_fifo1, 1u) != 0) return 0;
+        if (ctx->stock_fifo == 0x40u) {
+            /* The sensor kept my setup over a restart. Reset values, and the gyro off. */
+            ctx->stock_pwr  &= (uint8_t)~0x0Cu;
+            ctx->stock_gyro  = 0x06u;
+            ctx->stock_fifo  = 0x00u;
+            ctx->stock_fifo1 = 0x00u;
         }
+        ctx->stock_saved = 1u;
     }
-    pwr = (ctx->stock_pwr_saved && (ctx->stock_pwr_val & 0x03u))
-              ? (uint8_t)(ctx->stock_pwr_val | 0x0Cu)
-              : 0x0Fu;
+    pwr = (ctx->stock_pwr & 0x03u) ? (uint8_t)(ctx->stock_pwr | 0x0Cu) : 0x0Fu;
 
-    if (ctx->ops->i2c_write(ctx->ops->ctx, Z8_ICM_REG_GYRO_CONFIG0, 0x47u) != 0) return 0;
-    if (ctx->ops->i2c_write(ctx->ops->ctx, Z8_ICM_REG_FIFO_CONFIG1, 0x02u) != 0) return 0;
-    if (ctx->ops->i2c_write(ctx->ops->ctx, Z8_ICM_REG_FIFO_CONFIG,  0x40u) != 0) return 0;
-    if (ctx->ops->i2c_write(ctx->ops->ctx, Z8_ICM_REG_SIGNAL_RESET, 0x02u) != 0) return 0;
-    if (ctx->ops->i2c_write(ctx->ops->ctx, Z8_ICM_REG_PWR_MGMT0,    pwr)   != 0) return 0;
+    if (ops->i2c_write(ops->ctx, Z8_ICM_REG_GYRO_CONFIG0, 0x47u) != 0) return 0;
+    if (ops->i2c_write(ops->ctx, Z8_ICM_REG_FIFO_CONFIG1, 0x02u) != 0) return 0;
+    if (ops->i2c_write(ops->ctx, Z8_ICM_REG_FIFO_CONFIG,  0x40u) != 0) return 0;
+    if (ops->i2c_write(ops->ctx, Z8_ICM_REG_SIGNAL_RESET, 0x02u) != 0) return 0;
+    if (ops->i2c_write(ops->ctx, Z8_ICM_REG_PWR_MGMT0,    pwr)   != 0) return 0;
     ctx->ols.last_sample_q8 = 0u;
+    return 1;
+}
+
+static int icm_restore_stock(Z8GfStreamCtx *ctx)
+{
+    const Z8GfPlatformOps *ops = ctx->ops;
+    if (ops->i2c_write(ops->ctx, Z8_ICM_REG_PWR_MGMT0,    ctx->stock_pwr)   != 0) return 0;
+    if (ops->i2c_write(ops->ctx, Z8_ICM_REG_FIFO_CONFIG,  ctx->stock_fifo)  != 0) return 0;
+    if (ops->i2c_write(ops->ctx, Z8_ICM_REG_FIFO_CONFIG1, ctx->stock_fifo1) != 0) return 0;
+    if (ops->i2c_write(ops->ctx, Z8_ICM_REG_GYRO_CONFIG0, ctx->stock_gyro)  != 0) return 0;
+    if (ops->i2c_write(ops->ctx, Z8_ICM_REG_SIGNAL_RESET, 0x02u) != 0) return 0;
     return 1;
 }
 
@@ -829,64 +714,43 @@ static void icm_drain_fifo(Z8GfStreamCtx *ctx)
 
 void z8_gf_on_imu_tick(Z8GfStreamCtx *ctx, const int16_t stock_accel[3])
 {
-    uint32_t flags;
     uint64_t now;
-    if (!ctx || ctx->magic != Z8_GF_STATE_MAGIC || !ctx->ops) return;
+    if (!ctx || __atomic_load_n(&ctx->magic, __ATOMIC_ACQUIRE) != Z8_GF_STATE_MAGIC) return;
+
+    if (!gf_enter(ctx)) {
+        /* Switched off: give the sensor back. If the bus fails, try again at the next call. */
+        if (ctx->icm_armed && icm_restore_stock(ctx)) {
+            ctx->icm_armed        = 0u;
+            ctx->backoff_until_us = 0u;
+            ctx->ops->set_imu_period_ms(ctx->ops->ctx, 50u);
+        }
+        return;
+    }
 
     if (stock_accel) {
         ctx->last_accel[0] = stock_accel[0];
         ctx->last_accel[1] = stock_accel[1];
         ctx->last_accel[2] = stock_accel[2];
     }
-
-    flags = __atomic_load_n(&ctx->config_flags, __ATOMIC_ACQUIRE);
-    if ((flags & Z8_GF_FLAG_ENABLE) == 0u) {
-        if (ctx->icm_armed) {
-            ctx->icm_armed = 0u;
-            __atomic_fetch_and(&ctx->status_flags, ~Z8_GF_STAT_ICM_ARMED, __ATOMIC_RELEASE);
-            if (ctx->ops->set_imu_period_ms) ctx->ops->set_imu_period_ms(ctx->ops->ctx, 50u);
-        }
-        return;
-    }
-
-    if (!gf_ensure_buffers(ctx)) return;
     now = ctx->ops->now_us(ctx->ops->ctx);
 
-    if (!ctx->icm_armed) {
-        if (ctx->backoff_until_us != 0u && now < ctx->backoff_until_us) return;
-        if (icm_program_200hz_fifo(ctx)) {
-            ctx->icm_armed = 1u;
-            ctx->setup_check_tick = 0u;
-            __atomic_fetch_or(&ctx->status_flags, Z8_GF_STAT_ICM_ARMED, __ATOMIC_RELEASE);
-            if (ctx->ops->set_imu_period_ms) ctx->ops->set_imu_period_ms(ctx->ops->ctx, 10u);
-        } else {
-            ctx->backoff_until_us = now + GF_I2C_BACKOFF_US;
-            return;
-        }
-    }
-
-    /* Keep stock IMU polling task at 10 ms period while armed */
-    if (ctx->ops->set_imu_period_ms) ctx->ops->set_imu_period_ms(ctx->ops->ctx, 10u);
-
     if (ctx->backoff_until_us == 0u || now >= ctx->backoff_until_us) {
-        ctx->setup_check_tick++;
-        if (ctx->setup_check_tick >= GF_SETUP_CHECK_TICKS) {
+        if (!ctx->icm_armed) {
+            /* Even a failed attempt may have changed a register. */
+            int ok = icm_program_200hz_fifo(ctx);
+            ctx->icm_armed        = ctx->stock_saved;
+            ctx->setup_check_tick = ok ? 0u : GF_SETUP_CHECK_TICKS;
+            ctx->backoff_until_us = ok ? 0u : now + GF_I2C_BACKOFF_US;
+            if (ok) icm_drain_fifo(ctx);
+        } else if (++ctx->setup_check_tick < GF_SETUP_CHECK_TICKS) {
+            icm_drain_fifo(ctx);
+        } else {
             ctx->setup_check_tick = 0u;
-            if (!icm_verify_setup(ctx)) goto drain_gy;
-        }
-        icm_drain_fifo(ctx);
-    }
-
-drain_gy:
-    /* In async-writer mode, IMU task does ZERO card VFS I/O (handled solely by
-     * CPU2 background worker calling z8_gf_stream_service()). */
-    if ((flags & Z8_GF_FLAG_ASYNC_WRITER) != 0u) return;
-
-    if (__atomic_load_n(&ctx->rec_active, __ATOMIC_ACQUIRE)) {
-        if (__atomic_exchange_n(&ctx->io_lock, 1u, __ATOMIC_ACQUIRE) == 0u) {
-            if (ctx->gy_fd < 0) (void)gf_try_open_gy_for_clip(ctx);
-            if (ctx->gy_fd >= 0) gf_drain_rings_to_gy(ctx);
-            __atomic_store_n(&ctx->io_lock, 0u, __ATOMIC_RELEASE);
+            if (icm_verify_setup(ctx)) icm_drain_fifo(ctx);
         }
     }
+
+    /* The stock task reads the sensor every 50 ms. The FIFO needs it every 10 ms. */
+    if (ctx->icm_armed) ctx->ops->set_imu_period_ms(ctx->ops->ctx, 10u);
+    gf_leave(ctx);
 }

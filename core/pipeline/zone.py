@@ -41,7 +41,9 @@ CFLAGS = [
     '-mcmodel=large', '-fno-pic', '-fno-common',
     '-fno-stack-protector', '-fno-unwind-tables', '-fno-asynchronous-unwind-tables',
     '-ffunction-sections', '-fdata-sections', '-mgeneral-regs-only', '-mstrict-align',
-    '-moutline', '-mno-outline-atomics', '-Wall', '-Wextra', '-Werror',
+    # The alias check reads the instructions in order. It cannot follow an address that is put together
+    # in an outlined function.
+    '-mno-outline', '-mno-outline-atomics', '-Wall', '-Wextra', '-Werror',
 ]
 
 

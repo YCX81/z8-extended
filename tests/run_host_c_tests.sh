@@ -780,5 +780,14 @@ echo "Host ASan+UBSan: modules/video-dual-card policy, mirror engine and setting
   -o "$TMPDIR_TESTS/test_video_dual_host"
 "$TMPDIR_TESTS/test_video_dual_host"
 
+echo "Host ASan+UBSan and TSan: modules/gyroflow capture, jobs, power loss, queue and switch (test_gyroflow_host.c)"
+for SAN in address,undefined thread; do
+  "$CC" -std=c11 -O1 -g -pthread -fsanitize="$SAN" -fno-sanitize-recover=all -Wall -Wextra -Werror \
+    -DZ8_GF_HOST_TEST -I"$ROOT/modules/gyroflow/include" \
+    "$ROOT/modules/gyroflow/tests/test_gyroflow_host.c" "$ROOT"/modules/gyroflow/el1/z8_gyro_{ols,ibis,stream,embed,jobs}.c \
+    -lm -o "$TMPDIR_TESTS/test_gyroflow_host"
+  "$TMPDIR_TESTS/test_gyroflow_host"
+done
+
 SUITES="$(grep -oE 'test_[a-z0-9_]+\.c"' "${BASH_SOURCE[0]}" | sort -u | wc -l | tr -d ' ')"
 echo "ALL $SUITES HOST C11 ASAN+UBSAN+TSAN TEST SUITES AND THE XM6 BRIDGE TESTS PASSED!"

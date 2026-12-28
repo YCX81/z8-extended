@@ -1,11 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Pure-EL1 AArch64 Hook Trampolines for Official Nikon Z8 C 3.11.
  *
- * Designed for NAND-relocatable placement: all C targets are reached via
- * relocatable `bl`, and all stock ROM continuations use absolute 64-bit
- * register jumps (`movz/movk + br x16`) so the trampolines work from ANY
- * virtual address (ROM bank or NAND-loaded high DRAM/RAM code region)
- * without 128 MiB PC-relative branch range limits!
+ * The stock code is reached with absolute jumps (`movz/movk + br x16`), so the linker
+ * may place the module anywhere.
  *
  * Strict EL1 discipline:
  *   - Zero FP/NEON register access (all C callees compiled -mgeneral-regs-only)

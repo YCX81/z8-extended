@@ -51,7 +51,7 @@ typedef struct Z8GfPlatformOps {
     /* Memory allocator: MUST allocate from 11 MiB General pool (pool=0) on Z8,
      * never from the 4 MiB Heap pool (pool=1) to prevent CAPSVC OOM crashes. */
     void *(*alloc_general)(void *ctx, uint32_t size);
-    void  (*free_general)(void *ctx, void *ptr); /* optional (may be NULL on RTOS) */
+    void  (*free_general)(void *ctx, void *ptr);
 
     /* ICM-42605 I2C access (direct via C3.11 0x40CA5C90/E50/D78 on EL1) */
     int (*i2c_read)(void *ctx, uint8_t reg, uint8_t *buf, uint32_t len);
@@ -63,13 +63,16 @@ typedef struct Z8GfPlatformOps {
     int     (*vfs_read)(void *ctx, int32_t fd, void *buf, uint32_t len, uint32_t *got);
     int     (*vfs_write)(void *ctx, int32_t fd, const void *buf, uint32_t len, uint32_t *written);
     int     (*vfs_seek64)(void *ctx, int32_t fd, int64_t off, uint32_t whence, uint64_t *new_pos);
-    int     (*vfs_remove)(void *ctx, const char *path);
 
     /* Live camera metadata probes */
     void (*read_focal_ratio)(void *ctx, uint16_t *num_out, uint16_t *den_out);
     int  (*read_clip_path)(void *ctx, char *buf, uint32_t cap);
     uint32_t (*read_rec_flags)(void *ctx);
     void (*set_imu_period_ms)(void *ctx, uint32_t period_ms);
+
+    /* The list of unfinished clips on the active card, 128 bytes */
+    int (*list_read)(void *ctx, uint8_t list[128]);
+    int (*list_write)(void *ctx, const uint8_t list[128]);
 } Z8GfPlatformOps;
 
 /* Default bare-metal EL1 platform ops (implemented in z8_gyro_platform_el1.c) */

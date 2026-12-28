@@ -3,7 +3,7 @@
 """PC companion CLI for Nikon Z8 Pure-EL1 Gyroflow Telemetry & IBIS Synergy.
 
 Commands:
-  inspect <clip.~GY>          Summarize type 1 (IMU), type 2 (Meta), type 3 (IBIS Hall)
+  inspect <clip.~GY>          Summarize type 1 (IMU), type 2 (Meta), type 3 (IBIS Hall), type 4 (clip)
   verify-mov <clip.MOV>       Parse ISOBMFF boxes & decode 512 B GyroflowProtobuf frames
   gcsv <clip.~GY> -o out.gcsv Export Gyroflow v1.3 .gcsv (optional Phase 2 IBIS synergy)
   embed <MOV> <~GY> -o out    Offline MOV tail embedder (Phase 1 & Phase 2 IBIS synergy)
@@ -22,6 +22,7 @@ GY_REC_BYTES = 32
 GY_TYPE_IMU = 1
 GY_TYPE_META = 2
 GY_TYPE_IBIS = 3
+GY_TYPE_CLIP = 4
 
 # Calibrated constants matching EL1 z8_gyro_embed.c & z8_gyro_ibis.c
 GYRO_DEG_PER_LSB = 65535998.0 / (2.0 ** 32)       # 0.0152587886 deg/s per LSB
@@ -37,6 +38,7 @@ def parse_gy_file(path: Path) -> dict:
     imu: list[dict] = []
     meta: list[dict] = []
     ibis: list[dict] = []
+    clip: dict | None = None
 
     for i in range(n):
         off = i * GY_REC_BYTES
@@ -66,8 +68,11 @@ def parse_gy_file(path: Path) -> dict:
                 'sub_idx': sub, 'dt_ms': dt_ms,
                 'bvr_gyro': (bg0, bg1, bg2),
             })
+        elif rtype == GY_TYPE_CLIP:
+            _, mseq, ts, flags = struct.unpack_from('<IIQI', raw, off)
+            clip = {'open_mseq': mseq, 'open_us': ts, 'config_flags': flags}
 
-    return {'imu': imu, 'meta': meta, 'ibis': ibis, 'bytes': len(raw)}
+    return {'imu': imu, 'meta': meta, 'ibis': ibis, 'clip': clip, 'bytes': len(raw)}
 
 
 def estimate_bias(imu: list[dict]) -> tuple[int, int, int]:
@@ -421,6 +426,7 @@ def cmd_inspect(args: argparse.Namespace) -> int:
         'ibis_rate_hz': round(ibis_rate, 2),
         'ibis_bvr_active': bvr_on,
         'ibis_lvr_active': lvr_on,
+        'clip': gy['clip'],
     }
     print(json.dumps(out, indent=2))
     return 0
@@ -771,6 +777,8 @@ def embed_mov_offline(
             uniq_meta.append(m)
 
     # Anchor frame 0 (matches EL1 open_mseq + 3 rule)
+    if open_mseq == 0 and gy['clip']:
+        open_mseq = gy['clip']['open_mseq']
     anchor_idx = 0
     if open_mseq > 0:
         target = open_mseq + 3
@@ -973,7 +981,7 @@ def main(argv: list[str] | None = None) -> int:
     p_emb.add_argument('--ibis-phase-us', type=int, default=0)
     p_emb.add_argument('--ibis-signs', default='1,1,1')
     p_emb.add_argument('--allow-lvr', action='store_true')
-    p_emb.add_argument('--open-mseq', type=int, default=0)
+    p_emb.add_argument('--open-mseq', type=int, default=0, help='Default: from the ~GY file')
     p_emb.set_defaults(func=cmd_embed)
 
     p_cal = sub.add_parser('calibrate-ibis', help='Solve IBIS Hall scale/signs/phase from ~GY')

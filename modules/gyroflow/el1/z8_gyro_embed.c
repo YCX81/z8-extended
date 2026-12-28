@@ -1,19 +1,21 @@
 /* SPDX-License-Identifier: GPL-3.0-only
- * Pure-EL1 Synchronous Post-Record MOV Embedder & N-RAW .gcsv Sidecar Exporter.
+ * Adds the data of a ~GY file to its movie, or writes a .gcsv file for N-RAW, in
+ * small steps. See z8_gyro_embed.h.
  *
- * Pure integer arithmetic (-mgeneral-regs-only safe, zero FP/NEON instructions).
- * Allocates working buffers exclusively from the 11 MiB General pool (pool=0).
+ * Integer arithmetic only: EL1 code must not touch the FP registers.
  */
 #include "z8_gyro_embed.h"
 #include "z8_gyro_ibis.h"
 #include <stddef.h>
 
 #define EMB_IO_BUF_CAP          24576u /* 24 KiB write staging buffer         */
+#define EMB_IO_CHUNK            4096u  /* One write                           */
 #define EMB_GY_READ_RECS        128u   /* 128 x 32 B = 4 KiB ~GY read chunk   */
 #define EMB_IMU_WIN_CAP         512u   /* Sliding IMU window for frame pack   */
 #define EMB_META_Q_CAP          256u   /* Sliding VrCtx meta queue            */
 #define EMB_PRE_BIAS_CAP        1024u  /* Pre-roll samples for quiet bias est */
-#define EMB_NCTG_SCAN_MAX       16384u /* Prefix scan window for front moov   */
+#define EMB_MOOV_BYTES          498u   /* Second moov, always the same size   */
+#define EMB_LINE_MAX            128u   /* One line of a .gcsv file            */
 
 /* ============================================================================
  * Minimal libc-free helpers (safe in freestanding AArch64 EL1)
@@ -490,6 +492,11 @@ static int box_contains_gyroflow_tag(const uint8_t *b, uint32_t len)
     return 0;
 }
 
+static uint64_t mdat_bytes(const Z8GfMovInfo *mov)
+{
+    return 16u + (uint64_t)mov->nframes * Z8_GF_PROTO_SAMPLE_BYTES;
+}
+
 int z8_gf_parse_mov_info(const Z8GfPlatformOps *ops,
                          const char *mov_path,
                          Z8GfMovInfo *info_out)
@@ -500,6 +507,7 @@ int z8_gf_parse_mov_info(const Z8GfPlatformOps *ops,
     uint8_t *buf;
     const uint32_t buf_cap = 4096u;
     uint32_t moov_count = 0u;
+    uint64_t free_at = 0u, free_value = 0u;   /* The last box, if it is one of mine */
 
     if (!ops || !mov_path || !info_out) return Z8_GF_ERR_BAD_ARG;
     emb_memset(info_out, 0u, (uint32_t)sizeof(*info_out));
@@ -514,7 +522,8 @@ int z8_gf_parse_mov_info(const Z8GfPlatformOps *ops,
         ops->vfs_close(ops->ctx, fd);
         return Z8_GF_ERR_MOV_SEEK;
     }
-    info_out->orig_end = fsize;
+    info_out->file_size = fsize;
+    info_out->orig_end  = fsize;
 
     buf = (uint8_t *)ops->alloc_general(ops->ctx, buf_cap);
     if (!buf) {
@@ -536,6 +545,11 @@ int z8_gf_parse_mov_info(const Z8GfPlatformOps *ops,
             break;
         }
         bsz = (uint64_t)rd_be32(hdr16);
+        free_at = 0u;
+        if (bsz <= 1u && emb_same4(hdr16 + 4u, "free")) {
+            free_at    = pos;
+            free_value = (got == 16u) ? rd_be64(hdr16 + 8u) : 0u;
+        }
         if (bsz == 1u) {
             if (got < 16u) break;
             bsz  = rd_be64(hdr16 + 8u);
@@ -543,7 +557,7 @@ int z8_gf_parse_mov_info(const Z8GfPlatformOps *ops,
         } else if (bsz == 0u) {
             bsz = fsize - pos;
         }
-        if (bsz < (uint64_t)hlen || pos + bsz > fsize) break;
+        if (bsz < (uint64_t)hlen || bsz > fsize - pos) break;
 
         if (emb_same4(hdr16 + 4u, "moov")) {
             uint64_t moov_pay = pos + (uint64_t)hlen;
@@ -620,6 +634,16 @@ int z8_gf_parse_mov_info(const Z8GfPlatformOps *ops,
     if (info_out->nframes == 0u || info_out->t_us == 0u || info_out->vw == 0u) {
         return Z8_GF_ERR_MOV_PARSE;
     }
+    /* What an interrupted or failed job left behind the movie is written again. */
+    if (pos == fsize && free_at != 0u &&
+        (free_value == mdat_bytes(info_out) || free_value == fsize - free_at || fsize - free_at < 16u)) {
+        info_out->orig_end = free_at;
+    } else if (pos < fsize && fsize - pos < 8u) {
+        info_out->orig_end = pos;
+    } else if (pos != fsize) {
+        return Z8_GF_ERR_MOV_PARSE;   /* Not closed by the camera */
+    }
+    if (fsize - info_out->orig_end > mdat_bytes(info_out) + EMB_MOOV_BYTES) return Z8_GF_ERR_MOV_PARSE;
     return Z8_GF_OK;
 }
 
@@ -785,54 +809,8 @@ static void estimate_gyro_bias(const Z8GyImuRecord *recs, uint32_t n, int32_t bi
 }
 
 /* ============================================================================
- * Buffered Tail Writer + 64-bit `free` Box Failure Rollback + 2nd `moov`
+ * 2nd `moov`
  * ============================================================================ */
-typedef struct {
-    const Z8GfPlatformOps *ops;
-    int32_t  fd;
-    uint8_t *buf;
-    uint32_t used;
-    uint64_t bytes_written;
-    int      err;
-} TailWriter;
-
-static int tw_flush(TailWriter *tw)
-{
-    uint32_t off = 0u;
-    if (tw->err != 0) return tw->err;
-    while (off < tw->used) {
-        uint32_t chunk = tw->used - off;
-        uint32_t done = 0u;
-        if (chunk > 4096u) chunk = 4096u;
-        if (tw->ops->vfs_write(tw->ops->ctx, tw->fd, tw->buf + off, chunk, &done) != 0 ||
-            done != chunk) {
-            tw->err = Z8_GF_ERR_MOV_WRITE;
-            return tw->err;
-        }
-        off += done;
-        tw->bytes_written += done;
-    }
-    tw->used = 0u;
-    return Z8_GF_OK;
-}
-
-static int tw_write(TailWriter *tw, const void *data, uint32_t len)
-{
-    const uint8_t *p = (const uint8_t *)data;
-    while (len > 0u) {
-        uint32_t avail = EMB_IO_BUF_CAP - tw->used;
-        uint32_t take  = (len < avail) ? len : avail;
-        emb_memcpy(tw->buf + tw->used, p, take);
-        tw->used += take;
-        p += take;
-        len -= take;
-        if (tw->used >= EMB_IO_BUF_CAP) {
-            if (tw_flush(tw) != Z8_GF_OK) return tw->err;
-        }
-    }
-    return Z8_GF_OK;
-}
-
 /* Build canonical 2nd `moov` box containing a single `gpmd` GyroflowTelemetry track. */
 static uint32_t build_second_moov(uint8_t *out, uint32_t cap,
                                   const Z8GfMovInfo *mov,
@@ -985,24 +963,6 @@ static uint32_t build_second_moov(uint8_t *out, uint32_t cap,
     return sz_moov;
 }
 
-/* ============================================================================
- * Failure Rollback: Overwrite Partial Trailer as 64-bit `free` Box + Write .z8a
- * ============================================================================ */
-static void rollback_mov_tail(const Z8GfPlatformOps *ops, int32_t fd,
-                              uint64_t orig_end, uint64_t written)
-{
-    uint8_t free16[16];
-    uint64_t pos = 0u;
-    uint32_t done = 0u;
-    if (fd < 0 || written < 16u) return;
-    wr_be32(free16 + 0u, 1u);
-    emb_memcpy(free16 + 4u, "free", 4u);
-    wr_be64(free16 + 8u, written);
-    if (ops->vfs_seek64(ops->ctx, fd, (int64_t)orig_end, Z8_GF_SEEK_SET, &pos) == 0) {
-        (void)ops->vfs_write(ops->ctx, fd, free16, 16u, &done);
-    }
-}
-
 static void write_diag_z8a(const Z8GfPlatformOps *ops, const char *clip_base,
                            const Z8GfEmbedResult *res, uint64_t open_us, uint32_t open_mseq)
 {
@@ -1027,267 +987,6 @@ static void write_diag_z8a(const Z8GfPlatformOps *ops, const char *clip_base,
         (void)ops->vfs_write(ops->ctx, fd, &diag, (uint32_t)sizeof(diag), &done);
         ops->vfs_close(ops->ctx, fd);
     }
-}
-
-/* ============================================================================
- * Two-Pass ~GY Anchor + Bias Discovery
- * ============================================================================ */
-typedef struct {
-    uint32_t anchor_ord;       /* 1-based unique-meta ordinal for frame 0 */
-    uint64_t raw_best_ts;      /* VrCtx frame_ts_us of frame 0            */
-    uint32_t exp_h0_us;        /* Pre-fill exposure for k-2 rule          */
-    uint32_t exp_h1_us;        /* Pre-fill exposure for k-1 rule          */
-    uint32_t anchor_by_mseq;   /* 1 if anchored via open_mseq + 3         */
-    uint32_t imu_total;
-    uint32_t meta_total;
-    uint32_t ibis_total;
-    uint32_t ibis_active_cnt;
-    uint32_t lvr_active_cnt;
-    int32_t  bias_raw[3];
-} GyScanInfo;
-
-static int scan_gy_pass1(const Z8GfPlatformOps *ops,
-                         const char *gy_path,
-                         uint64_t open_us,
-                         uint32_t open_mseq,
-                         uint32_t t_us,
-                         GyScanInfo *out)
-{
-    int32_t fd;
-    uint8_t *rbuf;
-    Z8GyImuRecord *pre_imu;
-    uint32_t pre_imu_n = 0u;
-    uint64_t prev_meta_ts = 0u;
-    uint32_t ord = 0u;
-    uint32_t prev_e0 = 0u, prev_e1 = 0u;
-
-    uint32_t best_mseq_ord = 0u;
-    uint64_t best_mseq_ts = 0u;
-    uint32_t best_mseq_eh0 = 0u, best_mseq_eh1 = 0u;
-
-    uint32_t best_time_ord = 0u;
-    uint64_t best_time_ts = 0u;
-    uint64_t best_time_dist = UINT64_MAX;
-    uint32_t best_time_eh0 = 0u, best_time_eh1 = 0u;
-
-    uint32_t target_mseq = open_mseq + 3u;
-    uint64_t target_ts   = open_us + 60000u;
-
-    emb_memset(out, 0u, (uint32_t)sizeof(*out));
-
-    fd = ops->vfs_open(ops->ctx, gy_path, Z8_GF_VFS_O_RDONLY);
-    if (fd < 0) return Z8_GF_ERR_GY_OPEN;
-
-    rbuf    = (uint8_t *)ops->alloc_general(ops->ctx, EMB_GY_READ_RECS * Z8_GY_REC_BYTES);
-    pre_imu = (Z8GyImuRecord *)ops->alloc_general(ops->ctx, EMB_PRE_BIAS_CAP * (uint32_t)sizeof(Z8GyImuRecord));
-    if (!rbuf || !pre_imu) {
-        if (ops->free_general && rbuf)    ops->free_general(ops->ctx, rbuf);
-        if (ops->free_general && pre_imu) ops->free_general(ops->ctx, pre_imu);
-        ops->vfs_close(ops->ctx, fd);
-        return Z8_GF_ERR_ALLOC;
-    }
-
-    for (;;) {
-        uint32_t got = 0u, off = 0u;
-        if (ops->vfs_read(ops->ctx, fd, rbuf, EMB_GY_READ_RECS * Z8_GY_REC_BYTES, &got) != 0) {
-            if (ops->free_general) {
-                ops->free_general(ops->ctx, pre_imu);
-                ops->free_general(ops->ctx, rbuf);
-            }
-            ops->vfs_close(ops->ctx, fd);
-            return Z8_GF_ERR_GY_READ;
-        }
-        if (got < Z8_GY_REC_BYTES) break;
-
-        while (off + Z8_GY_REC_BYTES <= got) {
-            uint32_t rtype = rd_le32(rbuf + off);
-            if (rtype == Z8_GY_TYPE_IMU_SAMPLE) {
-                out->imu_total++;
-                if (pre_imu_n < EMB_PRE_BIAS_CAP) {
-                    emb_memcpy(&pre_imu[pre_imu_n++], rbuf + off, Z8_GY_REC_BYTES);
-                }
-            } else if (rtype == Z8_GY_TYPE_FRAME_META) {
-                Z8GyMetaRecord m;
-                emb_memcpy(&m, rbuf + off, Z8_GY_REC_BYTES);
-                if (m.frame_ts_us != 0u && m.frame_ts_us != prev_meta_ts) {
-                    uint32_t cur_e = exp_from_raw(m.exp_base, m.exp_tv);
-                    ord++;
-                    out->meta_total++;
-                    prev_meta_ts = m.frame_ts_us;
-
-                    /* Rule 1 (preferred): first unique meta with mseq >= open_mseq + 3 within [-T, +1s] */
-                    if (best_mseq_ord == 0u && open_mseq > 0u && m.mseq >= target_mseq) {
-                        uint64_t lo = (open_us > (uint64_t)t_us) ? (open_us - (uint64_t)t_us) : 0u;
-                        uint64_t hi = open_us + 1000000u;
-                        if (m.frame_ts_us >= lo && m.frame_ts_us <= hi) {
-                            best_mseq_ord = ord;
-                            best_mseq_ts  = m.frame_ts_us;
-                            best_mseq_eh0 = prev_e0;
-                            best_mseq_eh1 = prev_e1;
-                        }
-                    }
-
-                    /* Rule 2 (fallback): nearest meta within T/2 of open_us + 60 ms */
-                    if (open_us > 0u) {
-                        uint64_t dist = (m.frame_ts_us >= target_ts)
-                                            ? (m.frame_ts_us - target_ts)
-                                            : (target_ts - m.frame_ts_us);
-                        if (dist <= (uint64_t)(t_us >> 1) && dist < best_time_dist) {
-                            best_time_dist = dist;
-                            best_time_ord  = ord;
-                            best_time_ts   = m.frame_ts_us;
-                            best_time_eh0  = prev_e0;
-                            best_time_eh1  = prev_e1;
-                        }
-                    }
-
-                    prev_e0 = prev_e1;
-                    prev_e1 = cur_e;
-                }
-            } else if (rtype == Z8_GY_TYPE_IBIS_HALL) {
-                Z8GyIbisRecord b;
-                emb_memcpy(&b, rbuf + off, Z8_GY_REC_BYTES);
-                out->ibis_total++;
-                if (b.bvr_active) out->ibis_active_cnt++;
-                if (b.lvr_active) out->lvr_active_cnt++;
-            }
-            off += Z8_GY_REC_BYTES;
-        }
-    }
-
-    estimate_gyro_bias(pre_imu, pre_imu_n, out->bias_raw);
-
-    if (ops->free_general) {
-        ops->free_general(ops->ctx, pre_imu);
-        ops->free_general(ops->ctx, rbuf);
-    }
-    ops->vfs_close(ops->ctx, fd);
-
-    if (out->imu_total < 16u || out->meta_total == 0u) return Z8_GF_ERR_GY_SHORT;
-
-    if (best_mseq_ord != 0u) {
-        out->anchor_ord     = best_mseq_ord;
-        out->raw_best_ts    = best_mseq_ts;
-        out->exp_h0_us      = best_mseq_eh0;
-        out->exp_h1_us      = best_mseq_eh1;
-        out->anchor_by_mseq = 1u;
-    } else if (best_time_ord != 0u) {
-        out->anchor_ord     = best_time_ord;
-        out->raw_best_ts    = best_time_ts;
-        out->exp_h0_us      = best_time_eh0;
-        out->exp_h1_us      = best_time_eh1;
-        out->anchor_by_mseq = 0u;
-    } else {
-        return Z8_GF_ERR_GY_NO_ANCHOR;
-    }
-
-    return Z8_GF_OK;
-}
-
-/* ============================================================================
- * Pass 2 Streaming Feeder (feeds IMU window, Meta queue, and IBIS window)
- * ============================================================================ */
-typedef struct {
-    const Z8GfPlatformOps *ops;
-    int32_t        fd;
-    uint8_t       *rbuf;
-    uint32_t       rbuf_len;
-    uint32_t       rbuf_off;
-    int            eof;
-
-    uint32_t       anchor_ord;
-    uint64_t       imu_min_ts;
-    uint64_t       prev_meta_ts;
-    uint32_t       meta_ord;
-
-    /* IMU sliding ring */
-    Z8GyImuRecord *imu_q;
-    uint32_t       imu_head;
-    uint32_t       imu_count;
-
-    /* Meta FIFO ring */
-    Z8GyMetaRecord *meta_q;
-    uint32_t       meta_head;
-    uint32_t       meta_count;
-
-    /* Phase 2 IBIS Hall sliding window */
-    Z8GfIbisWindow *ibis_win;
-} GyFeeder;
-
-static int feeder_pump(GyFeeder *f, uint64_t need_imu_until_ts, uint32_t need_metas)
-{
-    uint64_t need_ibis_until_ts = need_imu_until_ts + 20000u;
-
-    while (!f->eof) {
-        uint64_t last_imu_ts = 0u;
-        uint64_t last_ibis_ts = 0u;
-        int have_imu, have_meta, have_ibis;
-
-        if (f->imu_count > 0u) {
-            last_imu_ts = f->imu_q[(f->imu_head + f->imu_count - 1u) & (EMB_IMU_WIN_CAP - 1u)].ts_us;
-        }
-        if (f->ibis_win && f->ibis_win->count > 0u) {
-            uint32_t last_idx = (f->ibis_win->head + f->ibis_win->count - 1u) & (Z8_GF_IBIS_WIN_CAP - 1u);
-            last_ibis_ts = f->ibis_win->pts[last_idx].ts_us;
-        }
-
-        have_imu  = (last_imu_ts >= need_imu_until_ts) || (f->imu_count >= EMB_IMU_WIN_CAP - 1u);
-        have_meta = (!f->meta_q) || (f->meta_count >= need_metas) || (f->meta_count >= EMB_META_Q_CAP - 1u);
-        have_ibis = (!f->ibis_win) || (last_ibis_ts >= need_ibis_until_ts) ||
-                    (f->ibis_win->count >= Z8_GF_IBIS_WIN_CAP - 1u);
-
-        if (have_meta && (f->imu_count >= EMB_IMU_WIN_CAP - 1u ||
-                          (have_imu && (!f->ibis_win || f->ibis_win->count == 0u || have_ibis)))) {
-            break;
-        }
-
-        if (f->rbuf_off + Z8_GY_REC_BYTES > f->rbuf_len) {
-            uint32_t got = 0u;
-            if (f->ops->vfs_read(f->ops->ctx, f->fd, f->rbuf,
-                                 EMB_GY_READ_RECS * Z8_GY_REC_BYTES, &got) != 0) {
-                return Z8_GF_ERR_GY_READ;
-            }
-            if (got < Z8_GY_REC_BYTES) {
-                f->eof = 1;
-                break;
-            }
-            f->rbuf_len = got;
-            f->rbuf_off = 0u;
-        }
-
-        {
-            const uint8_t *rp = f->rbuf + f->rbuf_off;
-            uint32_t rtype = rd_le32(rp);
-            f->rbuf_off += Z8_GY_REC_BYTES;
-
-            if (rtype == Z8_GY_TYPE_IMU_SAMPLE) {
-                Z8GyImuRecord r;
-                emb_memcpy(&r, rp, Z8_GY_REC_BYTES);
-                if (r.ts_us >= f->imu_min_ts && f->imu_count < EMB_IMU_WIN_CAP) {
-                    uint32_t slot = (f->imu_head + f->imu_count) & (EMB_IMU_WIN_CAP - 1u);
-                    f->imu_q[slot] = r;
-                    f->imu_count++;
-                }
-            } else if (rtype == Z8_GY_TYPE_FRAME_META) {
-                Z8GyMetaRecord m;
-                emb_memcpy(&m, rp, Z8_GY_REC_BYTES);
-                if (m.frame_ts_us != 0u && m.frame_ts_us != f->prev_meta_ts) {
-                    f->prev_meta_ts = m.frame_ts_us;
-                    f->meta_ord++;
-                    if (f->meta_q && f->meta_ord >= f->anchor_ord && f->meta_count < EMB_META_Q_CAP) {
-                        uint32_t slot = (f->meta_head + f->meta_count) & (EMB_META_Q_CAP - 1u);
-                        f->meta_q[slot] = m;
-                        f->meta_count++;
-                    }
-                }
-            } else if (rtype == Z8_GY_TYPE_IBIS_HALL && f->ibis_win) {
-                Z8GyIbisRecord b;
-                emb_memcpy(&b, rp, Z8_GY_REC_BYTES);
-                z8_gf_ibis_win_push(f->ibis_win, &b);
-            }
-        }
-    }
-    return Z8_GF_OK;
 }
 
 /* ============================================================================
@@ -1345,441 +1044,6 @@ static void compute_sample_imu_f32(const Z8GyImuRecord *rec,
 }
 
 /* ============================================================================
- * Public Synchronous MOV Embedder (Phase 1 + Phase 2)
- * ============================================================================ */
-int z8_gf_embed_mov_sync(const Z8GfPlatformOps *ops,
-                         const char *clip_base,
-                         const char *clip_ext,
-                         uint64_t open_us,
-                         uint32_t open_mseq,
-                         uint32_t config_flags,
-                         const Z8GyroIbisCalib *ibis_calib,
-                         Z8GfEmbedResult *res_out)
-{
-    Z8GfEmbedResult res;
-    Z8GfMovInfo mov;
-    GyScanInfo scan;
-    char mov_path[128], gy_path[128];
-    int32_t mov_fd = -1;
-    int rc;
-
-    GyFeeder feeder;
-    TailWriter tw;
-    uint8_t *tw_buf = (uint8_t *)0;
-    uint8_t *gy_rbuf = (uint8_t *)0;
-    Z8GyImuRecord *imu_q = (Z8GyImuRecord *)0;
-    Z8GyMetaRecord *meta_q = (Z8GyMetaRecord *)0;
-    Z8GfIbisWindow *ibis_win = (Z8GfIbisWindow *)0;
-
-    emb_memset(&res, 0u, (uint32_t)sizeof(res));
-    if (!ops || !clip_base || !clip_ext) {
-        res.err = Z8_GF_ERR_BAD_ARG;
-        if (res_out) emb_memcpy(res_out, &res, sizeof(res));
-        return res.err;
-    }
-
-    if (!emb_join_ext(clip_base, clip_ext, mov_path, (uint32_t)sizeof(mov_path)) ||
-        !emb_join_ext(clip_base, ".~GY",   gy_path,  (uint32_t)sizeof(gy_path))) {
-        res.err = Z8_GF_ERR_BAD_ARG;
-        if (res_out) emb_memcpy(res_out, &res, sizeof(res));
-        return res.err;
-    }
-
-    /* 1. Parse MOV front moov + NCTG */
-    rc = z8_gf_parse_mov_info(ops, mov_path, &mov);
-    if (rc != Z8_GF_OK) {
-        res.err = rc;
-        write_diag_z8a(ops, clip_base, &res, open_us, open_mseq);
-        if (res_out) emb_memcpy(res_out, &res, sizeof(res));
-        return rc;
-    }
-    res.nframes       = mov.nframes;
-    res.t_us          = mov.t_us;
-    res.orig_mov_size = mov.orig_end;
-    res.final_mov_size = mov.orig_end;
-
-    /* Anti-duplicate guard */
-    if (mov.already_embedded) {
-        res.err = Z8_GF_OK;
-        res.skipped_duplicate = 1u;
-        if (res_out) emb_memcpy(res_out, &res, sizeof(res));
-        return Z8_GF_OK;
-    }
-
-    /* 2. Pass 1: Scan ~GY for frame-0 anchor, quiet gyro bias, and IBIS presence */
-    rc = scan_gy_pass1(ops, gy_path, open_us, open_mseq, mov.t_us, &scan);
-    if (rc != Z8_GF_OK) {
-        res.err = rc;
-        write_diag_z8a(ops, clip_base, &res, open_us, open_mseq);
-        if (res_out) emb_memcpy(res_out, &res, sizeof(res));
-        return rc;
-    }
-    res.anchor_by_mseq = scan.anchor_by_mseq;
-    res.bias_raw[0]    = scan.bias_raw[0];
-    res.bias_raw[1]    = scan.bias_raw[1];
-    res.bias_raw[2]    = scan.bias_raw[2];
-    res.ibis_active    = (scan.ibis_active_cnt > 0u) ? 1u : 0u;
-
-    /* 3. Allocate General-pool working buffers (zero Heap pool usage!) */
-    tw_buf   = (uint8_t *)ops->alloc_general(ops->ctx, EMB_IO_BUF_CAP);
-    gy_rbuf  = (uint8_t *)ops->alloc_general(ops->ctx, EMB_GY_READ_RECS * Z8_GY_REC_BYTES);
-    imu_q    = (Z8GyImuRecord *)ops->alloc_general(ops->ctx, EMB_IMU_WIN_CAP * (uint32_t)sizeof(Z8GyImuRecord));
-    meta_q   = (Z8GyMetaRecord *)ops->alloc_general(ops->ctx, EMB_META_Q_CAP * (uint32_t)sizeof(Z8GyMetaRecord));
-    ibis_win = (Z8GfIbisWindow *)ops->alloc_general(ops->ctx, (uint32_t)sizeof(Z8GfIbisWindow));
-
-    if (!tw_buf || !gy_rbuf || !imu_q || !meta_q || !ibis_win) {
-        rc = Z8_GF_ERR_ALLOC;
-        goto cleanup;
-    }
-
-    emb_memset(&feeder, 0u, (uint32_t)sizeof(feeder));
-    feeder.ops        = ops;
-    feeder.fd         = ops->vfs_open(ops->ctx, gy_path, Z8_GF_VFS_O_RDONLY);
-    feeder.rbuf       = gy_rbuf;
-    feeder.anchor_ord = scan.anchor_ord;
-    feeder.imu_min_ts = (scan.raw_best_ts > 600000u) ? (scan.raw_best_ts - 600000u) : 0u;
-    feeder.imu_q      = imu_q;
-    feeder.meta_q     = meta_q;
-    feeder.ibis_win   = ibis_win;
-    z8_gf_ibis_win_init(ibis_win);
-
-    if (feeder.fd < 0) {
-        rc = Z8_GF_ERR_GY_OPEN;
-        goto cleanup;
-    }
-
-    /* 4. Open MOV for tail append at orig_end */
-    mov_fd = ops->vfs_open(ops->ctx, mov_path, Z8_GF_VFS_O_RDWR);
-    if (mov_fd < 0) {
-        rc = Z8_GF_ERR_MOV_OPEN;
-        goto cleanup;
-    }
-    {
-        uint64_t seek_pos = 0u;
-        if (ops->vfs_seek64(ops->ctx, mov_fd, (int64_t)mov.orig_end, Z8_GF_SEEK_SET, &seek_pos) != 0) {
-            rc = Z8_GF_ERR_MOV_SEEK;
-            goto cleanup;
-        }
-    }
-
-    tw.ops           = ops;
-    tw.fd            = mov_fd;
-    tw.buf           = tw_buf;
-    tw.used          = 0u;
-    tw.bytes_written = 0u;
-    tw.err           = Z8_GF_OK;
-
-    /* 5. Write 64-bit mdat header (16 B + nframes * 512 B) */
-    {
-        uint8_t mdat16[16];
-        uint64_t mdat_sz = 16ULL + (uint64_t)mov.nframes * (uint64_t)Z8_GF_PROTO_SAMPLE_BYTES;
-        wr_be32(mdat16 + 0u, 1u);
-        emb_memcpy(mdat16 + 4u, "mdat", 4u);
-        wr_be64(mdat16 + 8u, mdat_sz);
-        rc = tw_write(&tw, mdat16, 16u);
-        if (rc != Z8_GF_OK) goto cleanup;
-    }
-
-    /* 6. Per-frame GyroflowProtobuf assembly loop */
-    {
-        uint32_t k;
-        uint32_t exp_h0 = scan.exp_h0_us;
-        uint32_t exp_h1 = scan.exp_h1_us;
-        int exp_nctg_fb = 0;
-        int64_t samp_lo_next = 0;
-        int have_lo_next = 0;
-        int use_ibis  = ((config_flags & Z8_GF_FLAG_IBIS_SYNERGY) != 0u) && (scan.ibis_active_cnt > 0u);
-        int allow_lvr = ((config_flags & Z8_GF_FLAG_ALLOW_LVR) != 0u);
-
-        for (k = 0u; k < mov.nframes; ++k) {
-            Z8GyMetaRecord m;
-            uint32_t cur_e, eu, exp_us_k, r_us;
-            int64_t cap_k, start_k, end_k, lo_axis, hi_axis;
-            uint64_t hi_abs_ts;
-            uint32_t focal_k = mov.focal_mm_x1000;
-            uint8_t pkt512[Z8_GF_PROTO_SAMPLE_BYTES];
-            uint8_t hdr_pb[192];
-            uint32_t hlen = 0u;
-            uint8_t fmeta_buf[480];
-            uint32_t fmeta_budget;
-            uint8_t lens_buf[16];
-            PbBuf fmeta = { fmeta_buf, 0u, (uint32_t)sizeof(fmeta_buf), 0 };
-            PbBuf outer = { pkt512, 0u, Z8_GF_PROTO_SAMPLE_BYTES, 0 };
-
-            /* Pump at least 1 meta record to get frame k's VrCtx timestamp */
-            rc = feeder_pump(&feeder, scan.raw_best_ts + (uint64_t)(k + 1u) * (uint64_t)mov.t_us, 1u);
-            if (rc != Z8_GF_OK) goto cleanup;
-            if (feeder.meta_count == 0u) {
-                rc = Z8_GF_ERR_GY_FRAMES_EOF;
-                goto cleanup;
-            }
-            m = feeder.meta_q[feeder.meta_head];
-            feeder.meta_head = (feeder.meta_head + 1u) & (EMB_META_Q_CAP - 1u);
-            feeder.meta_count--;
-
-            /* Exposure k-2 lead rule + frame-0 NCTG 1/16 cross-check */
-            cur_e = exp_from_raw(m.exp_base, m.exp_tv);
-            eu = (exp_h0 != 0u) ? exp_h0 : cur_e;
-            exp_h0 = exp_h1;
-            exp_h1 = cur_e;
-
-            if (k == 0u && mov.exp_us > 0u) {
-                uint32_t diff = (eu > mov.exp_us) ? (eu - mov.exp_us) : (mov.exp_us - eu);
-                if (eu == 0u || diff > (mov.exp_us >> 4)) {
-                    exp_nctg_fb = 1;
-                    res.exp_nctg_fallback = 1u;
-                }
-            }
-            if (exp_nctg_fb && mov.exp_us > 0u) {
-                exp_us_k = mov.exp_us;
-            } else if (eu >= 1u && eu <= 30000000u) {
-                exp_us_k = eu;
-            } else {
-                exp_us_k = mov.exp_us;
-            }
-
-            /* Rolling-shutter readout span R */
-            r_us = (m.readout_us >= 2000u && m.readout_us <= 18000u)
-                       ? m.readout_us
-                       : fallback_readout_us(mov.t_us, mov.vw);
-            if (k == 0u) {
-                res.readout_us_f0 = r_us;
-                hlen = build_gyroflow_header_pb(hdr_pb, (uint32_t)sizeof(hdr_pb), &mov, r_us);
-                if (hlen == 0u) {
-                    rc = Z8_GF_ERR_PROTO_OVERFLOW;
-                    goto cleanup;
-                }
-            }
-            /* Exact fmeta cap guaranteeing >= 4 B spare for field-100 padding:
-             * outer = magic(18) + ver(2) + [hdr(hlen+3)] + fmeta_tag_len(3) + pad(>=4) */
-            {
-                uint32_t fixed_outer = 20u + (k == 0u ? (hlen + 3u) : 0u) + 3u + 4u;
-                fmeta_budget = (Z8_GF_PROTO_SAMPLE_BYTES > fixed_outer)
-                                   ? (Z8_GF_PROTO_SAMPLE_BYTES - fixed_outer)
-                                   : 0u;
-                if (fmeta_budget > (uint32_t)sizeof(fmeta_buf)) {
-                    fmeta_budget = (uint32_t)sizeof(fmeta_buf);
-                }
-                fmeta.cap = fmeta_budget;
-            }
-
-            /* Exposure center & readout [start_k, end_k] on relative axis */
-            cap_k   = (int64_t)m.frame_ts_us - (int64_t)scan.raw_best_ts -
-                      (int64_t)mov.t_us + (int64_t)Z8_GF_ANCHOR_C_US +
-                      (int64_t)(r_us >> 1) - (int64_t)(exp_us_k >> 1);
-            start_k = cap_k + (int64_t)(exp_us_k >> 1) - (int64_t)(r_us >> 1);
-            end_k   = start_k + (int64_t)r_us;
-
-            hi_axis = cap_k + (int64_t)(mov.t_us >> 1);
-            lo_axis = have_lo_next ? samp_lo_next : (cap_k - (int64_t)(mov.t_us >> 1));
-            hi_abs_ts = (hi_axis > 0)
-                            ? (scan.raw_best_ts + (uint64_t)hi_axis)
-                            : scan.raw_best_ts;
-
-            /* Ensure IMU & IBIS windows cover up to hi_abs_ts (+20 ms for IBIS diff) */
-            rc = feeder_pump(&feeder, hi_abs_ts, 0u);
-            if (rc != Z8_GF_OK) goto cleanup;
-
-            /* Find nearest live focal length sample in frame window */
-            {
-                uint32_t si;
-                uint64_t best_fdist = UINT64_MAX;
-                for (si = 0u; si < feeder.imu_count; ++si) {
-                    const Z8GyImuRecord *sr = &feeder.imu_q[(feeder.imu_head + si) & (EMB_IMU_WIN_CAP - 1u)];
-                    int64_t ts_ax = (int64_t)sr->ts_us - (int64_t)scan.raw_best_ts;
-                    if (ts_ax < lo_axis) continue;
-                    if (ts_ax >= hi_axis) break;
-                    if (sr->focal_num > 0u && sr->focal_den > 0u) {
-                        uint64_t dist = (ts_ax >= cap_k) ? (uint64_t)(ts_ax - cap_k) : (uint64_t)(cap_k - ts_ax);
-                        if (dist < best_fdist) {
-                            uint64_t fx = ((uint64_t)sr->focal_num * 1000ULL * Z8_GF_FOCAL_CAL_NUM) /
-                                          ((uint64_t)sr->focal_den * Z8_GF_FOCAL_CAL_DEN);
-                            if (fx >= 5000u && fx <= 2000000u) {
-                                best_fdist = dist;
-                                focal_k = (uint32_t)fx;
-                            }
-                        }
-                    }
-                }
-            }
-
-            /* Encode FrameMetadata header fields */
-            pb_f64(&fmeta, 1u, z8_gf_i64_to_f64_bits(start_k));
-            pb_f64(&fmeta, 2u, z8_gf_i64_to_f64_bits(end_k));
-            pb_u64(&fmeta, 3u, (uint64_t)(k + 1u));
-            if (exp_us_k > 0u) {
-                pb_f64(&fmeta, 5u, z8_gf_u64_to_f64_bits((uint64_t)exp_us_k));
-            }
-            {
-                PbBuf lpb = { lens_buf, 0u, (uint32_t)sizeof(lens_buf), 0 };
-                pb_f32(&lpb, 2u, z8_gf_ratio_to_f32_bits((uint64_t)focal_k, 1000u, 0));
-                pb_bytes(&fmeta, 16u, lpb.buf, lpb.pos);
-            }
-
-            /* Consume IMU samples in [lo_axis, hi_axis) into field 17 repeated IMUData */
-            {
-                int64_t last_consumed_ax = lo_axis;
-                int consumed_any = 0;
-                int found_next = 0;
-
-                while (feeder.imu_count > 0u) {
-                    const Z8GyImuRecord *sr = &feeder.imu_q[feeder.imu_head];
-                    int64_t ts_ax = (int64_t)sr->ts_us - (int64_t)scan.raw_best_ts;
-                    if (ts_ax < lo_axis) {
-                        feeder.imu_head = (feeder.imu_head + 1u) & (EMB_IMU_WIN_CAP - 1u);
-                        feeder.imu_count--;
-                        continue;
-                    }
-                    if (ts_ax >= hi_axis) {
-                        samp_lo_next = ts_ax;
-                        have_lo_next = 1;
-                        found_next = 1;
-                        break;
-                    }
-
-                    uint32_t gf32[3], af32[3];
-                    int ib_app = 0, lvr_g = 0;
-                    compute_sample_imu_f32(sr, scan.bias_raw, ibis_win, focal_k,
-                                           use_ibis, allow_lvr, ibis_calib,
-                                           gf32, af32, &ib_app, &lvr_g);
-                    if (ib_app) res.ibis_applied_samples++;
-                    if (lvr_g)  res.lvr_gated = 1u;
-
-                    uint8_t imu_pb[48];
-                    PbBuf ipb = { imu_pb, 0u, (uint32_t)sizeof(imu_pb), 0 };
-                    pb_f64(&ipb, 1u, z8_gf_i64_to_f64_bits(ts_ax));
-                    pb_f32(&ipb, 2u, gf32[0]);
-                    pb_f32(&ipb, 3u, gf32[1]);
-                    pb_f32(&ipb, 4u, gf32[2]);
-                    pb_f32(&ipb, 5u, af32[0]);
-                    pb_f32(&ipb, 6u, af32[1]);
-                    pb_f32(&ipb, 7u, af32[2]);
-
-                    /* Guard against rare burst exceeding per-frame 512 B sample budget */
-                    if (fmeta.pos + ipb.pos + 4u <= fmeta.cap) {
-                        pb_bytes(&fmeta, 17u, ipb.buf, ipb.pos);
-                    }
-                    res.imu_used++;
-                    last_consumed_ax = ts_ax;
-                    consumed_any = 1;
-                    feeder.imu_head = (feeder.imu_head + 1u) & (EMB_IMU_WIN_CAP - 1u);
-                    feeder.imu_count--;
-                }
-
-                if (!found_next && consumed_any) {
-                    samp_lo_next = last_consumed_ax + 1;
-                    have_lo_next = 1;
-                }
-            }
-
-            /* Prune old IBIS Hall samples > 50 ms behind current frame */
-            if (scan.raw_best_ts + (uint64_t)(lo_axis > 0 ? lo_axis : 0) > 50000u) {
-                uint64_t cut = scan.raw_best_ts + (uint64_t)(lo_axis > 0 ? lo_axis : 0) - 50000u;
-                z8_gf_ibis_win_prune_before(ibis_win, cut);
-            }
-
-            /* Assemble outer 512 B GyroflowProtobuf message */
-            pb_str(&outer, 1u, "GyroflowProtobuf");
-            pb_u64(&outer, 2u, 1u);
-            if (k == 0u) {
-                pb_bytes(&outer, 3u, hdr_pb, hlen);
-            }
-            pb_bytes(&outer, 4u, fmeta.buf, fmeta.pos);
-
-            if (outer.overflow || outer.pos > Z8_GF_PROTO_SAMPLE_BYTES) {
-                rc = Z8_GF_ERR_PROTO_OVERFLOW;
-                goto cleanup;
-            }
-
-            /* Pad strictly to 512 B using field 100 (wire type 2) zero bytes */
-            {
-                uint32_t rem = Z8_GF_PROTO_SAMPLE_BYTES - outer.pos;
-                if (rem > 0u) {
-                    /* Field 100 tag = (100 << 3) | 2 = 802 -> 2-byte varint: 0xA2 0x06 */
-                    if (rem < 3u) {
-                        rc = Z8_GF_ERR_PROTO_OVERFLOW;
-                        goto cleanup;
-                    }
-                    if (rem == 131u) {
-                        /* Split 131 B into (2+1+124 = 127 B) + (2+1+1 = 4 B) since 127 is 1-B varint */
-                        pb_tag(&outer, 100u, 2u);
-                        pb_varint(&outer, 124u);
-                        emb_memset(outer.buf + outer.pos, 0u, 124u);
-                        outer.pos += 124u;
-                        pb_tag(&outer, 100u, 2u);
-                        pb_varint(&outer, 1u);
-                        outer.buf[outer.pos++] = 0u;
-                    } else {
-                        uint32_t pad_len = (rem >= 132u) ? (rem - 4u) : (rem - 3u);
-                        pb_tag(&outer, 100u, 2u);
-                        pb_varint(&outer, pad_len);
-                        emb_memset(outer.buf + outer.pos, 0u, pad_len);
-                        outer.pos += pad_len;
-                    }
-                    if (outer.pos != Z8_GF_PROTO_SAMPLE_BYTES) {
-                        rc = Z8_GF_ERR_PROTO_OVERFLOW;
-                        goto cleanup;
-                    }
-                }
-            }
-
-            rc = tw_write(&tw, pkt512, Z8_GF_PROTO_SAMPLE_BYTES);
-            if (rc != Z8_GF_OK) goto cleanup;
-        }
-    }
-
-    /* 7. Build & append 2nd `moov` box */
-    {
-        uint8_t moov2[544];
-        uint32_t m2_len = build_second_moov(moov2, (uint32_t)sizeof(moov2), &mov, mov.orig_end + 16ULL);
-        if (m2_len == 0u) {
-            rc = Z8_GF_ERR_MOV_WRITE;
-            goto cleanup;
-        }
-        rc = tw_write(&tw, moov2, m2_len);
-        if (rc != Z8_GF_OK) goto cleanup;
-        rc = tw_flush(&tw);
-        if (rc != Z8_GF_OK) goto cleanup;
-    }
-
-    res.final_mov_size = mov.orig_end + tw.bytes_written;
-    res.err = Z8_GF_OK;
-    rc = Z8_GF_OK;
-
-cleanup:
-    if (rc != Z8_GF_OK) {
-        res.err = rc;
-        if (mov_fd >= 0 && tw.bytes_written > 0u) {
-            (void)tw_flush(&tw);
-            rollback_mov_tail(ops, mov_fd, mov.orig_end, tw.bytes_written);
-            res.final_mov_size = mov.orig_end + tw.bytes_written;
-        }
-        write_diag_z8a(ops, clip_base, &res, open_us, open_mseq);
-    }
-
-    if (mov_fd >= 0) ops->vfs_close(ops->ctx, mov_fd);
-    if (feeder.fd >= 0) ops->vfs_close(ops->ctx, feeder.fd);
-    if (ops->free_general) {
-        if (ibis_win) ops->free_general(ops->ctx, ibis_win);
-        if (meta_q)   ops->free_general(ops->ctx, meta_q);
-        if (imu_q)    ops->free_general(ops->ctx, imu_q);
-        if (gy_rbuf)  ops->free_general(ops->ctx, gy_rbuf);
-        if (tw_buf)   ops->free_general(ops->ctx, tw_buf);
-    }
-
-    /* Optional ~GY cleanup on clean MOV embed */
-    if (rc == Z8_GF_OK &&
-        (config_flags & Z8_GF_FLAG_DELETE_GY_ON_OK) != 0u &&
-        (config_flags & Z8_GF_FLAG_KEEP_RAW_GY) == 0u &&
-        ops->vfs_remove) {
-        (void)ops->vfs_remove(ops->ctx, gy_path);
-    }
-
-    if (res_out) emb_memcpy(res_out, &res, sizeof(res));
-    return rc;
-}
-
-/* ============================================================================
  * Pure-Integer Decimal Formatter for N-RAW (.NEV) Sidecar `.gcsv` Export
  * ============================================================================ */
 static uint32_t fmt_i64(char *dst, int64_t v)
@@ -1813,296 +1077,817 @@ static int64_t q32_to_milli(int64_t q32)
     return neg ? -res : res;
 }
 
-int z8_gf_export_gcsv_sync(const Z8GfPlatformOps *ops,
-                           const char *clip_base,
-                           uint64_t open_us,
-                           uint32_t open_mseq,
-                           uint32_t focal_mm_x1000,
-                           uint32_t config_flags,
-                           const Z8GyroIbisCalib *ibis_calib,
-                           Z8GfEmbedResult *res_out)
+/* ============================================================================
+ * The job. Every function below does one small piece of it and returns
+ *   Z8_GF_OK     go on,
+ *   Z8_GF_RETRY  a file or memory is not available now, the state is unchanged,
+ *   < 0          this output failed.
+ * ============================================================================ */
+enum { JOB_NONE, JOB_PARSE, JOB_SCAN, JOB_FRAMES, JOB_MOOV, JOB_COMMIT, JOB_CSV, JOB_CSV_END, JOB_DONE };
+
+static int job_stopped(const Z8GfJob *job)
 {
-    Z8GfEmbedResult res;
-    GyScanInfo scan;
-    char gy_path[128], csv_path[128];
-    int32_t csv_fd = -1;
-    uint8_t *tw_buf = (uint8_t *)0;
-    uint8_t *gy_rbuf = (uint8_t *)0;
-    Z8GyImuRecord *imu_q = (Z8GyImuRecord *)0;
-    Z8GfIbisWindow *ibis_win = (Z8GfIbisWindow *)0;
-    GyFeeder feeder;
-    TailWriter tw;
-    int rc;
+    return job->stop && __atomic_load_n(job->stop, __ATOMIC_ACQUIRE) != 0u;
+}
 
-    emb_memset(&res, 0u, (uint32_t)sizeof(res));
-    if (!ops || !clip_base) {
-        res.err = Z8_GF_ERR_BAD_ARG;
-        if (res_out) emb_memcpy(res_out, &res, sizeof(res));
-        return res.err;
-    }
-    if (focal_mm_x1000 < 5000u) focal_mm_x1000 = Z8_GF_DEFAULT_FOCAL_X1000;
+static int retry(Z8GfJob *job, int err)
+{
+    job->last_err = err;
+    return Z8_GF_RETRY;
+}
 
-    if (!emb_join_ext(clip_base, ".~GY",  gy_path,  (uint32_t)sizeof(gy_path)) ||
-        !emb_join_ext(clip_base, ".gcsv", csv_path, (uint32_t)sizeof(csv_path))) {
-        res.err = Z8_GF_ERR_BAD_ARG;
-        if (res_out) emb_memcpy(res_out, &res, sizeof(res));
-        return res.err;
-    }
+static int job_open(Z8GfJob *job, const char *ext, uint32_t flags, int32_t *fd)
+{
+    char path[80];
+    if (!emb_join_ext(job->clip.base, ext, path, (uint32_t)sizeof(path))) return Z8_GF_ERR_BAD_ARG;
+    *fd = job->ops->vfs_open(job->ops->ctx, path, flags);
+    return Z8_GF_OK;
+}
 
-    rc = scan_gy_pass1(ops, gy_path, open_us, open_mseq, 16667u, &scan);
-    if (rc != Z8_GF_OK) {
-        res.err = rc;
-        if (res_out) emb_memcpy(res_out, &res, sizeof(res));
-        return rc;
-    }
-    res.bias_raw[0] = scan.bias_raw[0];
-    res.bias_raw[1] = scan.bias_raw[1];
-    res.bias_raw[2] = scan.bias_raw[2];
-    res.ibis_active = (scan.ibis_active_cnt > 0u) ? 1u : 0u;
+/* The next records of the ~GY file, up to 4 KiB, into rbuf. The file stays open until the step ends. */
+static int gy_fill(Z8GfJob *job)
+{
+    const Z8GfPlatformOps *ops = job->ops;
+    uint32_t got = 0u;
 
-    tw_buf   = (uint8_t *)ops->alloc_general(ops->ctx, EMB_IO_BUF_CAP);
-    gy_rbuf  = (uint8_t *)ops->alloc_general(ops->ctx, EMB_GY_READ_RECS * Z8_GY_REC_BYTES);
-    imu_q    = (Z8GyImuRecord *)ops->alloc_general(ops->ctx, EMB_IMU_WIN_CAP * (uint32_t)sizeof(Z8GyImuRecord));
-    ibis_win = (Z8GfIbisWindow *)ops->alloc_general(ops->ctx, (uint32_t)sizeof(Z8GfIbisWindow));
-    if (!tw_buf || !gy_rbuf || !imu_q || !ibis_win) {
-        rc = Z8_GF_ERR_ALLOC;
-        goto done;
-    }
-
-    emb_memset(&feeder, 0u, (uint32_t)sizeof(feeder));
-    feeder.ops        = ops;
-    feeder.fd         = ops->vfs_open(ops->ctx, gy_path, Z8_GF_VFS_O_RDONLY);
-    feeder.rbuf       = gy_rbuf;
-    feeder.anchor_ord = scan.anchor_ord;
-    feeder.imu_min_ts = (scan.raw_best_ts > 600000u) ? (scan.raw_best_ts - 600000u) : 0u;
-    feeder.imu_q      = imu_q;
-    feeder.ibis_win   = ibis_win;
-    z8_gf_ibis_win_init(ibis_win);
-    if (feeder.fd < 0) {
-        rc = Z8_GF_ERR_GY_OPEN;
-        goto done;
-    }
-
-    csv_fd = ops->vfs_open(ops->ctx, csv_path, Z8_GF_VFS_O_CREAT_WR);
-    if (csv_fd < 0) {
-        rc = Z8_GF_ERR_GCSV_WRITE;
-        goto done;
-    }
-
-    tw.ops           = ops;
-    tw.fd            = csv_fd;
-    tw.buf           = tw_buf;
-    tw.used          = 0u;
-    tw.bytes_written = 0u;
-    tw.err           = Z8_GF_OK;
-
-    /* Gyroflow GCSV v1.3 header:
-     *   t in us -> tscale = 0.000001
-     *   gx,gy,gz in milli-deg/s -> gscale = 0.0000174532925 rad/s per unit
-     *   ax,ay,az in milli-(m/s^2) -> ascale = 0.000101971621 g per unit */
-    {
-        static const char k_hdr[] =
-            "GYROFLOW IMU LOG\n"
-            "version,1.3\n"
-            "id,NIKON_Z8_EL1\n"
-            "orientation,XYZ\n"
-            "tscale,0.000001\n"
-            "gscale,0.0000174532925\n"
-            "ascale,0.000101971621\n"
-            "t,gx,gy,gz,ax,ay,az\n";
-        rc = tw_write(&tw, k_hdr, (uint32_t)(sizeof(k_hdr) - 1u));
-        if (rc != Z8_GF_OK) goto done;
-    }
-
-    {
-        static const int8_t k_axis_sign[3] = { -1, 1, -1 };
-        int use_ibis  = ((config_flags & Z8_GF_FLAG_IBIS_SYNERGY) != 0u) && (scan.ibis_active_cnt > 0u);
-        int allow_lvr = ((config_flags & Z8_GF_FLAG_ALLOW_LVR) != 0u);
-
-        for (;;) {
-            rc = feeder_pump(&feeder, UINT64_MAX - 30000u, 0u);
-            if (rc != Z8_GF_OK) goto done;
-            if (feeder.imu_count == 0u) break;
-
-            while (feeder.imu_count > 0u) {
-                const Z8GyImuRecord *sr = &feeder.imu_q[feeder.imu_head];
-                int64_t ts_ax = (int64_t)sr->ts_us - (int64_t)scan.raw_best_ts;
-                int32_t ibis_q16[3] = { 0, 0, 0 };
-                int ibis_rc = 0;
-                uint32_t f_cur = focal_mm_x1000;
-                char line[128];
-                uint32_t lp = 0u, j;
-
-                if (sr->focal_num > 0u && sr->focal_den > 0u) {
-                    uint64_t fx = ((uint64_t)sr->focal_num * 1000ULL * Z8_GF_FOCAL_CAL_NUM) /
-                                  ((uint64_t)sr->focal_den * Z8_GF_FOCAL_CAL_DEN);
-                    if (fx >= 5000u && fx <= 2000000u) f_cur = (uint32_t)fx;
-                }
-                if (use_ibis) {
-                    ibis_rc = z8_gf_ibis_eval_rate_q16(ibis_win, sr->ts_us, f_cur,
-                                                       ibis_calib, allow_lvr, ibis_q16);
-                    if (ibis_rc == 1) res.ibis_applied_samples++;
-                    if (ibis_rc == -1) res.lvr_gated = 1u;
-                    if (sr->ts_us > 50000u) {
-                        z8_gf_ibis_win_prune_before(ibis_win, sr->ts_us - 50000u);
-                    }
-                }
-
-                lp += fmt_i64(line + lp, ts_ax);
-                for (j = 0u; j < 3u; ++j) {
-                    int64_t gq32 = ((int64_t)sr->gyro_raw[j] - (int64_t)scan.bias_raw[j]) *
-                                   (int64_t)Z8_GF_Q_GYRO_Q32 * (int64_t)k_axis_sign[j];
-                    if (ibis_rc == 1) gq32 -= ((int64_t)ibis_q16[j] * 65536LL);
-                    line[lp++] = ',';
-                    lp += fmt_i64(line + lp, q32_to_milli(gq32));
-                }
-                for (j = 0u; j < 3u; ++j) {
-                    int64_t aq32 = (int64_t)sr->accel_raw[j] *
-                                   (int64_t)Z8_GF_Q_ACC_Q32 * (int64_t)k_axis_sign[j];
-                    line[lp++] = ',';
-                    lp += fmt_i64(line + lp, q32_to_milli(aq32));
-                }
-                line[lp++] = '\n';
-
-                rc = tw_write(&tw, line, lp);
-                if (rc != Z8_GF_OK) goto done;
-
-                res.imu_used++;
-                feeder.imu_head = (feeder.imu_head + 1u) & (EMB_IMU_WIN_CAP - 1u);
-                feeder.imu_count--;
-            }
-            if (feeder.eof) break;
+    if (job->gy_fd < 0) {
+        uint64_t pos = 0u;
+        int rc = job_open(job, ".~GY", Z8_GF_VFS_O_RDONLY, &job->gy_fd);
+        if (rc != Z8_GF_OK) return rc;
+        if (job->gy_fd < 0) return retry(job, Z8_GF_ERR_GY_OPEN);
+        if (ops->vfs_seek64(ops->ctx, job->gy_fd, (int64_t)job->gy_off, Z8_GF_SEEK_SET, &pos) != 0) {
+            return Z8_GF_ERR_GY_READ;
         }
     }
-
-    rc = tw_flush(&tw);
-    if (rc == Z8_GF_OK) {
-        res.final_mov_size = tw.bytes_written;
-        res.err = Z8_GF_OK;
+    if (ops->vfs_read(ops->ctx, job->gy_fd, job->rbuf, EMB_GY_READ_RECS * Z8_GY_REC_BYTES, &got) != 0) {
+        return Z8_GF_ERR_GY_READ;
     }
+    /* A camera that lost power may leave a piece of a record at the end. */
+    job->rbuf_len = got - got % Z8_GY_REC_BYTES;
+    job->rbuf_off = 0u;
+    job->gy_off  += job->rbuf_len;
+    if (got == 0u || got != job->rbuf_len) job->eof = 1u;
+    return Z8_GF_OK;
+}
 
-done:
-    if (csv_fd >= 0) ops->vfs_close(ops->ctx, csv_fd);
-    if (feeder.fd >= 0) ops->vfs_close(ops->ctx, feeder.fd);
-    if (ops->free_general) {
-        if (ibis_win) ops->free_general(ops->ctx, ibis_win);
-        if (imu_q)    ops->free_general(ops->ctx, imu_q);
-        if (gy_rbuf)  ops->free_general(ops->ctx, gy_rbuf);
-        if (tw_buf)   ops->free_general(ops->ctx, tw_buf);
+/* ---- scan: find the first frame, the gyro bias and whether the sensor was stabilized ---- */
+
+static void scan_meta(Z8GfJob *job, const Z8GyMetaRecord *m)
+{
+    Z8GfScan *sc = &job->scan;
+    const uint64_t open_us = job->clip.open_us;
+    const uint32_t t_us = job->mov.t_us;
+
+    if (m->frame_ts_us == 0u || m->frame_ts_us == sc->prev_ts) return;
+    sc->prev_ts = m->frame_ts_us;
+    sc->meta_total++;
+
+    /* Rule 1 (preferred): first unique meta with mseq >= open_mseq + 3 within [-T, +1s] */
+    if (!sc->anchor_by_mseq && job->clip.open_mseq > 0u && m->mseq >= job->clip.open_mseq + 3u) {
+        uint64_t lo = (open_us > t_us) ? (open_us - t_us) : 0u;
+        if (m->frame_ts_us >= lo && m->frame_ts_us <= open_us + 1000000u) {
+            sc->anchor_by_mseq = 1u;
+            sc->anchor_ord = sc->meta_total;
+            sc->best_ts    = m->frame_ts_us;
+            sc->exp_h0     = sc->prev_e0;
+            sc->exp_h1     = sc->prev_e1;
+        }
     }
-    res.err = rc;
-    if (res_out) emb_memcpy(res_out, &res, sizeof(res));
+    /* Rule 2 (fallback): nearest meta within T/2 of open_us + 60 ms */
+    if (!sc->anchor_by_mseq && open_us > 0u) {
+        uint64_t target = open_us + 60000u;
+        uint64_t dist = (m->frame_ts_us >= target) ? (m->frame_ts_us - target) : (target - m->frame_ts_us);
+        if (dist <= (uint64_t)(t_us >> 1) && (sc->anchor_ord == 0u || dist < sc->best_dist)) {
+            sc->best_dist  = dist;
+            sc->anchor_ord = sc->meta_total;
+            sc->best_ts    = m->frame_ts_us;
+            sc->exp_h0     = sc->prev_e0;
+            sc->exp_h1     = sc->prev_e1;
+        }
+    }
+    sc->prev_e0 = sc->prev_e1;
+    sc->prev_e1 = exp_from_raw(m->exp_base, m->exp_tv);
+}
+
+static void close_gy(Z8GfJob *job)
+{
+    if (job->gy_fd >= 0) (void)job->ops->vfs_close(job->ops->ctx, job->gy_fd);
+    job->gy_fd = -1;
+}
+
+static void rewind_gy(Z8GfJob *job)
+{
+    close_gy(job);   /* gy_fill() opens it again at gy_off */
+    job->gy_off   = 0u;
+    job->rbuf_len = 0u;
+    job->rbuf_off = 0u;
+    job->eof      = 0u;
+}
+
+static int job_scan(Z8GfJob *job)
+{
+    Z8GfScan *sc = &job->scan;
+    Z8GyImuRecord *pre_imu = (Z8GyImuRecord *)(void *)job->big;
+    int rc = gy_fill(job);
+    if (rc != Z8_GF_OK) return rc;
+
+    for (; job->rbuf_off < job->rbuf_len; job->rbuf_off += Z8_GY_REC_BYTES) {
+        const uint8_t *rp = job->rbuf + job->rbuf_off;
+        uint32_t rtype = rd_le32(rp);
+        if (rtype == Z8_GY_TYPE_IMU_SAMPLE) {
+            if (sc->imu_total < EMB_PRE_BIAS_CAP) emb_memcpy(&pre_imu[sc->imu_total], rp, Z8_GY_REC_BYTES);
+            sc->imu_total++;
+        } else if (rtype == Z8_GY_TYPE_FRAME_META) {
+            Z8GyMetaRecord m;
+            emb_memcpy(&m, rp, Z8_GY_REC_BYTES);
+            scan_meta(job, &m);
+        } else if (rtype == Z8_GY_TYPE_IBIS_HALL) {
+            Z8GyIbisRecord b;
+            emb_memcpy(&b, rp, Z8_GY_REC_BYTES);
+            if (b.bvr_active) sc->ibis_active = 1u;
+        } else if (rtype == Z8_GY_TYPE_CLIP && job->clip.open_us == 0u) {
+            Z8GyClipRecord c;
+            emb_memcpy(&c, rp, Z8_GY_REC_BYTES);
+            job->clip.open_us   = c.open_us;
+            job->clip.open_mseq = c.open_mseq;
+            job->clip.flags     = c.config_flags;
+        }
+    }
+    if (!job->eof) return Z8_GF_OK;
+
+    if (sc->imu_total < 16u || sc->meta_total == 0u) return Z8_GF_ERR_GY_SHORT;
+    if (sc->anchor_ord == 0u) return Z8_GF_ERR_GY_NO_ANCHOR;
+    estimate_gyro_bias(pre_imu, (sc->imu_total < EMB_PRE_BIAS_CAP) ? sc->imu_total : EMB_PRE_BIAS_CAP,
+                       sc->bias_raw);
+    job->res.anchor_by_mseq = sc->anchor_by_mseq;
+    job->res.ibis_active    = sc->ibis_active;
+    emb_memcpy(job->res.bias_raw, sc->bias_raw, (uint32_t)sizeof(sc->bias_raw));
+    return Z8_GF_OK;
+}
+
+/* ---- the windows over the ~GY file that a frame or a line needs ---- */
+
+static void windows_init(Z8GfJob *job, int with_meta)
+{
+    uint64_t ts = job->scan.best_ts;
+    rewind_gy(job);
+    job->imu_head = job->imu_count = 0u;
+    job->meta_head = job->meta_count = 0u;
+    job->meta_ord  = 0u;
+    job->prev_meta_ts = 0u;
+    job->with_meta = (uint32_t)with_meta;
+    job->imu_min_ts  = (ts > 600000u) ? (ts - 600000u) : 0u;
+    /* A frame needs the sensor position from 50 ms before it, a line of the .gcsv file too. */
+    ts = with_meta ? ts : job->imu_min_ts;
+    job->ibis_min_ts = (ts > 200000u) ? (ts - 200000u) : 0u;
+    z8_gf_ibis_win_init(job->ibis_win);
+}
+
+static int windows_fill(Z8GfJob *job, uint64_t need_imu_until_ts, uint32_t need_metas)
+{
+    Z8GfIbisWindow *win = job->ibis_win;
+    for (;;) {
+        uint64_t last_imu_ts = 0u, last_ibis_ts = 0u;
+        int have_imu, have_meta, have_ibis, full;
+
+        if (job->imu_count > 0u) {
+            last_imu_ts = job->imu_q[(job->imu_head + job->imu_count - 1u) & (EMB_IMU_WIN_CAP - 1u)].ts_us;
+        }
+        if (win->count > 0u) {
+            last_ibis_ts = win->pts[(win->head + win->count - 1u) & (Z8_GF_IBIS_WIN_CAP - 1u)].ts_us;
+        }
+        full = job->imu_count >= EMB_IMU_WIN_CAP - 1u || job->meta_count >= EMB_META_Q_CAP - 1u ||
+               win->count >= Z8_GF_IBIS_WIN_CAP - 1u;
+        have_meta = !job->with_meta || job->meta_count >= need_metas;
+        have_imu  = last_imu_ts >= need_imu_until_ts;
+        /* 20 ms more for the central difference */
+        have_ibis = !job->scan.ibis_active || last_ibis_ts >= need_imu_until_ts + 20000u;
+        if (have_meta && (full || (have_imu && have_ibis))) return Z8_GF_OK;
+
+        if (job->rbuf_off >= job->rbuf_len) {
+            int rc;
+            if (job->eof) return Z8_GF_OK;
+            rc = gy_fill(job);
+            if (rc != Z8_GF_OK) return rc;
+            continue;
+        }
+        {
+            const uint8_t *rp = job->rbuf + job->rbuf_off;
+            uint32_t rtype = rd_le32(rp);
+            job->rbuf_off += Z8_GY_REC_BYTES;
+
+            if (rtype == Z8_GY_TYPE_IMU_SAMPLE) {
+                Z8GyImuRecord r;
+                emb_memcpy(&r, rp, Z8_GY_REC_BYTES);
+                if (r.ts_us >= job->imu_min_ts && job->imu_count < EMB_IMU_WIN_CAP) {
+                    uint32_t slot = (job->imu_head + job->imu_count) & (EMB_IMU_WIN_CAP - 1u);
+                    emb_memcpy(&job->imu_q[slot], &r, Z8_GY_REC_BYTES);
+                    job->imu_count++;
+                }
+            } else if (rtype == Z8_GY_TYPE_FRAME_META && job->with_meta) {
+                Z8GyMetaRecord m;
+                emb_memcpy(&m, rp, Z8_GY_REC_BYTES);
+                if (m.frame_ts_us != 0u && m.frame_ts_us != job->prev_meta_ts) {
+                    job->prev_meta_ts = m.frame_ts_us;
+                    job->meta_ord++;
+                    if (job->meta_ord >= job->scan.anchor_ord && job->meta_count < EMB_META_Q_CAP) {
+                        uint32_t slot = (job->meta_head + job->meta_count) & (EMB_META_Q_CAP - 1u);
+                        emb_memcpy(&job->meta_q[slot], &m, Z8_GY_REC_BYTES);
+                        job->meta_count++;
+                    }
+                }
+            } else if (rtype == Z8_GY_TYPE_IBIS_HALL) {
+                Z8GyIbisRecord b;
+                emb_memcpy(&b, rp, Z8_GY_REC_BYTES);
+                if (b.ts_us >= job->ibis_min_ts) z8_gf_ibis_win_push(win, &b);
+            }
+        }
+    }
+}
+
+/* ---- output: `big` holds up to 24 KiB that belong at out_base + out_done ---- */
+
+static void out_start(Z8GfJob *job, uint64_t base, uint64_t size)
+{
+    job->out_base  = base;
+    job->out_size  = size;
+    job->out_done  = 0u;
+    job->big_used  = 0u;
+    job->big_sent  = 0u;
+}
+
+static void out_put(Z8GfJob *job, const void *data, uint32_t len)
+{
+    emb_memcpy(job->big + job->big_used, data, len);
+    job->big_used += len;
+}
+
+/* Open the output, but only if it is still as I left it. The user may have deleted the clip, and
+ * another card may hold a file of the same name. */
+static int out_open(Z8GfJob *job, const char *ext, int32_t *fd)
+{
+    const Z8GfPlatformOps *ops = job->ops;
+    uint64_t size = 0u;
+    int rc = job_open(job, ext, Z8_GF_VFS_O_RDWR, fd);
+    if (rc != Z8_GF_OK) return rc;
+    if (*fd < 0) return retry(job, Z8_GF_ERR_MOV_OPEN);
+    if (ops->vfs_seek64(ops->ctx, *fd, 0, Z8_GF_SEEK_END, &size) != 0) rc = Z8_GF_ERR_MOV_SEEK;
+    else if (size != job->out_size) rc = Z8_GF_ERR_MOV_CHANGED;
+    if (rc != Z8_GF_OK) {
+        (void)ops->vfs_close(ops->ctx, *fd);
+        *fd = -1;
+    }
     return rc;
 }
 
-int z8_gf_process_pending_clip(Z8GfStreamCtx *ctx, Z8GfEmbedResult *res_out)
+/* Write what `big` holds. After a request to stop some of it may remain for the next step. */
+static int out_flush(Z8GfJob *job, const char *ext)
 {
-    Z8GfEmbedResult local_res;
-    int rc;
-    uint32_t flags;
+    const Z8GfPlatformOps *ops = job->ops;
+    uint64_t pos = 0u;
+    int32_t fd = -1;
+    int rc = Z8_GF_OK;
 
-    if (!ctx || ctx->magic != Z8_GF_STATE_MAGIC || !ctx->ops) return Z8_GF_ERR_BAD_ARG;
-    if (!__atomic_load_n(&ctx->pending.ready, __ATOMIC_ACQUIRE)) return Z8_GF_OK;
-
-    __atomic_store_n(&ctx->pending.ready, 0u, __ATOMIC_RELEASE);
-    flags = __atomic_load_n(&ctx->config_flags, __ATOMIC_ACQUIRE);
-    if ((flags & Z8_GF_FLAG_ENABLE) == 0u) return Z8_GF_ERR_DISABLED;
-
-    __atomic_fetch_or(&ctx->status_flags, Z8_GF_STAT_EMBEDDING, __ATOMIC_RELEASE);
-
-    if (ctx->pending.is_nev && (flags & Z8_GF_FLAG_NEV_SIDECAR_GCSV) != 0u) {
-        rc = z8_gf_export_gcsv_sync(ctx->ops,
-                                    ctx->pending.clip_base,
-                                    ctx->pending.open_us,
-                                    ctx->pending.open_mseq,
-                                    Z8_GF_DEFAULT_FOCAL_X1000,
-                                    flags,
-                                    &ctx->ibis_calib,
-                                    &local_res);
-        if (rc == Z8_GF_OK) {
-            ctx->clips_gcsv_ok++;
-            __atomic_fetch_or(&ctx->status_flags, Z8_GF_STAT_NEV_GCSV_WRITTEN, __ATOMIC_RELEASE);
-        } else {
-            ctx->clips_failed++;
-        }
+    if (job->out_base == 0u && job->out_done == 0u) {
+        rc = job_open(job, ext, Z8_GF_VFS_O_CREAT_WR, &fd);
+        if (rc != Z8_GF_OK) return rc;
+        if (fd < 0) return retry(job, Z8_GF_ERR_GCSV_WRITE);
+        job->out_size = 0u;
     } else {
-        /* When Nikon Z8 shoots N-RAW, MSG_PATH points to the companion proxy .MP4
-         * while <clip_base>.NEV sits alongside it. Export .gcsv BEFORE optional
-         * ~GY deletion when a sibling .NEV exists and NEV_SIDECAR_GCSV is set. */
-        uint32_t mov_flags = flags;
-        int has_sibling_nev = 0;
-        if ((flags & Z8_GF_FLAG_NEV_SIDECAR_GCSV) != 0u) {
-            char nev_path[128];
-            if (emb_join_ext(ctx->pending.clip_base, ".NEV", nev_path, (uint32_t)sizeof(nev_path))) {
-                int32_t nfd = ctx->ops->vfs_open(ctx->ops->ctx, nev_path, Z8_GF_VFS_O_RDONLY);
-                if (nfd >= 0) {
-                    ctx->ops->vfs_close(ctx->ops->ctx, nfd);
-                    has_sibling_nev = 1;
-                    mov_flags &= ~Z8_GF_FLAG_DELETE_GY_ON_OK;
-                }
-            }
-        }
-        rc = z8_gf_embed_mov_sync(ctx->ops,
-                                  ctx->pending.clip_base,
-                                  ctx->pending.clip_ext,
-                                  ctx->pending.open_us,
-                                  ctx->pending.open_mseq,
-                                  mov_flags,
-                                  &ctx->ibis_calib,
-                                  &local_res);
-        if (rc == Z8_GF_OK) {
-            ctx->clips_embedded_ok++;
-            if (local_res.skipped_duplicate) {
-                __atomic_fetch_or(&ctx->status_flags, Z8_GF_STAT_DUPLICATE_SKIP, __ATOMIC_RELEASE);
-            }
-        } else {
-            ctx->clips_failed++;
-            __atomic_fetch_or(&ctx->status_flags, Z8_GF_STAT_ROLLBACK_FREE, __ATOMIC_RELEASE);
-        }
-        if (has_sibling_nev) {
-            Z8GfEmbedResult gcsv_res;
-            if (z8_gf_export_gcsv_sync(ctx->ops,
-                                       ctx->pending.clip_base,
-                                       ctx->pending.open_us,
-                                       ctx->pending.open_mseq,
-                                       Z8_GF_DEFAULT_FOCAL_X1000,
-                                       flags,
-                                       &ctx->ibis_calib,
-                                       &gcsv_res) == Z8_GF_OK) {
-                ctx->clips_gcsv_ok++;
-                __atomic_fetch_or(&ctx->status_flags, Z8_GF_STAT_NEV_GCSV_WRITTEN, __ATOMIC_RELEASE);
-            }
-            if (rc == Z8_GF_OK &&
-                (flags & Z8_GF_FLAG_DELETE_GY_ON_OK) != 0u &&
-                (flags & Z8_GF_FLAG_KEEP_RAW_GY) == 0u &&
-                ctx->ops->vfs_remove) {
-                char gy_path[128];
-                if (emb_join_ext(ctx->pending.clip_base, ".~GY", gy_path, (uint32_t)sizeof(gy_path))) {
-                    (void)ctx->ops->vfs_remove(ctx->ops->ctx, gy_path);
-                }
-            }
+        rc = out_open(job, ext, &fd);
+        if (rc != Z8_GF_OK) return rc;
+        if (ops->vfs_seek64(ops->ctx, fd, (int64_t)(job->out_base + job->out_done), Z8_GF_SEEK_SET, &pos) != 0) {
+            rc = Z8_GF_ERR_MOV_SEEK;
         }
     }
-
-    if (local_res.ibis_active) {
-        __atomic_fetch_or(&ctx->status_flags, Z8_GF_STAT_BVR_ACTIVE_LAST, __ATOMIC_RELEASE);
-    } else {
-        __atomic_fetch_and(&ctx->status_flags, ~Z8_GF_STAT_BVR_ACTIVE_LAST, __ATOMIC_RELEASE);
+    while (rc == Z8_GF_OK && job->big_sent < job->big_used) {
+        uint32_t chunk = job->big_used - job->big_sent, done = 0u;
+        if (chunk > EMB_IO_CHUNK) chunk = EMB_IO_CHUNK;
+        if (ops->vfs_write(ops->ctx, fd, job->big + job->big_sent, chunk, &done) != 0 || done != chunk) {
+            rc = Z8_GF_ERR_MOV_WRITE;
+            break;
+        }
+        job->big_sent += chunk;
+        job->out_done += chunk;
+        if (job->out_base + job->out_done > job->out_size) job->out_size = job->out_base + job->out_done;
+        if (job_stopped(job)) break;
     }
-    if (local_res.ibis_applied_samples > 0u) {
-        __atomic_fetch_or(&ctx->status_flags, Z8_GF_STAT_IBIS_APPLIED, __ATOMIC_RELEASE);
-    } else {
-        __atomic_fetch_and(&ctx->status_flags, ~Z8_GF_STAT_IBIS_APPLIED, __ATOMIC_RELEASE);
-    }
-    if (local_res.lvr_gated) {
-        __atomic_fetch_or(&ctx->status_flags, Z8_GF_STAT_LVR_ACTIVE_LAST, __ATOMIC_RELEASE);
-    } else {
-        __atomic_fetch_and(&ctx->status_flags, ~Z8_GF_STAT_LVR_ACTIVE_LAST, __ATOMIC_RELEASE);
-    }
-
-    ctx->last_err = rc;
-    __atomic_fetch_and(&ctx->status_flags, ~Z8_GF_STAT_EMBEDDING, __ATOMIC_RELEASE);
-
-    if (res_out) emb_memcpy(res_out, &local_res, sizeof(local_res));
+    if (ops->vfs_close(ops->ctx, fd) != 0 && rc == Z8_GF_OK) rc = Z8_GF_ERR_MOV_WRITE;
+    if (job->big_sent == job->big_used) job->big_used = job->big_sent = 0u;
     return rc;
+}
+
+static int write_at(Z8GfJob *job, int32_t fd, uint64_t at, const uint8_t *data, uint32_t len)
+{
+    const Z8GfPlatformOps *ops = job->ops;
+    uint64_t pos = 0u;
+    uint32_t done = 0u;
+    if (ops->vfs_seek64(ops->ctx, fd, (int64_t)at, Z8_GF_SEEK_SET, &pos) != 0) return Z8_GF_ERR_MOV_SEEK;
+    if (ops->vfs_write(ops->ctx, fd, data, len, &done) != 0 || done != len) return Z8_GF_ERR_MOV_WRITE;
+    return Z8_GF_OK;
+}
+
+/* ---- movie ---- */
+
+static int job_parse(Z8GfJob *job)
+{
+    char path[80];
+    int rc;
+    if (!emb_join_ext(job->clip.base, job->clip.ext, path, (uint32_t)sizeof(path))) return Z8_GF_ERR_BAD_ARG;
+    rc = z8_gf_parse_mov_info(job->ops, path, &job->mov);
+    if (rc == Z8_GF_ERR_MOV_OPEN || rc == Z8_GF_ERR_ALLOC) return retry(job, rc);
+    if (rc != Z8_GF_OK) return rc;
+    job->res.nframes        = job->mov.nframes;
+    job->res.t_us           = job->mov.t_us;
+    job->res.orig_mov_size  = job->mov.orig_end;
+    job->res.final_mov_size = job->mov.file_size;
+    return Z8_GF_OK;
+}
+
+/* The new part begins as a `free` box without a length, which reaches to the end of the file. So the
+ * movie is valid at any moment, whatever happens to the camera. Its next eight bytes are already the
+ * length of the later `mdat` box: job_commit() changes the first eight bytes and nothing else. */
+static void frames_start(Z8GfJob *job)
+{
+    uint8_t head[16];
+    windows_init(job, 1);
+    out_start(job, job->mov.orig_end, job->mov.file_size);
+    wr_be32(head, 0u);
+    emb_memcpy(head + 4u, "free", 4u);
+    wr_be64(head + 8u, mdat_bytes(&job->mov));
+    out_put(job, head, 16u);
+    job->exp_h0 = job->scan.exp_h0;
+    job->exp_h1 = job->scan.exp_h1;
+    job->frame  = 0u;
+    job->exp_from_file = 0u;
+    job->have_lo_next  = 0u;
+}
+
+static int job_commit(Z8GfJob *job)
+{
+    static const uint8_t k_mdat[8] = { 0u, 0u, 0u, 1u, 'm', 'd', 'a', 't' };
+    int32_t fd = -1;
+    int rc = out_open(job, job->clip.ext, &fd);
+    if (rc != Z8_GF_OK) return rc;
+    rc = write_at(job, fd, job->mov.orig_end, k_mdat, 8u);
+    if (job->ops->vfs_close(job->ops->ctx, fd) != 0 && rc == Z8_GF_OK) rc = Z8_GF_ERR_MOV_WRITE;
+    if (rc == Z8_GF_OK) job->res.final_mov_size = job->out_size;
+    return rc;
+}
+
+/* A job that failed gives the box its length. The length first: every state in between is valid. */
+static void close_free_box(Z8GfJob *job)
+{
+    static const uint8_t k_one[4] = { 0u, 0u, 0u, 1u };
+    const Z8GfPlatformOps *ops = job->ops;
+    uint8_t len[8];
+    uint64_t size = 0u;
+    int32_t fd = -1;
+    if (job_open(job, job->clip.ext, Z8_GF_VFS_O_RDWR, &fd) != Z8_GF_OK || fd < 0) return;
+    /* A write that failed may have added some bytes. */
+    if (ops->vfs_seek64(ops->ctx, fd, 0, Z8_GF_SEEK_END, &size) == 0 && size >= job->mov.orig_end + 16u) {
+        wr_be64(len, size - job->mov.orig_end);
+        if (write_at(job, fd, job->mov.orig_end + 8u, len, 8u) == Z8_GF_OK) {
+            (void)write_at(job, fd, job->mov.orig_end, k_one, 4u);
+        }
+        job->res.final_mov_size = size;
+    }
+    (void)ops->vfs_close(ops->ctx, fd);
+}
+
+static int64_t rel_ts(const Z8GfJob *job, uint64_t ts)
+{
+    return (int64_t)ts - (int64_t)job->scan.best_ts;
+}
+
+static uint32_t focal_of(const Z8GyImuRecord *r, uint32_t otherwise)
+{
+    if (r->focal_num > 0u && r->focal_den > 0u) {
+        uint64_t fx = ((uint64_t)r->focal_num * 1000ULL * Z8_GF_FOCAL_CAL_NUM) /
+                      ((uint64_t)r->focal_den * Z8_GF_FOCAL_CAL_DEN);
+        if (fx >= 5000u && fx <= 2000000u) return (uint32_t)fx;
+    }
+    return otherwise;
+}
+
+/* Fill up to 512 bytes with field 100 (wire type 2), whose content does not matter */
+static int pad_packet(PbBuf *pb)
+{
+    uint32_t rem = pb->cap - pb->pos;
+    if (pb->overflow) return 0;
+    if (rem == 0u) return 1;
+    if (rem < 3u) return 0;
+    if (rem == 131u) {
+        /* One field cannot be 131 bytes long: its length takes one byte up to 127, then two. */
+        pb_tag(pb, 100u, 2u);
+        pb_varint(pb, 1u);
+        pb_put_byte(pb, 0u);
+        rem -= 4u;
+    }
+    pb_tag(pb, 100u, 2u);
+    rem -= (rem >= 132u) ? 4u : 3u;
+    pb_varint(pb, rem);
+    if (pb->pos + rem != pb->cap) return 0;
+    emb_memset(pb->buf + pb->pos, 0u, rem);
+    pb->pos += rem;
+    return 1;
+}
+
+/* One video frame: 512 bytes of GyroflowProtobuf */
+static int job_frame(Z8GfJob *job)
+{
+    const Z8GfMovInfo *mov = &job->mov;
+    const Z8GfScan *sc = &job->scan;
+    const uint32_t k = job->frame;
+    const int use_ibis  = (job->clip.flags & Z8_GF_FLAG_IBIS_SYNERGY) != 0u && sc->ibis_active;
+    const int allow_lvr = (job->clip.flags & Z8_GF_FLAG_ALLOW_LVR) != 0u;
+    const Z8GyMetaRecord *m;
+    uint8_t pkt512[Z8_GF_PROTO_SAMPLE_BYTES], hdr_pb[192], fmeta_buf[480], lens_buf[16];
+    PbBuf outer = { pkt512, 0u, (uint32_t)sizeof(pkt512), 0 };
+    PbBuf fmeta = { fmeta_buf, 0u, 0u, 0 };
+    PbBuf lens  = { lens_buf, 0u, (uint32_t)sizeof(lens_buf), 0 };
+    uint32_t hlen = 0u, cur_e, eu, exp_us_k, r_us, si, focal_k = mov->focal_mm_x1000;
+    int64_t cap_k, start_k, lo_axis, hi_axis;
+    uint64_t best_fdist = UINT64_MAX;
+    int rc;
+
+    /* Until the frame is complete nothing changes that a second attempt would not find again. */
+    rc = windows_fill(job, sc->best_ts + (uint64_t)(k + 1u) * mov->t_us, 1u);
+    if (rc != Z8_GF_OK) return rc;
+    if (job->meta_count == 0u) return Z8_GF_ERR_GY_FRAMES_EOF;
+    m = &job->meta_q[job->meta_head];
+
+    /* Exposure k-2 lead rule + frame-0 NCTG 1/16 cross-check */
+    cur_e = exp_from_raw(m->exp_base, m->exp_tv);
+    eu = (job->exp_h0 != 0u) ? job->exp_h0 : cur_e;
+    if (k == 0u && mov->exp_us > 0u) {
+        uint32_t diff = (eu > mov->exp_us) ? (eu - mov->exp_us) : (mov->exp_us - eu);
+        if (eu == 0u || diff > (mov->exp_us >> 4)) {
+            job->exp_from_file = 1u;
+            job->res.exp_nctg_fallback = 1u;
+        }
+    }
+    exp_us_k = (!job->exp_from_file && eu >= 1u && eu <= 30000000u) ? eu : mov->exp_us;
+
+    /* Rolling-shutter readout span R */
+    r_us = (m->readout_us >= 2000u && m->readout_us <= 18000u) ? m->readout_us
+                                                              : fallback_readout_us(mov->t_us, mov->vw);
+    if (k == 0u) {
+        job->res.readout_us_f0 = r_us;
+        hlen = build_gyroflow_header_pb(hdr_pb, (uint32_t)sizeof(hdr_pb), mov, r_us);
+        if (hlen == 0u) return Z8_GF_ERR_PROTO_OVERFLOW;
+    }
+    /* Leave at least 4 bytes for the padding:
+     * outer = magic(18) + ver(2) + [hdr(hlen+3)] + fmeta_tag_len(3) + pad(>=4) */
+    fmeta.cap = Z8_GF_PROTO_SAMPLE_BYTES - (20u + (k == 0u ? (hlen + 3u) : 0u) + 3u + 4u);
+    if (fmeta.cap > (uint32_t)sizeof(fmeta_buf)) fmeta.cap = (uint32_t)sizeof(fmeta_buf);
+
+    /* Exposure center & readout [start_k, end_k] on relative axis */
+    cap_k   = rel_ts(job, m->frame_ts_us) - (int64_t)mov->t_us + (int64_t)Z8_GF_ANCHOR_C_US +
+              (int64_t)(r_us >> 1) - (int64_t)(exp_us_k >> 1);
+    start_k = cap_k + (int64_t)(exp_us_k >> 1) - (int64_t)(r_us >> 1);
+    hi_axis = cap_k + (int64_t)(mov->t_us >> 1);
+    lo_axis = job->have_lo_next ? job->samp_lo_next : (cap_k - (int64_t)(mov->t_us >> 1));
+
+    rc = windows_fill(job, (hi_axis > 0) ? (sc->best_ts + (uint64_t)hi_axis) : sc->best_ts, 0u);
+    if (rc != Z8_GF_OK) return rc;
+
+    job->meta_head = (job->meta_head + 1u) & (EMB_META_Q_CAP - 1u);
+    job->meta_count--;
+    job->exp_h0 = job->exp_h1;
+    job->exp_h1 = cur_e;
+    job->frame++;
+
+    /* Find nearest live focal length sample in frame window */
+    for (si = 0u; si < job->imu_count; ++si) {
+        const Z8GyImuRecord *sr = &job->imu_q[(job->imu_head + si) & (EMB_IMU_WIN_CAP - 1u)];
+        int64_t ts_ax = rel_ts(job, sr->ts_us);
+        uint64_t dist = (ts_ax >= cap_k) ? (uint64_t)(ts_ax - cap_k) : (uint64_t)(cap_k - ts_ax);
+        uint32_t fx;
+        if (ts_ax < lo_axis) continue;
+        if (ts_ax >= hi_axis) break;
+        fx = focal_of(sr, 0u);
+        if (fx != 0u && dist < best_fdist) {
+            best_fdist = dist;
+            focal_k = fx;
+        }
+    }
+
+    /* Encode FrameMetadata header fields */
+    pb_f64(&fmeta, 1u, z8_gf_i64_to_f64_bits(start_k));
+    pb_f64(&fmeta, 2u, z8_gf_i64_to_f64_bits(start_k + (int64_t)r_us));
+    pb_u64(&fmeta, 3u, (uint64_t)(k + 1u));
+    if (exp_us_k > 0u) {
+        pb_f64(&fmeta, 5u, z8_gf_u64_to_f64_bits((uint64_t)exp_us_k));
+    }
+    pb_f32(&lens, 2u, z8_gf_ratio_to_f32_bits((uint64_t)focal_k, 1000u, 0));
+    pb_bytes(&fmeta, 16u, lens.buf, lens.pos);
+
+    /* Consume IMU samples in [lo_axis, hi_axis) into field 17 repeated IMUData */
+    while (job->imu_count > 0u) {
+        const Z8GyImuRecord *sr = &job->imu_q[job->imu_head];
+        int64_t ts_ax = rel_ts(job, sr->ts_us);
+        if (ts_ax >= hi_axis) {
+            job->samp_lo_next = ts_ax;
+            job->have_lo_next = 1u;
+            break;
+        }
+        if (ts_ax >= lo_axis) {
+            uint32_t gf32[3], af32[3], j;
+            int ib_app = 0, lvr_g = 0;
+            uint8_t imu_pb[48];
+            PbBuf ipb = { imu_pb, 0u, (uint32_t)sizeof(imu_pb), 0 };
+            compute_sample_imu_f32(sr, sc->bias_raw, job->ibis_win, focal_k, use_ibis, allow_lvr,
+                                   job->calib, gf32, af32, &ib_app, &lvr_g);
+            if (ib_app) job->res.ibis_applied_samples++;
+            if (lvr_g)  job->res.lvr_gated = 1u;
+            pb_f64(&ipb, 1u, z8_gf_i64_to_f64_bits(ts_ax));
+            for (j = 0u; j < 3u; ++j) pb_f32(&ipb, 2u + j, gf32[j]);
+            for (j = 0u; j < 3u; ++j) pb_f32(&ipb, 5u + j, af32[j]);
+            /* Guard against rare burst exceeding per-frame 512 B sample budget */
+            if (fmeta.pos + ipb.pos + 4u <= fmeta.cap) {
+                pb_bytes(&fmeta, 17u, ipb.buf, ipb.pos);
+            }
+            job->res.imu_used++;
+            job->samp_lo_next = ts_ax + 1;
+            job->have_lo_next = 1u;
+        }
+        job->imu_head = (job->imu_head + 1u) & (EMB_IMU_WIN_CAP - 1u);
+        job->imu_count--;
+    }
+
+    /* Prune old IBIS Hall samples > 50 ms behind current frame */
+    if (sc->best_ts + (uint64_t)(lo_axis > 0 ? lo_axis : 0) > 50000u) {
+        z8_gf_ibis_win_prune_before(job->ibis_win,
+                                    sc->best_ts + (uint64_t)(lo_axis > 0 ? lo_axis : 0) - 50000u);
+    }
+
+    pb_str(&outer, 1u, "GyroflowProtobuf");
+    pb_u64(&outer, 2u, 1u);
+    if (k == 0u) pb_bytes(&outer, 3u, hdr_pb, hlen);
+    pb_bytes(&outer, 4u, fmeta.buf, fmeta.pos);
+    if (fmeta.overflow || !pad_packet(&outer)) return Z8_GF_ERR_PROTO_OVERFLOW;
+    out_put(job, pkt512, Z8_GF_PROTO_SAMPLE_BYTES);
+    return Z8_GF_OK;
+}
+
+/* ---- .gcsv ---- */
+
+/* Gyroflow GCSV v1.3 header:
+ *   t in us -> tscale = 0.000001
+ *   gx,gy,gz in milli-deg/s -> gscale = 0.0000174532925 rad/s per unit
+ *   ax,ay,az in milli-(m/s^2) -> ascale = 0.000101971621 g per unit */
+static void csv_start(Z8GfJob *job)
+{
+    static const char k_hdr[] =
+        "GYROFLOW IMU LOG\n"
+        "version,1.3\n"
+        "id,NIKON_Z8_EL1\n"
+        "orientation,XYZ\n"
+        "tscale,0.000001\n"
+        "gscale,0.0000174532925\n"
+        "ascale,0.000101971621\n"
+        "t,gx,gy,gz,ax,ay,az\n";
+    windows_init(job, 0);
+    out_start(job, 0u, 0u);
+    out_put(job, k_hdr, (uint32_t)(sizeof(k_hdr) - 1u));
+    job->last_line_ts = 0u;
+}
+
+/* One sample. Sets eof_reached after the last one. */
+static int job_line(Z8GfJob *job, int *eof_reached)
+{
+    static const int8_t k_axis_sign[3] = { -1, 1, -1 };
+    const Z8GfScan *sc = &job->scan;
+    const int allow_lvr = (job->clip.flags & Z8_GF_FLAG_ALLOW_LVR) != 0u;
+    const Z8GyImuRecord *sr;
+    int32_t ibis_q16[3] = { 0, 0, 0 };
+    int ibis_rc = 0, rc;
+    char line[EMB_LINE_MAX];
+    uint32_t lp = 0u, j;
+
+    if (job->imu_count == 0u) {
+        rc = windows_fill(job, job->last_line_ts + 1u, 0u);
+        if (rc != Z8_GF_OK) return rc;
+        if (job->imu_count == 0u) {
+            *eof_reached = job->eof && job->rbuf_off >= job->rbuf_len;
+            /* Only sensor positions so far: make room for more of them. */
+            z8_gf_ibis_win_prune_before(job->ibis_win, UINT64_MAX);
+            return Z8_GF_OK;
+        }
+    }
+    sr = &job->imu_q[job->imu_head];
+    rc = windows_fill(job, sr->ts_us, 0u);
+    if (rc != Z8_GF_OK) return rc;
+
+    if ((job->clip.flags & Z8_GF_FLAG_IBIS_SYNERGY) != 0u && sc->ibis_active) {
+        ibis_rc = z8_gf_ibis_eval_rate_q16(job->ibis_win, sr->ts_us, focal_of(sr, Z8_GF_DEFAULT_FOCAL_X1000),
+                                           job->calib, allow_lvr, ibis_q16);
+        if (ibis_rc == 1) job->res.ibis_applied_samples++;
+        if (ibis_rc == -1) job->res.lvr_gated = 1u;
+    }
+    if (sr->ts_us > 50000u) z8_gf_ibis_win_prune_before(job->ibis_win, sr->ts_us - 50000u);
+
+    lp += fmt_i64(line + lp, rel_ts(job, sr->ts_us));
+    for (j = 0u; j < 3u; ++j) {
+        int64_t gq32 = ((int64_t)sr->gyro_raw[j] - (int64_t)sc->bias_raw[j]) *
+                       (int64_t)Z8_GF_Q_GYRO_Q32 * (int64_t)k_axis_sign[j];
+        if (ibis_rc == 1) gq32 -= ((int64_t)ibis_q16[j] * 65536LL);
+        line[lp++] = ',';
+        lp += fmt_i64(line + lp, q32_to_milli(gq32));
+    }
+    for (j = 0u; j < 3u; ++j) {
+        int64_t aq32 = (int64_t)sr->accel_raw[j] * (int64_t)Z8_GF_Q_ACC_Q32 * (int64_t)k_axis_sign[j];
+        line[lp++] = ',';
+        lp += fmt_i64(line + lp, q32_to_milli(aq32));
+    }
+    line[lp++] = '\n';
+    out_put(job, line, lp);
+
+    job->res.imu_used++;
+    job->last_line_ts = sr->ts_us;
+    job->imu_head = (job->imu_head + 1u) & (EMB_IMU_WIN_CAP - 1u);
+    job->imu_count--;
+    return Z8_GF_OK;
+}
+
+/* ---- the job as a whole ---- */
+
+int z8_gf_job_begin(Z8GfJob *job, const Z8GfPlatformOps *ops, const Z8GfClip *clip,
+                    const Z8GyroIbisCalib *calib, const uint32_t *stop)
+{
+    int32_t fd = -1;
+
+    emb_memset(job, 0u, (uint32_t)sizeof(*job));
+    job->ops   = ops;
+    job->calib = calib;
+    job->stop  = stop;
+    job->gy_fd = -1;
+    emb_memcpy(&job->clip, clip, (uint32_t)sizeof(*clip));
+
+    job->big      = (uint8_t *)ops->alloc_general(ops->ctx, EMB_PRE_BIAS_CAP * Z8_GY_REC_BYTES);
+    job->rbuf     = (uint8_t *)ops->alloc_general(ops->ctx, EMB_GY_READ_RECS * Z8_GY_REC_BYTES);
+    job->imu_q    = (Z8GyImuRecord *)ops->alloc_general(ops->ctx, EMB_IMU_WIN_CAP * Z8_GY_REC_BYTES);
+    job->meta_q   = (Z8GyMetaRecord *)ops->alloc_general(ops->ctx, EMB_META_Q_CAP * Z8_GY_REC_BYTES);
+    job->ibis_win = (Z8GfIbisWindow *)ops->alloc_general(ops->ctx, (uint32_t)sizeof(Z8GfIbisWindow));
+    if (!job->big || !job->rbuf || !job->imu_q || !job->meta_q || !job->ibis_win) {
+        z8_gf_job_end(job);
+        return Z8_GF_ERR_ALLOC;
+    }
+
+    /* N-RAW with a proxy: the camera reports the .MP4 file, and the .NEV file is next to it. */
+    if (emb_same4((const uint8_t *)clip->ext, ".NEV")) {
+        job->want_csv = 1u;
+        job->phase    = JOB_SCAN;
+    } else {
+        job->want_mov = 1u;
+        job->phase    = JOB_PARSE;
+        if (job_open(job, ".NEV", Z8_GF_VFS_O_RDONLY, &fd) == Z8_GF_OK && fd >= 0) {
+            (void)ops->vfs_close(ops->ctx, fd);
+            job->want_csv = 1u;
+        }
+    }
+    job->mov.t_us = 16667u;   /* Until the movie says something else */
+    return Z8_GF_OK;
+}
+
+void z8_gf_job_end(Z8GfJob *job)
+{
+    const Z8GfPlatformOps *ops = job->ops;
+    if (!ops) return;
+    if (job->big)      ops->free_general(ops->ctx, job->big);
+    if (job->rbuf)     ops->free_general(ops->ctx, job->rbuf);
+    if (job->imu_q)    ops->free_general(ops->ctx, job->imu_q);
+    if (job->meta_q)   ops->free_general(ops->ctx, job->meta_q);
+    if (job->ibis_win) ops->free_general(ops->ctx, job->ibis_win);
+    job->big      = (uint8_t *)0;
+    job->rbuf     = (uint8_t *)0;
+    job->imu_q    = (Z8GyImuRecord *)0;
+    job->meta_q   = (Z8GyMetaRecord *)0;
+    job->ibis_win = (Z8GfIbisWindow *)0;
+    job->phase    = JOB_NONE;
+}
+
+int z8_gf_job_active(const Z8GfJob *job)
+{
+    return job->phase != JOB_NONE;
+}
+
+/* The movie is complete or given up. Is there more to do? */
+static void movie_done(Z8GfJob *job)
+{
+    job->want_mov = 0u;
+    if (!job->want_csv) {
+        job->phase = JOB_DONE;
+    } else if (job->scan.anchor_ord != 0u) {
+        csv_start(job);
+        job->phase = JOB_CSV;
+    } else {
+        emb_memset(&job->scan, 0u, (uint32_t)sizeof(job->scan));
+        rewind_gy(job);
+        job->phase = JOB_SCAN;
+    }
+}
+
+int z8_gf_job_give_up(Z8GfJob *job, int err)
+{
+    int was_scan = job->phase == JOB_SCAN;
+    job->res.err = err;
+    if (job->want_mov) {
+        /* Unless the file is not mine any more */
+        if (job->phase >= JOB_FRAMES && err != Z8_GF_ERR_MOV_CHANGED) {
+            close_free_box(job);
+        }
+        write_diag_z8a(job->ops, job->clip.base, &job->res, job->clip.open_us, job->clip.open_mseq);
+        if (was_scan) job->want_csv = 0u;   /* It would read the same file */
+        movie_done(job);
+    } else {
+        job->phase = JOB_DONE;
+    }
+    return job->phase == JOB_DONE ? err : Z8_GF_BUSY;
+}
+
+static int job_piece(Z8GfJob *job)
+{
+    int rc = Z8_GF_OK, end = 0;
+
+    /* Room for the next piece, or the end of a phase: `big` goes to the card first. */
+    if (job->phase == JOB_FRAMES || job->phase == JOB_CSV) {
+        uint32_t next = (job->phase == JOB_FRAMES) ? Z8_GF_PROTO_SAMPLE_BYTES : EMB_LINE_MAX;
+        if (job->big_sent != 0u || job->big_used + next > EMB_IO_BUF_CAP) {
+            return out_flush(job, job->phase == JOB_FRAMES ? job->clip.ext : ".gcsv");
+        }
+    }
+    switch (job->phase) {
+    case JOB_PARSE:
+        rc = job_parse(job);
+        if (rc != Z8_GF_OK) break;
+        if (job->mov.already_embedded) {
+            job->res.skipped_duplicate = 1u;
+            movie_done(job);
+        } else {
+            job->phase = JOB_SCAN;
+        }
+        break;
+    case JOB_SCAN:
+        rc = job_scan(job);
+        if (rc != Z8_GF_OK || !job->eof) break;
+        if (job->want_mov) {
+            frames_start(job);
+            job->phase = JOB_FRAMES;
+        } else {
+            csv_start(job);
+            job->phase = JOB_CSV;
+        }
+        break;
+    case JOB_FRAMES:
+        rc = job_frame(job);
+        if (rc == Z8_GF_OK && job->frame == job->mov.nframes) {
+            /* `big` is 32 KiB, so the moov always fits behind the last frames. */
+            job->big_used += build_second_moov(job->big + job->big_used, EMB_MOOV_BYTES, &job->mov,
+                                               job->mov.orig_end + 16u);
+            job->phase = JOB_MOOV;
+        }
+        break;
+    case JOB_MOOV:
+        rc = out_flush(job, job->clip.ext);
+        if (rc == Z8_GF_OK && job->big_used == 0u) {
+            if (job->out_done == mdat_bytes(&job->mov) + EMB_MOOV_BYTES) job->phase = JOB_COMMIT;
+            else rc = Z8_GF_ERR_MOV_WRITE;
+        }
+        break;
+    case JOB_COMMIT:
+        rc = job_commit(job);
+        if (rc == Z8_GF_OK) movie_done(job);
+        break;
+    case JOB_CSV:
+        rc = job_line(job, &end);
+        if (rc == Z8_GF_OK && end) job->phase = JOB_CSV_END;
+        break;
+    case JOB_CSV_END:
+        rc = out_flush(job, ".gcsv");
+        if (rc == Z8_GF_OK && job->big_used == 0u) {
+            job->csv_done = 1u;
+            job->phase = JOB_DONE;
+        }
+        break;
+    default:
+        break;
+    }
+    return rc;
+}
+
+int z8_gf_job_step(Z8GfJob *job, uint32_t budget_us)
+{
+    const Z8GfPlatformOps *ops = job->ops;
+    uint64_t start = ops->now_us(ops->ctx);
+    int rc;
+
+    do {
+        rc = job_piece(job);
+        if (rc == Z8_GF_OK && job->phase != JOB_DONE) rc = Z8_GF_BUSY;
+    } while (rc == Z8_GF_BUSY && !job_stopped(job) && ops->now_us(ops->ctx) - start < budget_us);
+
+    close_gy(job);
+    return (job->phase == JOB_DONE) ? job->res.err : rc;
 }

@@ -31,27 +31,11 @@ extern "C" {
 /* Magic identifiers */
 #define Z8_GF_STATE_MAGIC       UINT32_C(0x31525947) /* 'GYR1' */
 #define Z8_GF_DIAG_MAGIC        UINT64_C(0x0031444746385A47) /* "GZ8FGD1\0" */
-#define Z8_GF_ABI_VERSION       UINT32_C(2)
 
 /* Enable / feature flags (config_flags) */
 #define Z8_GF_FLAG_ENABLE           (1u << 0)  /* Master module enable             */
 #define Z8_GF_FLAG_IBIS_SYNERGY     (1u << 1)  /* Phase 2: subtract IBIS motion    */
-#define Z8_GF_FLAG_DELETE_GY_ON_OK  (1u << 2)  /* Remove ~GY after clean MOV embed */
 #define Z8_GF_FLAG_ALLOW_LVR        (1u << 3)  /* Allow IBIS synergy when LVR ON   */
-#define Z8_GF_FLAG_NEV_SIDECAR_GCSV (1u << 4)  /* Export .gcsv sidecar for .NEV    */
-#define Z8_GF_FLAG_KEEP_RAW_GY      (1u << 5)  /* Always keep ~GY even on success  */
-#define Z8_GF_FLAG_ASYNC_WRITER     (1u << 6)  /* Single-worker VFS (~GY + embed)  */
-
-/* Runtime telemetry / warning status bits (status_flags) */
-#define Z8_GF_STAT_ICM_ARMED        (1u << 0)
-#define Z8_GF_STAT_RECORDING        (1u << 1)
-#define Z8_GF_STAT_EMBEDDING        (1u << 2)
-#define Z8_GF_STAT_BVR_ACTIVE_LAST  (1u << 3)  /* BodyVR IBIS was ON during clip   */
-#define Z8_GF_STAT_LVR_ACTIVE_LAST  (1u << 4)  /* Lens optical VR was ON           */
-#define Z8_GF_STAT_IBIS_APPLIED     (1u << 5)  /* Phase 2 residual math applied    */
-#define Z8_GF_STAT_NEV_GCSV_WRITTEN (1u << 6)  /* Sidecar .gcsv exported for .NEV  */
-#define Z8_GF_STAT_ROLLBACK_FREE    (1u << 7)  /* Failed MOV tail safely neutered  */
-#define Z8_GF_STAT_DUPLICATE_SKIP   (1u << 8)  /* Already-embedded clip skipped    */
 
 /* Error codes (0 = OK) */
 #define Z8_GF_OK                    0
@@ -70,6 +54,7 @@ extern "C" {
 #define Z8_GF_ERR_MOV_SEEK         -23
 #define Z8_GF_ERR_MOV_WRITE        -24
 #define Z8_GF_ERR_PROTO_OVERFLOW   -25
+#define Z8_GF_ERR_MOV_CHANGED      -26  /* Not the size it had after the last write */
 #define Z8_GF_ERR_GCSV_WRITE       -30
 
 /* ============================================================================
@@ -87,7 +72,6 @@ extern "C" {
 #define Z8_C311_FN_VFS_READ         UINT64_C(0x402DD6C8)
 #define Z8_C311_FN_VFS_WRITE        UINT64_C(0x402DD78C)
 #define Z8_C311_FN_VFS_LSEEK64      UINT64_C(0x402DD8E8)
-#define Z8_C311_FN_VFS_REMOVE       UINT64_C(0x402DDA4C)
 
 /* Stock C3.11 DRAM hardware globals */
 #define Z8_C311_DRAM_ICM_HANDLE     UINT64_C(0x0A02E55FB0) /* uint32_t I2C handle          */
@@ -112,11 +96,13 @@ extern "C" {
  *   type 1: ICM-42605 200 Hz 6-axis sample (backward compatible)
  *   type 2: VrCtx per-frame exposure + readout_us metadata (backward compatible)
  *   type 3: Phase 2 BodyVR 5-point sub-frame IBIS Hall sample (extensible)
+ *   type 4: the clip, first record of the file. An interrupted job needs it
  * ============================================================================ */
 #define Z8_GY_REC_BYTES             32u
 #define Z8_GY_TYPE_IMU_SAMPLE       1u
 #define Z8_GY_TYPE_FRAME_META       2u
 #define Z8_GY_TYPE_IBIS_HALL        3u
+#define Z8_GY_TYPE_CLIP             4u
 
 typedef struct {
     uint32_t type;          /* +0x00: Z8_GY_TYPE_IMU_SAMPLE (1)                    */
@@ -154,6 +140,15 @@ typedef struct {
     int16_t  bvr_gyro_roll; /* +0x1E: BodyVR packet +0x52 gyro roll cross-check    */
 } Z8GyIbisRecord;
 
+typedef struct {
+    uint32_t type;          /* +0x00: Z8_GY_TYPE_CLIP (4)                          */
+    uint32_t open_mseq;     /* +0x04: frame metadata before the movie file opened  */
+    uint64_t open_us;       /* +0x08: time when the movie file opened (us)         */
+    uint32_t config_flags;  /* +0x10: Z8_GF_FLAG_* at that time                    */
+    uint32_t reserved[3];
+} Z8GyClipRecord;
+
+_Static_assert(sizeof(Z8GyClipRecord) == Z8_GY_REC_BYTES, "Z8GyClipRecord must be 32 B");
 _Static_assert(sizeof(Z8GyImuRecord) == Z8_GY_REC_BYTES, "Z8GyImuRecord must be 32 B");
 _Static_assert(sizeof(Z8GyMetaRecord) == Z8_GY_REC_BYTES, "Z8GyMetaRecord must be 32 B");
 _Static_assert(sizeof(Z8GyIbisRecord) == Z8_GY_REC_BYTES, "Z8GyIbisRecord must be 32 B");
@@ -204,28 +199,6 @@ static inline Z8GyroIbisCalib z8_gyro_ibis_default_calib(void) {
     c.diff_half_ms      = 5u;     /* +-5 ms central difference        */
     return c;
 }
-
-/* Top-level runtime telemetry snapshot (read-only observable over USB/UI) */
-typedef struct {
-    uint32_t magic;              /* +0x00: Z8_GF_STATE_MAGIC ('GYR1')      */
-    uint32_t abi_version;        /* +0x04: Z8_GF_ABI_VERSION               */
-    uint32_t config_flags;       /* +0x08: Z8_GF_FLAG_*                    */
-    uint32_t status_flags;       /* +0x0C: Z8_GF_STAT_*                    */
-    int32_t  last_err;           /* +0x10: Z8_GF_OK or Z8_GF_ERR_*         */
-    uint32_t clips_embedded_ok;  /* +0x14: successful MOV embeds           */
-    uint32_t clips_gcsv_ok;      /* +0x18: successful NEV .gcsv sidecars   */
-    uint32_t clips_failed;       /* +0x1C: failed embeds (free-box safe)   */
-    uint32_t imu_samples_total;  /* +0x20: total ICM-42605 samples read    */
-    uint32_t ibis_samples_total; /* +0x24: total BodyVR Hall sub-samples   */
-    uint32_t last_readout_us;    /* +0x28: latest tracked TM-HDMAC0_5 span */
-    uint32_t last_odr_us;        /* +0x2C: latest OLS-estimated ODR (us)   */
-    uint32_t last_nframes;       /* +0x30: video frames in last clip       */
-    uint32_t last_ibis_active;   /* +0x34: 1 if IBIS was active in clip    */
-    uint64_t last_open_us;       /* +0x38: timestamp of last clip open     */
-    char     last_clip_base[64]; /* +0x40: last clip path without ext      */
-} Z8GfTelemSnapshot;
-
-_Static_assert(sizeof(Z8GfTelemSnapshot) == 128u, "Z8GfTelemSnapshot must be 128 B");
 
 #ifdef __cplusplus
 }

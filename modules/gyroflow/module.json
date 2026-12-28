@@ -1,10 +1,30 @@
 {
   "schema": "z8-extended.module/v1",
   "id": "gyroflow",
-  "units": ["el1/z8_gyro_ols.c", "el1/z8_gyro_ibis.c", "el1/z8_gyro_stream.c", "el1/z8_gyro_embed.c", "el1/z8_gyro_platform_el1.c", "el1/z8_gyro_trampolines.S"],
+  "units": ["el1/z8_gyro_ols.c", "el1/z8_gyro_ibis.c", "el1/z8_gyro_stream.c", "el1/z8_gyro_embed.c", "el1/z8_gyro_jobs.c", "el1/z8_gyro_platform_el1.c", "el1/z8_gyro_trampolines.S"],
   "include": ["include"],
   "exports": [],
-  "events": {"tick": "z8_gf_el1_tick"},
+  "config": {
+    "magic": "ZGF1",
+    "apply": "z8_gf_apply",
+    "values": [{"key": "mode", "max": 2}]
+  },
+  "menu": {
+    "key": "mode",
+    "title": {"en": "Gyroflow data", "sc": "Gyroflow 数据", "tc": "Gyroflow 資料", "ja": "Gyroflow データ"},
+    "help": {
+      "en": "Add gyro data to movies for\nGyroflow after recording.\nN-RAW gets a .gcsv file.\nRaw gyro keeps the movement\nof the stabilized sensor.",
+      "sc": "录制后把陀螺仪数据写入视频，\n供 Gyroflow 防抖使用。\nN-RAW 另存 .gcsv 文件。\n“原始”不扣除机身防抖带来\n的传感器移动。",
+      "tc": "錄製後把陀螺儀資料寫入影片，\n供 Gyroflow 防震使用。\nN-RAW 另存 .gcsv 檔案。\n「原始」不扣除機身防震帶來\n的感光元件移動。",
+      "ja": "撮影後にジャイロデータを\n動画へ追加（Gyroflow 用）。\nN-RAW は .gcsv に保存。\n「未補正」はセンサー手ブレ\n補正の動きを差し引きません。"
+    },
+    "choices": [
+      {"en": "Off", "sc": "关闭", "tc": "關閉", "ja": "しない"},
+      {"en": "On", "sc": "开启", "tc": "開啟", "ja": "する"},
+      {"en": "Raw gyro", "sc": "原始", "tc": "原始", "ja": "未補正"}
+    ]
+  },
+  "events": {"tick": "z8_gf_tick", "shutdown": "z8_gf_shutdown", "resume": "z8_gf_resume", "card": "z8_gf_card"},
   "hooks": [
     {"va": "0x40C8AC64", "stock": "5153c079", "kind": "B", "handler": "z8_gf_tramp_imu_tick", "why": "IMU task"},
     {"va": "0x40C00A54", "stock": "f30300aa", "kind": "B", "handler": "z8_gf_tramp_irq", "why": "Interrupt wrapper"},
