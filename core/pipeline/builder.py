@@ -441,6 +441,28 @@ def required_paths_for_plan(plan: dict, *, font_path: Path | None = None) -> lis
         req += [
             r / 'modules/usb-diag/stub/usb_diag_stub.c',
         ]
+    if plan.get('gyroflow_enabled'):
+        req += [
+            r / 'modules/gyroflow/include/z8_gyroflow_abi.h',
+            r / 'modules/gyroflow/include/z8_gyro_platform.h',
+            r / 'modules/gyroflow/include/z8_gyro_ols.h',
+            r / 'modules/gyroflow/include/z8_gyro_ibis.h',
+            r / 'modules/gyroflow/include/z8_gyro_stream.h',
+            r / 'modules/gyroflow/include/z8_gyro_embed.h',
+            r / 'modules/gyroflow/el1/z8_gyro_ols.c',
+            r / 'modules/gyroflow/el1/z8_gyro_ibis.c',
+            r / 'modules/gyroflow/el1/z8_gyro_stream.c',
+            r / 'modules/gyroflow/el1/z8_gyro_embed.c',
+            r / 'modules/gyroflow/el1/z8_gyro_platform_el1.c',
+            r / 'modules/gyroflow/el1/z8_gyro_trampolines.S',
+            r / 'modules/gyroflow/el1/z8_gyro_nand_manifest.c',
+            r / 'modules/gyroflow/host/z8_gyro_tool.py',
+            r / 'modules/gyroflow/host/build_gyroflow_el1.py',
+        ]
+    else:
+        req += [
+            r / 'modules/gyroflow/stub/gyroflow_stub.c',
+        ]
     if plan.get('bird_af_enabled'):
         req += [r / 'modules/bird-af' / name for name in (*BIRD_AF_UNITS, 'bird_link.h')]
         req += [r / 'modules/bird-af/rules' / name for name in (

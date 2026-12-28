@@ -126,6 +126,17 @@
       "banks": [],
       "summary": "Optional strictly read-only EL1 USB PTP diagnostic hooks (0x95E0..0x95E3; hard-rejects memory write/card write/MMIO/shell) and cross-platform host probe z8_nf_probe.py. Disabled by default (zero USB ROM hooks); opt in via --enable usb-diag."
     },
+    "gyroflow": {
+      "name": "Pure-EL1 200 Hz IMU Telemetry & BodyVR IBIS Synergy (Gyroflow)",
+      "path": "modules/gyroflow",
+      "license": "GPL-3.0-only",
+      "optional": true,
+      "default_enabled": false,
+      "stub_source": "modules/gyroflow/stub/gyroflow_stub.c",
+      "depends": ["core"],
+      "banks": [],
+      "summary": "Optional NAND-relocatable Pure-EL1 200 Hz ICM-42605 IMU capture, hardware TM/HDMAC0_5 readout timing, VrCtx k-2 exposure sync, BodyVR 5-point IBIS Hall synergy (focal-length-scaled residual angular velocity), and synchronous 64-bit MOV tail embedding (GyroflowProtobuf) + N-RAW .gcsv export. Zero fixed ROM banks reserved (loads via NAND manifest or relocatable EL1 image)."
+    },
     "bird-af": {
       "name": "Bird AF (Finder + Examiner, One Set of Rules, Own Focus)",
       "path": "modules/bird-af",
