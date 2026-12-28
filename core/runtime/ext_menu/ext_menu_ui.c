@@ -508,7 +508,6 @@ typedef struct {
     uint32_t epoch;
     uint32_t timer_epoch;
     uint32_t view;
-    uint32_t feature; /* of VIEW_FEATURE */
     uint32_t language;
     uint32_t bound;
     uint32_t root_focus;
@@ -539,7 +538,10 @@ typedef struct {
     uint32_t c64_del_armed_idx; /* 0 = none, else (slot_idx + 1) */
     uint32_t c64_del_count;
     ExtC64SlotSummary c64_del_items[110];
+    uint32_t feature; /* of VIEW_FEATURE */
 } ExtUiCtx;
+/* Test tools read these two on the camera. New fields go to the end. */
+_Static_assert(offsetof(ExtUiCtx, view) == 28u && offsetof(ExtUiCtx, row_count) == 76u, "ExtUiCtx prefix");
 
 /* Exact Nikon Z8 C3.11 action request ABI (0x403DB910 -> 0x40508DA0 -> 0x40508E04). */
 typedef struct {
