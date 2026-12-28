@@ -19,13 +19,9 @@
 #include "z8_video_dual.h"
 #include "vdc_policy.h"
 #include "vdc_engine.h"
-#include "ext_menu.h"
 
 /* Host backing global required by z8_video_dual.h under V71R7_HOST_TEST */
 Z8VideoDualState z8_vdc_host_state;
-
-void ext_cfg_set_vdc_host(uint8_t raw_proxy_mode, uint8_t std_video_mode);
-void ext_cfg_snapshot_vdc_host(ExtSnapshot *out);
 
 static Z8VdcCardInfo make_cards(uint32_t primary_slot,
                                 uint32_t pri_state, uint32_t pri_exfat,
@@ -2011,137 +2007,30 @@ static void test_engine_open_guards_fail_fast_and_no_double_open(void) {
     }
 }
 
-/* ============================================================================
- * Task 3: Persistent Global Configuration (ExtVideoDualCfg) & Mirror Sync
- * ============================================================================ */
-
-static void test_vdc_cfg_encode_decode_roundtrip(void) {
-    assert(sizeof(ExtVideoDualCfg) == EXT_VDC_CFG_BYTES);
-    assert(EXT_VDC_CFG_BYTES == 32u);
-    assert(EXT_VDC_CFG_MAGIC == Z8_VDC_MAGIC);
-    assert(!ext_vdc_cfg_valid(NULL));
-
-    /* All valid (raw_proxy_mode 0..3, std_video_mode 0..1) combinations round-trip */
-    uint32_t seq = 1u;
-    for (uint8_t rp = 0u; rp <= 3u; ++rp) {
-        for (uint8_t sv = 0u; sv <= 1u; ++sv) {
-            ExtVideoDualCfg cfg;
-            memset(&cfg, 0xAA, sizeof(cfg));
-            cfg.raw_proxy_mode = rp;
-            cfg.std_video_mode = sv;
-            ext_vdc_cfg_finalize(&cfg, seq);
-
-            assert(cfg.magic == EXT_VDC_CFG_MAGIC);
-            assert(cfg.version == EXT_VDC_CFG_VERSION);
-            assert(cfg.bytes == EXT_VDC_CFG_BYTES);
-            assert(cfg.seq == seq);
-            assert(cfg.raw_proxy_mode == rp);
-            assert(cfg.std_video_mode == sv);
-            for (size_t i = 0u; i < sizeof(cfg.reserved); ++i) {
-                assert(cfg.reserved[i] == 0u);
-            }
-            assert(ext_vdc_cfg_valid(&cfg) == 1);
-
-            /* Flipping any single byte in the 32-byte record must fail validation */
-            for (size_t b = 0u; b < sizeof(cfg); ++b) {
-                ExtVideoDualCfg corrupt = cfg;
-                ((uint8_t *)&corrupt)[b] ^= 0x01u;
-                assert(ext_vdc_cfg_valid(&corrupt) == 0);
-            }
-            ++seq;
+/* The settings from the menu. They reach the state and leave a recording alone. */
+static void test_apply_settings(void) {
+    uint8_t values[2];
+    memset(&z8_vdc_host_state, 0, sizeof(z8_vdc_host_state));
+    z8_vdc_host_state.session.active = 1u;
+    z8_vdc_host_state.session.mode = Z8_VDC_M3_PROXY_BOTH;
+    z8_vdc_host_state.diag_sessions_ok = 5u;
+    for (uint32_t raw = 0u; raw <= Z8_VDC_PROXY_OFF; ++raw) {
+        for (uint32_t std = 0u; std <= Z8_VDC_STD_BOTH; ++std) {
+            values[0] = (uint8_t)raw;
+            values[1] = (uint8_t)std;
+            z8_vdc_apply(values);
+            assert(z8_vdc_host_state.raw_proxy_mode == raw);
+            assert(z8_vdc_host_state.std_video_mode == std);
         }
     }
-
-    /* Out-of-range raw_proxy_mode = 4 fails validation even with matching CRC */
-    {
-        ExtVideoDualCfg bad;
-        memset(&bad, 0, sizeof(bad));
-        ext_vdc_cfg_finalize(&bad, 10u);
-        bad.raw_proxy_mode = 4u;
-        bad.crc32 = ext_crc32_ieee((const uint8_t *)&bad, offsetof(ExtVideoDualCfg, crc32));
-        assert(ext_vdc_cfg_valid(&bad) == 0);
-    }
-
-    /* Out-of-range std_video_mode = 2 fails validation even with matching CRC */
-    {
-        ExtVideoDualCfg bad;
-        memset(&bad, 0, sizeof(bad));
-        ext_vdc_cfg_finalize(&bad, 11u);
-        bad.std_video_mode = 2u;
-        bad.crc32 = ext_crc32_ieee((const uint8_t *)&bad, offsetof(ExtVideoDualCfg, crc32));
-        assert(ext_vdc_cfg_valid(&bad) == 0);
-    }
-
-    /* Non-zero reserved byte fails validation even with matching CRC */
-    {
-        ExtVideoDualCfg bad;
-        memset(&bad, 0, sizeof(bad));
-        ext_vdc_cfg_finalize(&bad, 12u);
-        bad.reserved[5] = 1u;
-        bad.crc32 = ext_crc32_ieee((const uint8_t *)&bad, offsetof(ExtVideoDualCfg, crc32));
-        assert(ext_vdc_cfg_valid(&bad) == 0);
-    }
-
-    /* Finalize clamps out-of-range fields to 0 */
-    {
-        ExtVideoDualCfg clamped;
-        memset(&clamped, 0, sizeof(clamped));
-        clamped.raw_proxy_mode = 99u;
-        clamped.std_video_mode = 7u;
-        ext_vdc_cfg_finalize(&clamped, 42u);
-        assert(clamped.raw_proxy_mode == Z8_VDC_PROXY_PRIMARY);
-        assert(clamped.std_video_mode == Z8_VDC_STD_PRIMARY);
-        assert(ext_vdc_cfg_valid(&clamped) == 1);
-    }
-
-    /* NULL pointer guard in ext_vdc_cfg_finalize */
-    ext_vdc_cfg_finalize(NULL, 1u);
-}
-
-static void test_vdc_cfg_default_and_mirror_sync(void) {
-    /* Cold-boot zeroed state: snapshot defaults to (0, 0) */
+    assert(z8_vdc_host_state.session.active == 1u);
+    assert(z8_vdc_host_state.session.mode == Z8_VDC_M3_PROXY_BOTH);
+    assert(z8_vdc_host_state.diag_sessions_ok == 5u);
+    memset(values, 0, sizeof(values));                  /* no card or safe mode: stock */
+    z8_vdc_apply(values);
+    assert(z8_vdc_host_state.raw_proxy_mode == Z8_VDC_PROXY_PRIMARY);
+    assert(z8_vdc_host_state.std_video_mode == Z8_VDC_STD_PRIMARY);
     memset(&z8_vdc_host_state, 0, sizeof(z8_vdc_host_state));
-    ExtSnapshot snap;
-    memset(&snap, 0xFF, sizeof(snap));
-    ext_cfg_snapshot_vdc_host(&snap);
-    assert(snap.vdc_raw_proxy == Z8_VDC_PROXY_PRIMARY);
-    assert(snap.vdc_std_video == Z8_VDC_STD_PRIMARY);
-
-    /* Setting valid (2, 1) syncs both DRAM mirror (with magic/version) and snapshot */
-    ext_cfg_set_vdc_host(Z8_VDC_PROXY_BOTH, Z8_VDC_STD_BOTH);
-    assert(z8_vdc_host_state.magic == Z8_VDC_MAGIC);
-    assert(z8_vdc_host_state.version == Z8_VDC_VERSION);
-    assert(z8_vdc_host_state.raw_proxy_mode == Z8_VDC_PROXY_BOTH);
-    assert(z8_vdc_host_state.std_video_mode == Z8_VDC_STD_BOTH);
-
-    ext_cfg_snapshot_vdc_host(&snap);
-    assert(snap.vdc_raw_proxy == Z8_VDC_PROXY_BOTH);
-    assert(snap.vdc_std_video == Z8_VDC_STD_BOTH);
-
-    /* Setting valid (3, 0) updates cleanly */
-    ext_cfg_set_vdc_host(Z8_VDC_PROXY_OFF, Z8_VDC_STD_PRIMARY);
-    assert(z8_vdc_host_state.raw_proxy_mode == Z8_VDC_PROXY_OFF);
-    assert(z8_vdc_host_state.std_video_mode == Z8_VDC_STD_PRIMARY);
-    ext_cfg_snapshot_vdc_host(&snap);
-    assert(snap.vdc_raw_proxy == Z8_VDC_PROXY_OFF);
-    assert(snap.vdc_std_video == Z8_VDC_STD_PRIMARY);
-
-    /* Out-of-range (99, 99) clamps safely to (0, 0) */
-    ext_cfg_set_vdc_host(99u, 99u);
-    assert(z8_vdc_host_state.magic == Z8_VDC_MAGIC);
-    assert(z8_vdc_host_state.raw_proxy_mode == Z8_VDC_PROXY_PRIMARY);
-    assert(z8_vdc_host_state.std_video_mode == Z8_VDC_STD_PRIMARY);
-    ext_cfg_snapshot_vdc_host(&snap);
-    assert(snap.vdc_raw_proxy == Z8_VDC_PROXY_PRIMARY);
-    assert(snap.vdc_std_video == Z8_VDC_STD_PRIMARY);
-
-    /* Partial out-of-range clamps only the invalid field */
-    ext_cfg_set_vdc_host(4u, 1u);
-    assert(z8_vdc_host_state.raw_proxy_mode == Z8_VDC_PROXY_PRIMARY);
-    assert(z8_vdc_host_state.std_video_mode == Z8_VDC_STD_BOTH);
-    ext_cfg_set_vdc_host(3u, 2u);
-    assert(z8_vdc_host_state.raw_proxy_mode == Z8_VDC_PROXY_OFF);
-    assert(z8_vdc_host_state.std_video_mode == Z8_VDC_STD_PRIMARY);
 }
 
 /* Item 1.1: Stock 0x40729f18 secondary-slot space & DCF dir-full pre-check */
@@ -2491,10 +2380,8 @@ int main(void) {
     test_engine_rescue_mode_and_primary_faults();
     test_engine_finalize_claims_under_lock();
 
-    /* Task 3: Persistent Global Configuration & Mirror Sync tests */
-    test_vdc_cfg_encode_decode_roundtrip();
-    test_vdc_cfg_default_and_mirror_sync();
+    test_apply_settings();
 
-    printf("PASS: test_video_dual_host (Task 1 policy + Task 2 engine + Task 3 cfg)\n");
+    printf("PASS: test_video_dual_host (policy, engine, settings)\n");
     return 0;
 }

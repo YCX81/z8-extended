@@ -192,7 +192,7 @@ void z8_fs_plat_release_class24(struct z8_nfsp_allocation *blk);
 int  z8_fs_plat_clean_dcache(uint8_t *cpu, uint32_t bytes);
 uint64_t z8_fs_plat_time_us(void);
 
-/* High-speed burst rate override query (stub returns 0 when hs-rate is not linked) */
+/* High-speed burst rate override query (0 in a build without hs-rate) */
 int z8_hs_rate_frame_engaged(uint64_t step_ctx);
 int z8_hs_rate_meta_engaged(uint64_t meta_src);
 

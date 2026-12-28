@@ -114,10 +114,8 @@ uint32_t z8_hs_rate_bump(uint32_t *counter);
 
 uint32_t z8_hs_rate_state_bytes(void);
 
-/* ---- the EL1 runtime (z8_hs_rate_runtime.c) and its zero-overhead stub ----
- * A build without --with-nfp links the stub: engaged is 0, c40_num and
- * post_limit answer 0, state is NULL and hw_apply does nothing. The stock
- * 30 and 120 fps stand. */
+/* ---- the EL1 runtime (z8_hs_rate_runtime.c) ----
+ * In a build without the module the two exports of module.json return 0. */
 
 /* 1 while an override engages at the current position of the dial (C40 or
  * C140). */
@@ -173,7 +171,7 @@ int32_t z8_hs_rate_exp_lv_tv_clamp(int32_t stock_tv192);
 int32_t z8_hs_rate_exp_pa_floor(void);
 int32_t z8_hs_rate_exp_pa_clamp(int32_t tv192);
 
-/* The state block. NULL without an address (the stub). */
+/* The state block. NULL without an address. */
 volatile Z8HsRateState *z8_hs_rate_state(void);
 
 /* The menu side. 1 switches an option on, anything else off. Both off,

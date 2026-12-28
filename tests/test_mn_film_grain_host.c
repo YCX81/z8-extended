@@ -88,6 +88,8 @@ uint64_t filmsim_host_review_scaler(void *params)
 }
 
 /* ---- Minimal link stubs for non-MakerNote photo_hooks.c symbols ---- */
+int z8_hs_rate_frame_engaged(uint64_t ctx) { (void)ctx; return 0; }
+int z8_hs_rate_meta_engaged(uint64_t meta_src) { (void)meta_src; return 0; }
 uint64_t z8_np_original_resize(uint64_t x) { return x; }
 uint64_t z8_np_original_thumbnail(uint64_t x) { (void)x; return 0u; }
 uint64_t z8_np_original_cleanup(uint64_t x) { return x; }

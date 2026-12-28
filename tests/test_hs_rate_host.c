@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "z8_features.h"
 #include "z8_hs_rate_abi.h"
 
 /* The stock inputs of a C30 burst: photo mode, release dial on C30,
@@ -667,8 +668,59 @@ static void test_frame_engaged_reads_the_frame_mode(void)
     z8_hs_rate_host_dram[1] = 0u;
 }
 
+/* What the generated tables call: the settings, and the texts of the menu. */
+void z8_hs_rate_apply(const uint8_t *values);
+void z8_hs_rate_show_speeds(const uint8_t *values, char out[Z8_FEATURE_TEXT]);
+void z8_hs_rate_show_status(const uint8_t *values, char out[Z8_FEATURE_TEXT]);
+
+static void test_apply_and_texts(void)
+{
+    static const char *const speeds[] = {"30/120 fps", "40/120 fps", "30/140 fps", "40/140 fps"};
+    uint8_t values[Z8_FEATURE_VALUES] = {0};
+    char out[Z8_FEATURE_TEXT + 1u];
+    unsigned i;
+
+    cold_block();
+    out[Z8_FEATURE_TEXT] = '#';                         /* a text ends in front of this */
+    z8_hs_rate_show_status(values, out);                /* what DRAM holds at power-on is not shown */
+    assert(!strcmp(out, "0/0 BLK 0/0"));
+    for (i = 0u; i < 4u; i++) {
+        values[0] = i & 1u;
+        values[1] = i >> 1;
+        z8_hs_rate_apply(values);
+        assert(z8_hs_rate_host_state.c40_on == values[0] && z8_hs_rate_host_state.c140_on == values[1]);
+        assert(z8_hs_rate_state_valid(&z8_hs_rate_host_state) == (i != 0u));
+        z8_hs_rate_show_speeds(values, out);
+        assert(!strcmp(out, speeds[i]));
+        z8_hs_rate_show_status(values, out);
+        assert(!strcmp(out, "0/0 BLK 0/0"));
+    }
+
+    z8_hs_rate_host_state.c40_overrides = 12u;
+    z8_hs_rate_host_state.c140_overrides = 3456u;
+    z8_hs_rate_host_state.c40_gate_misses = 10u;
+    z8_hs_rate_host_state.c140_gate_misses = 7u;
+    z8_hs_rate_show_status(values, out);
+    assert(!strcmp(out, "12/3456 BLK 10/7"));
+    z8_hs_rate_host_state.c40_overrides = 0xFFFFFFFFu;  /* saturated: cut at the end of the text */
+    z8_hs_rate_host_state.c140_overrides = 0xFFFFFFFFu;
+    z8_hs_rate_host_state.c40_gate_misses = 0xFFFFFFFFu;
+    z8_hs_rate_host_state.c140_gate_misses = 0xFFFFFFFFu;
+    z8_hs_rate_show_status(values, out);
+    assert(!strcmp(out, "4294967295/4294967295 BLK 42949"));
+    assert(out[Z8_FEATURE_TEXT] == '#');
+
+    memset(values, 0, sizeof(values));                  /* no card or safe mode */
+    z8_hs_rate_apply(values);
+    assert(z8_hs_rate_engaged() == 0);
+    z8_hs_rate_show_status(values, out);
+    assert(!strcmp(out, "0/0 BLK 0/0"));
+}
+
 static void run_runtime_tests(void)
 {
+    test_apply_and_texts();
+    printf("PASS: test_apply_and_texts\n");
     test_hw_apply_publishes_the_settings();
     printf("PASS: test_hw_apply_publishes_the_settings\n");
     test_engaged_follows_the_gate();

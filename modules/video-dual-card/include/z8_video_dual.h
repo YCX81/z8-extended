@@ -129,7 +129,7 @@ typedef struct {
 } Z8VideoDualState;
 
 _Static_assert(sizeof(Z8VideoDualState) <= Z8_VDC_STATE_MAX_BYTES,
-               "Z8VideoDualState must fit within 512 B DRAM slot");
+               "Z8VideoDualState has a fixed limit");
 
 #ifdef V71R7_HOST_TEST
 extern Z8VideoDualState z8_vdc_host_state;
