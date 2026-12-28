@@ -25,6 +25,7 @@ Every feature compiles directly into native EL1 firmware with **no external runt
 13. [Optional External Upstream NFP `v0.5.2` Composition (`--with-nfp`)](#13-optional-external-upstream-nfp-v052-composition---with-nfp)
 14. [Optional Read-Only USB Diagnostics (`--enable usb-diag`)](#14-optional-read-only-usb-diagnostics---enable-usb-diag)
 15. [Flashing, Safe Bypass & Stock Rollback Checklist](#15-flashing-safe-bypass--stock-rollback-checklist)
+16. [FX Area with DX Lens (Root Row 5, `DXFX0/1.CFG`)](#16-fx-area-with-dx-lens-root-row-5-dxfx01cfg)
 
 ---
 
@@ -473,7 +474,7 @@ Expands Photo & Video Custom Picture Controls from 9 stock slots (`C-1..C-9`) up
 | 2 | `Config Saves: OK <n> ERR <n>` | Cumulative dual-slot `.CFG` persistence successes (`OK`) and failures (`ERR`). |
 | 3 | `LP:<tx> FS:<stills> XM6:<xm6_ok>` | Live Photo transactions (`LP`), graded stills (`FS`), and CEVA-XM6 hardware-accelerated stills (`XM6`). |
 | 4 | `LUT:<grades> C64:<slots> USB:<ON\|OFF>[(<reqs>)]` | LUT grades, populated C64 slots, and optional read-only USB responder state (`USB:OFF` in default public builds; `USB:ON` only when built with `--enable usb-diag`). |
-| 5 | `Reset All Defaults` | **Double-OK confirmation** (`Tap OK again to Reset!` → `Defaults Restored`): resets Live Photo, FilmSim/HDF, LUT (+ clears active LUT), Portrait, S&Q, Face Priority settings, AF Strategy settings, Preferred Card, and C64=64. Disabled in Safe Bypass. |
+| 5 | `Reset All Defaults` | **Double-OK confirmation** (`Tap OK again to Reset!` → `Defaults Restored`): resets Live Photo, FilmSim/HDF, LUT (+ clears active LUT), Portrait, FX Area with DX Lens, S&Q, Face Priority settings, AF Strategy settings, Preferred Card, and C64=64. Disabled in Safe Bypass. |
 
 ---
 
@@ -593,3 +594,22 @@ The idea of one half-press pre-capture for every speed of `CL` and `CH`, switche
 5. **Confirm active runtime**: Power on → verify `Setup Menu → Firmware version` shows `C 4.71` and `Setup Menu → Z8 Extensions` shows `Pure EL1 (A:)` or `Pure EL1 (B:)`.
 6. **Emergency Safe Bypass**: Boot with no card, rename/remove `FWEXT/`, or place an empty `SAFE.FLAG` at card root or `FWEXT/SAFE.FLAG` for instant `0 B` stock passthrough.
 7. **Reverting to Stock**: If you used `--with-nfp` still crop ratios, switch `Choose image area` back to **`FX`** first, then flash official `Z_8_0311.bin` normally.
+
+---
+
+## 16. FX Area with DX Lens (Root Row 5, `DXFX0/1.CFG`)
+
+Stock firmware `C 3.11` switches the image area to DX as soon as a DX lens with CPU contacts is attached (Z mount DX, or F mount DX through the FTZ adapter). This switch turns that rule off, in the same way as `Auto DX crop` = `OFF` on a D850, so you can shoot full frame with a DX lens and crop later.
+
+- **Location**: **`Z8 Extensions` Root Row 5**: `FX Area with DX Lens` (EN) / `DX 镜头允许 FX 画幅` (zh-CN) / `DX 鏡頭允許 FX 畫幅` (zh-TW) / `DXレンズでFXを許可` (JA). Default: **`Off`**. The row is hidden in Safe Bypass / No Card.
+- **`Off`**: Stock behavior. A DX lens forces the DX image area, and the image-area and the movie frame-size options for FX turn gray.
+- **`On`**: The image area and the movie frame size you chose stay in use when a DX lens is attached. `FX` and the other areas stay selectable for photos and movies.
+- **Behavior**: Press `OK` to toggle in place. The new state applies at once without a restart. It persists across reboots in `FWEXT/DXFX0.CFG` / `DXFX1.CFG` (dual slot, `32 B`, CRC32).
+- **With a non-DX lens**: Non-DX lenses are meant to behave exactly as stock. This has not been verified on a camera yet.
+- **With an F mount DX lens on the FTZ**: This combination is supported by design. This has not been verified on a camera yet.
+- **Limits**:
+  - A DX lens does not cover the whole FX frame, so the corners of the image may be dark. The module adds no vignetting compensation.
+  - The viewfinder frame and the `DX` badge may still follow the DX lens.
+  - EXIF lens identification is unchanged. Functions that depend on the lens being DX, such as the Image Dust Off reference photo, keep their stock behavior.
+  - Switching during a movie recording or a burst is undefined, the same as changing the lens in the middle of a shot on the stock firmware.
+- **Reset and Safe Bypass**: `Reset All Defaults` sets the switch to `Off`. A `SAFE.FLAG` on the card or a missing `FWEXT/` also sets it to `Off` and hides the row.
