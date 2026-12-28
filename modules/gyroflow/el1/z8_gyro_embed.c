@@ -326,9 +326,33 @@ static void parse_nctg_tags(const uint8_t *b, uint32_t len, Z8GfMovInfo *info)
     }
 }
 
-static void parse_trak_box(const uint8_t *b, uint32_t len, Z8GfMovInfo *info)
+static void scan_nctg_stream(const Z8GfPlatformOps *ops, int32_t fd,
+                             uint64_t start, uint64_t end,
+                             uint8_t *buf, uint32_t buf_cap,
+                             Z8GfMovInfo *info)
 {
-    uint32_t off = 0u;
+    uint64_t limit = start + UINT64_C(65536);
+    uint64_t pos = start;
+    if (end < limit) limit = end;
+    if (buf_cap < 256u) return;
+
+    while (pos < limit) {
+        uint64_t rem = limit - pos;
+        uint32_t want = (rem > (uint64_t)buf_cap) ? buf_cap : (uint32_t)rem;
+        uint32_t got = 0u;
+        if (vfs_read_exact(ops, fd, pos, buf, want, &got) != 0 || got < 12u) break;
+        parse_nctg_tags(buf, got, info);
+        if (pos + (uint64_t)got >= limit || got <= 64u) break;
+        /* Overlap 64 B so no NCTG entry splits across a chunk boundary */
+        pos += (uint64_t)(got - 64u);
+    }
+}
+
+static void parse_trak_stream(const Z8GfPlatformOps *ops, int32_t fd,
+                              uint64_t trak_start, uint64_t trak_end,
+                              uint8_t *buf, uint32_t buf_cap,
+                              Z8GfMovInfo *info)
+{
     uint32_t vw = 0u, vh = 0u;
     uint32_t mdhd_ts = 0u;
     uint64_t mdhd_dur = 0u;
@@ -336,69 +360,94 @@ static void parse_trak_box(const uint8_t *b, uint32_t len, Z8GfMovInfo *info)
     uint32_t stsz_frames = 0u;
     int is_vide = 0;
 
-    /* Recursive iterative scan over tkhd / mdia / mdhd / hdlr / minf / stbl */
-    uint32_t stack_s[8], stack_e[8];
+    uint64_t stack_s[8], stack_e[8];
     uint32_t sp = 1u;
-    stack_s[0] = 0u;
-    stack_e[0] = len;
+    stack_s[0] = trak_start;
+    stack_e[0] = trak_end;
 
     while (sp > 0u) {
+        uint64_t off, end;
         sp--;
         off = stack_s[sp];
-        uint32_t end = stack_e[sp];
+        end = stack_e[sp];
+
         while (off + 8u <= end) {
-            uint32_t sz = rd_be32(b + off);
-            uint32_t hdr = 8u;
-            if (sz == 1u && off + 16u <= end) {
-                uint64_t sz64 = rd_be64(b + off + 8u);
-                if (sz64 < 16u || sz64 > (uint64_t)(end - off)) break;
-                sz = (uint32_t)sz64;
-                hdr = 16u;
+            uint8_t hdr16[16];
+            uint32_t got = 0u;
+            uint64_t sz;
+            uint32_t hlen = 8u;
+            uint64_t pay_pos, plen;
+
+            if (vfs_read_exact(ops, fd, off, hdr16,
+                               (end - off >= 16u) ? 16u : (uint32_t)(end - off),
+                               &got) != 0 || got < 8u) {
+                break;
+            }
+            sz = (uint64_t)rd_be32(hdr16);
+            if (sz == 1u) {
+                if (got < 16u) break;
+                sz   = rd_be64(hdr16 + 8u);
+                hlen = 16u;
             } else if (sz == 0u) {
                 sz = end - off;
             }
-            if (sz < hdr || off + sz > end) break;
+            if (sz < (uint64_t)hlen || off + sz > end) break;
 
-            const uint8_t *t = b + off + 4u;
-            const uint8_t *pay = b + off + hdr;
-            uint32_t plen = sz - hdr;
+            pay_pos = off + (uint64_t)hlen;
+            plen    = sz - (uint64_t)hlen;
 
-            if (emb_same4(t, "mdia") || emb_same4(t, "minf") || emb_same4(t, "stbl")) {
+            if (emb_same4(hdr16 + 4u, "mdia") ||
+                emb_same4(hdr16 + 4u, "minf") ||
+                emb_same4(hdr16 + 4u, "stbl")) {
                 if (sp < 8u) {
-                    stack_s[sp] = off + hdr;
+                    stack_s[sp] = pay_pos;
                     stack_e[sp] = off + sz;
                     sp++;
                 }
-            } else if (emb_same4(t, "tkhd") && plen >= 84u) {
-                uint8_t ver = pay[0];
-                uint32_t wh_off = (ver == 1u) ? 88u : 76u;
-                if (wh_off + 8u <= plen) {
-                    vw = rd_be16(pay + wh_off);
-                    vh = rd_be16(pay + wh_off + 4u);
+            } else if (emb_same4(hdr16 + 4u, "tkhd") && plen >= 84u) {
+                uint32_t rlen = (plen > 104u) ? 104u : (uint32_t)plen;
+                if (vfs_read_exact(ops, fd, pay_pos, buf, rlen, &got) == 0 && got >= 84u) {
+                    uint8_t ver = buf[0];
+                    uint32_t wh_off = (ver == 1u) ? 88u : 76u;
+                    if (wh_off + 8u <= got) {
+                        vw = rd_be16(buf + wh_off);
+                        vh = rd_be16(buf + wh_off + 4u);
+                    }
                 }
-            } else if (emb_same4(t, "mdhd") && plen >= 20u) {
-                uint8_t ver = pay[0];
-                if (ver == 1u && plen >= 32u) {
-                    mdhd_ts  = rd_be32(pay + 20u);
-                    mdhd_dur = rd_be64(pay + 24u);
-                } else if (ver == 0u && plen >= 20u) {
-                    mdhd_ts  = rd_be32(pay + 12u);
-                    mdhd_dur = (uint64_t)rd_be32(pay + 16u);
+            } else if (emb_same4(hdr16 + 4u, "mdhd") && plen >= 20u) {
+                uint32_t rlen = (plen > 40u) ? 40u : (uint32_t)plen;
+                if (vfs_read_exact(ops, fd, pay_pos, buf, rlen, &got) == 0 && got >= 20u) {
+                    uint8_t ver = buf[0];
+                    if (ver == 1u && got >= 32u) {
+                        mdhd_ts  = rd_be32(buf + 20u);
+                        mdhd_dur = rd_be64(buf + 24u);
+                    } else if (ver == 0u && got >= 20u) {
+                        mdhd_ts  = rd_be32(buf + 12u);
+                        mdhd_dur = (uint64_t)rd_be32(buf + 16u);
+                    }
                 }
-            } else if (emb_same4(t, "hdlr") && plen >= 12u) {
-                if (emb_same4(pay + 8u, "vide")) is_vide = 1;
-            } else if (emb_same4(t, "stts") && plen >= 16u) {
-                uint32_t cnt = rd_be32(pay + 4u);
-                uint32_t k;
-                stts_frames = 0u;
-                for (k = 0u; k < cnt && 8u + (k + 1u) * 8u <= plen; ++k) {
-                    uint32_t sc = rd_be32(pay + 8u + k * 8u);
-                    uint32_t sd = rd_be32(pay + 12u + k * 8u);
-                    if (k == 0u) stts_delta = sd;
-                    stts_frames += sc;
+            } else if (emb_same4(hdr16 + 4u, "hdlr") && plen >= 12u) {
+                if (vfs_read_exact(ops, fd, pay_pos, buf, 16u, &got) == 0 && got >= 12u) {
+                    if (emb_same4(buf + 8u, "vide")) is_vide = 1;
                 }
-            } else if (emb_same4(t, "stsz") && plen >= 12u) {
-                stsz_frames = rd_be32(pay + 8u);
+            } else if (emb_same4(hdr16 + 4u, "stts") && plen >= 16u) {
+                uint32_t rlen = (plen > (uint64_t)buf_cap) ? buf_cap : (uint32_t)plen;
+                if (vfs_read_exact(ops, fd, pay_pos, buf, rlen, &got) == 0 && got >= 16u) {
+                    uint32_t cnt = rd_be32(buf + 4u);
+                    uint32_t k;
+                    stts_frames = 0u;
+                    for (k = 0u; k < cnt && 8u + (k + 1u) * 8u <= got; ++k) {
+                        uint32_t sc = rd_be32(buf + 8u + k * 8u);
+                        uint32_t sd = rd_be32(buf + 12u + k * 8u);
+                        if (k == 0u) stts_delta = sd;
+                        stts_frames += sc;
+                    }
+                }
+            } else if (emb_same4(hdr16 + 4u, "stsz") && plen >= 12u) {
+                /* Only read the 12 B stsz header (never the 100+ KiB sample-size array!) */
+                if (vfs_read_exact(ops, fd, pay_pos, buf, 12u, &got) == 0 && got >= 12u) {
+                    stsz_frames = rd_be32(buf + 8u);
+                }
             }
 
             off += sz;
@@ -448,6 +497,7 @@ int z8_gf_parse_mov_info(const Z8GfPlatformOps *ops,
     uint64_t fsize = 0u;
     uint64_t pos = 0u;
     uint8_t *buf;
+    const uint32_t buf_cap = 4096u;
     uint32_t moov_count = 0u;
 
     if (!ops || !mov_path || !info_out) return Z8_GF_ERR_BAD_ARG;
@@ -465,20 +515,25 @@ int z8_gf_parse_mov_info(const Z8GfPlatformOps *ops,
     }
     info_out->orig_end = fsize;
 
-    buf = (uint8_t *)ops->alloc_general(ops->ctx, EMB_NCTG_SCAN_MAX);
+    buf = (uint8_t *)ops->alloc_general(ops->ctx, buf_cap);
     if (!buf) {
         ops->vfs_close(ops->ctx, fd);
         return Z8_GF_ERR_ALLOC;
     }
 
-    /* Walk top-level ISOBMFF boxes */
+    /* Stream-walk top-level ISOBMFF boxes (works for any .MOV/.MP4 size and
+     * arbitrary multi-hundred-KiB moov boxes on long 4K/8K clips!) */
     while (pos + 8u <= fsize) {
         uint8_t hdr16[16];
         uint32_t got = 0u;
         uint64_t bsz;
         uint32_t hlen = 8u;
 
-        if (vfs_read_exact(ops, fd, pos, hdr16, 16u, &got) != 0 || got < 8u) break;
+        if (vfs_read_exact(ops, fd, pos, hdr16,
+                           (fsize - pos >= 16u) ? 16u : (uint32_t)(fsize - pos),
+                           &got) != 0 || got < 8u) {
+            break;
+        }
         bsz = (uint64_t)rd_be32(hdr16);
         if (bsz == 1u) {
             if (got < 16u) break;
@@ -490,53 +545,70 @@ int z8_gf_parse_mov_info(const Z8GfPlatformOps *ops,
         if (bsz < (uint64_t)hlen || pos + bsz > fsize) break;
 
         if (emb_same4(hdr16 + 4u, "moov")) {
-            uint32_t rlen = (bsz - hlen > EMB_NCTG_SCAN_MAX)
-                                ? EMB_NCTG_SCAN_MAX
-                                : (uint32_t)(bsz - hlen);
-            if (vfs_read_exact(ops, fd, pos + hlen, buf, rlen, &got) == 0 && got > 8u) {
-                if (moov_count > 0u && box_contains_gyroflow_tag(buf, got)) {
-                    info_out->already_embedded = 1;
-                } else if (moov_count == 0u) {
-                    /* Parse children of original front moov */
-                    uint32_t off = 0u;
-                    while (off + 8u <= got) {
-                        uint32_t csz = rd_be32(buf + off);
-                        uint32_t chdr = 8u;
-                        if (csz == 1u && off + 16u <= got) {
-                            csz = (uint32_t)rd_be64(buf + off + 8u);
-                            chdr = 16u;
-                        } else if (csz == 0u) {
-                            csz = got - off;
-                        }
-                        if (csz < chdr || off + csz > got) break;
+            uint64_t moov_pay = pos + (uint64_t)hlen;
+            uint64_t moov_end = pos + bsz;
+            if (moov_count > 0u) {
+                uint64_t mlen = moov_end - moov_pay;
+                uint32_t rlen = (mlen > (uint64_t)buf_cap) ? buf_cap : (uint32_t)mlen;
+                if (vfs_read_exact(ops, fd, moov_pay, buf, rlen, &got) == 0 && got > 8u) {
+                    if (box_contains_gyroflow_tag(buf, got)) {
+                        info_out->already_embedded = 1;
+                    }
+                }
+            } else {
+                /* Stream-walk all children of original moov regardless of size */
+                uint64_t coff = moov_pay;
+                while (coff + 8u <= moov_end) {
+                    uint8_t chdr16[16];
+                    uint32_t cgot = 0u;
+                    uint64_t csz;
+                    uint32_t chlen = 8u;
+                    uint64_t cpay, cplen;
 
-                        const uint8_t *ct = buf + off + 4u;
-                        if (emb_same4(ct, "mvhd") && csz >= chdr + 100u) {
-                            uint8_t ver = buf[off + chdr];
+                    if (vfs_read_exact(ops, fd, coff, chdr16,
+                                       (moov_end - coff >= 16u) ? 16u : (uint32_t)(moov_end - coff),
+                                       &cgot) != 0 || cgot < 8u) {
+                        break;
+                    }
+                    csz = (uint64_t)rd_be32(chdr16);
+                    if (csz == 1u) {
+                        if (cgot < 16u) break;
+                        csz   = rd_be64(chdr16 + 8u);
+                        chlen = 16u;
+                    } else if (csz == 0u) {
+                        csz = moov_end - coff;
+                    }
+                    if (csz < (uint64_t)chlen || coff + csz > moov_end) break;
+
+                    cpay  = coff + (uint64_t)chlen;
+                    cplen = csz - (uint64_t)chlen;
+
+                    if (emb_same4(chdr16 + 4u, "mvhd") && cplen >= 100u) {
+                        uint32_t rlen = (cplen > 120u) ? 120u : (uint32_t)cplen;
+                        if (vfs_read_exact(ops, fd, cpay, buf, rlen, &cgot) == 0 && cgot >= 100u) {
+                            uint8_t ver = buf[0];
                             uint32_t nid_off = (ver == 1u) ? 108u : 96u;
-                            if (chdr + nid_off + 4u <= csz) {
-                                uint32_t nid = rd_be32(buf + off + chdr + nid_off);
+                            if (nid_off + 4u <= cgot) {
+                                uint32_t nid = rd_be32(buf + nid_off);
                                 if (nid >= 2u) info_out->next_track_id = nid;
                             }
-                        } else if (emb_same4(ct, "trak")) {
-                            parse_trak_box(buf + off + chdr, csz - chdr, info_out);
-                        } else if (emb_same4(ct, "udta") || emb_same4(ct, "NCDT") || emb_same4(ct, "NCTG")) {
-                            parse_nctg_tags(buf + off + chdr, csz - chdr, info_out);
                         }
-                        off += csz;
+                    } else if (emb_same4(chdr16 + 4u, "trak")) {
+                        parse_trak_stream(ops, fd, cpay, coff + csz, buf, buf_cap, info_out);
+                    } else if (emb_same4(chdr16 + 4u, "udta") ||
+                               emb_same4(chdr16 + 4u, "meta") ||
+                               emb_same4(chdr16 + 4u, "NCDT") ||
+                               emb_same4(chdr16 + 4u, "NCTG")) {
+                        scan_nctg_stream(ops, fd, cpay, coff + csz, buf, buf_cap, info_out);
                     }
-                    /* Also scan front moov bytes for embedded NCTG block */
-                    parse_nctg_tags(buf, got, info_out);
+                    coff += csz;
                 }
             }
             moov_count++;
-        } else if (emb_same4(hdr16 + 4u, "NCDT") || emb_same4(hdr16 + 4u, "NCTG")) {
-            uint32_t rlen = (bsz - hlen > EMB_NCTG_SCAN_MAX)
-                                ? EMB_NCTG_SCAN_MAX
-                                : (uint32_t)(bsz - hlen);
-            if (vfs_read_exact(ops, fd, pos + hlen, buf, rlen, &got) == 0 && got > 12u) {
-                parse_nctg_tags(buf, got, info_out);
-            }
+        } else if (emb_same4(hdr16 + 4u, "NCDT") ||
+                   emb_same4(hdr16 + 4u, "NCTG") ||
+                   emb_same4(hdr16 + 4u, "udta")) {
+            scan_nctg_stream(ops, fd, pos + (uint64_t)hlen, pos + bsz, buf, buf_cap, info_out);
         }
         pos += bsz;
     }

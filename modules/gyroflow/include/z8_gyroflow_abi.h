@@ -40,6 +40,7 @@ extern "C" {
 #define Z8_GF_FLAG_ALLOW_LVR        (1u << 3)  /* Allow IBIS synergy when LVR ON   */
 #define Z8_GF_FLAG_NEV_SIDECAR_GCSV (1u << 4)  /* Export .gcsv sidecar for .NEV    */
 #define Z8_GF_FLAG_KEEP_RAW_GY      (1u << 5)  /* Always keep ~GY even on success  */
+#define Z8_GF_FLAG_ASYNC_WRITER     (1u << 6)  /* Single-worker VFS (~GY + embed)  */
 
 /* Runtime telemetry / warning status bits (status_flags) */
 #define Z8_GF_STAT_ICM_ARMED        (1u << 0)

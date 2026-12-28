@@ -364,7 +364,13 @@ static inline int gf_el1_runtime_allowed(void) { return 1; }
 void z8_gf_el1_init(uint32_t config_flags)
 {
     Z8GfStreamCtx *ctx = gf_el1_ctx();
+    /* Initialize fields with magic cleared, pre-allocate all 5 rings on CPU2
+     * BEFORE publishing magic so IMU/Meta/BodyVR hooks never race on alloc! */
     (void)z8_gf_stream_init(ctx, &k_el1_ops, config_flags);
+    __atomic_store_n(&ctx->magic, 0u, __ATOMIC_RELEASE);
+    if (z8_gf_stream_prealloc(ctx) == Z8_GF_OK) {
+        __atomic_store_n(&ctx->magic, Z8_GF_STATE_MAGIC, __ATOMIC_RELEASE);
+    }
 #ifdef Z8_GF_FIXED_DRAM_STATE
     {
         volatile Z8GfLiveDiag *d = gf_el1_diag_slot();
@@ -377,7 +383,7 @@ void z8_gf_el1_init(uint32_t config_flags)
 void z8_gf_el1_irq_entry(uint32_t intid, uint64_t cntpct_ticks)
 {
     Z8GfStreamCtx *ctx = gf_el1_ctx();
-    if (!gf_el1_runtime_allowed() || ctx->magic != Z8_GF_STATE_MAGIC) return;
+    if (!gf_el1_runtime_allowed() || __atomic_load_n(&ctx->magic, __ATOMIC_ACQUIRE) != Z8_GF_STATE_MAGIC) return;
     z8_gf_on_irq(ctx, intid, cntpct_ticks);
 }
 
@@ -385,7 +391,7 @@ void z8_gf_el1_imu_tick_entry(uintptr_t icm_ctx_x26)
 {
     Z8GfStreamCtx *ctx = gf_el1_ctx();
     int16_t acc[3] = { 0, 0, 0 };
-    if (!gf_el1_runtime_allowed() || ctx->magic != Z8_GF_STATE_MAGIC) return;
+    if (!gf_el1_runtime_allowed() || __atomic_load_n(&ctx->magic, __ATOMIC_ACQUIRE) != Z8_GF_STATE_MAGIC) return;
     if (icm_ctx_x26 >= UINT64_C(0x0A00000000) && icm_ctx_x26 < UINT64_C(0x0A40000000)) {
         const volatile int16_t *p = (const volatile int16_t *)(icm_ctx_x26 + 0x28u);
         acc[0] = p[0];
@@ -402,7 +408,7 @@ void z8_gf_el1_vrctx_meta_entry(uint64_t frame_ts_us, uintptr_t vrctx_x19)
 {
     Z8GfStreamCtx *ctx = gf_el1_ctx();
     uint32_t eb = 0u, et = 0u;
-    if (!gf_el1_runtime_allowed() || ctx->magic != Z8_GF_STATE_MAGIC) return;
+    if (!gf_el1_runtime_allowed() || __atomic_load_n(&ctx->magic, __ATOMIC_ACQUIRE) != Z8_GF_STATE_MAGIC) return;
     if (vrctx_x19 >= UINT64_C(0x0A00000000) && vrctx_x19 < UINT64_C(0x0A40000000)) {
         eb = *(const volatile uint32_t *)(vrctx_x19 + 0x1BCCu);
         et = *(const volatile uint32_t *)(vrctx_x19 + 0x1BD0u);
@@ -422,7 +428,7 @@ void z8_gf_el1_bvr_hall_entry(uintptr_t bvr_pkt_x0)
     uint8_t dt_ms = 0u;
     uint8_t widx;
 
-    if (!gf_el1_runtime_allowed() || ctx->magic != Z8_GF_STATE_MAGIC) return;
+    if (!gf_el1_runtime_allowed() || __atomic_load_n(&ctx->magic, __ATOMIC_ACQUIRE) != Z8_GF_STATE_MAGIC) return;
     if (bvr_pkt_x0 < UINT64_C(0x0A00000000) || bvr_pkt_x0 >= UINT64_C(0x0A40000000)) return;
     for (i = 0u; i < 0x60u; ++i) {
         local[i] = ((const volatile uint8_t *)bvr_pkt_x0)[i];
@@ -442,21 +448,21 @@ void z8_gf_el1_bvr_hall_entry(uintptr_t bvr_pkt_x0)
 void z8_gf_el1_mov_open_entry(void)
 {
     Z8GfStreamCtx *ctx = gf_el1_ctx();
-    if (!gf_el1_runtime_allowed() || ctx->magic != Z8_GF_STATE_MAGIC) return;
+    if (!gf_el1_runtime_allowed() || __atomic_load_n(&ctx->magic, __ATOMIC_ACQUIRE) != Z8_GF_STATE_MAGIC) return;
     z8_gf_on_mov_open(ctx);
 }
 
 void z8_gf_el1_rec_start_entry(void)
 {
     Z8GfStreamCtx *ctx = gf_el1_ctx();
-    if (!gf_el1_runtime_allowed() || ctx->magic != Z8_GF_STATE_MAGIC) return;
+    if (!gf_el1_runtime_allowed() || __atomic_load_n(&ctx->magic, __ATOMIC_ACQUIRE) != Z8_GF_STATE_MAGIC) return;
     z8_gf_on_rec_start(ctx);
 }
 
 void z8_gf_el1_rec_stop_entry(void)
 {
     Z8GfStreamCtx *ctx = gf_el1_ctx();
-    if (!gf_el1_runtime_allowed() || ctx->magic != Z8_GF_STATE_MAGIC) return;
+    if (!gf_el1_runtime_allowed() || __atomic_load_n(&ctx->magic, __ATOMIC_ACQUIRE) != Z8_GF_STATE_MAGIC) return;
     z8_gf_on_rec_stop(ctx);
 }
 
@@ -468,14 +474,20 @@ int z8_gf_el1_worker_poll(void)
 
     if (!gf_el1_runtime_allowed()) return Z8_GF_OK;
 
-    /* Lazy self-initialization on CPU2 worker once boot_phase == ACTIVE */
-    if (ctx->magic != Z8_GF_STATE_MAGIC) {
-        z8_gf_el1_init(Z8_GF_FLAG_ENABLE | Z8_GF_FLAG_IBIS_SYNERGY | Z8_GF_FLAG_NEV_SIDECAR_GCSV);
+    /* Lazy self-initialization on CPU2 worker once boot_phase == ACTIVE.
+     * Z8_GF_FLAG_ASYNC_WRITER keeps 100% of VFS I/O strictly on this single
+     * CPU2 worker thread (zero VFS calls from IMU or movie control tasks!). */
+    if (__atomic_load_n(&ctx->magic, __ATOMIC_ACQUIRE) != Z8_GF_STATE_MAGIC) {
+        z8_gf_el1_init(Z8_GF_FLAG_ENABLE | Z8_GF_FLAG_IBIS_SYNERGY |
+                       Z8_GF_FLAG_NEV_SIDECAR_GCSV | Z8_GF_FLAG_ASYNC_WRITER);
     }
 
 #ifdef Z8_GF_FIXED_DRAM_STATE
     gf_el1_diag_slot()->worker_polls++;
 #endif
+
+    /* Pump single-owner ~GY streaming (open / bounded ring drain / close) */
+    z8_gf_stream_service(ctx);
 
     /* Wait 600 ms settle window + rec_state == 0 after rec_stop so Nikon's
      * own DCF / MOV close & thumbnail writer finishes cleanly before append. */

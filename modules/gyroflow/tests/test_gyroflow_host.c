@@ -27,6 +27,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "z8_gyroflow_abi.h"
 #include "z8_gyro_platform.h"
@@ -954,16 +955,16 @@ static void test_suite4_5_e2e_mov_and_safety(const char *dump_dir)
             z8_gf_on_irq(&ctx2, Z8_C311_INTID_TM, (t2 + 14300ULL) * 24ULL);
             z8_gf_on_vrctx_meta(&ctx2, t2, 1u, 41u);
 
-            /* Emit 5-point BodyVR Hall packet covering [t2 + 3067 .. t2 + 16667] (300 Hz!)
+            /* Emit 5-point BodyVR Hall packet covering [t2 .. t2 + frame_us]
              * using exact analytic antiderivative of w(t) starting at t_active2 -> zero Euler phase lag */
             Z8GfBvrPacket bp;
             memset(&bp, 0, sizeof(bp));
-            bp.pkt_ts_us = t2 + 16667ULL;
-            bp.dt_ms = 17u;
+            bp.pkt_ts_us = t2 + frame_us;
+            bp.dt_ms = (uint8_t)(frame_us / 1000u);
             bp.bvr_active = 1u;
             bp.lvr_active = 0u;
             for (int p = 0; p < 5; ++p) {
-                uint64_t pts = bp.pkt_ts_us - (uint64_t)(4 - p) * 3400ULL;
+                uint64_t pts = bp.pkt_ts_us - (uint64_t)(4 - p) * (frame_us / 5u);
                 double sx_mm = 0.0, sy_mm = 0.0, sr_deg = 0.0;
                 if (pts > t_active2) {
                     double ta = (double)(pts - t_active2) * 1e-6;
@@ -1206,6 +1207,7 @@ static void *tsan_irq_thread(void *arg)
         z8_gf_on_irq(a->ctx, Z8_C311_INTID_HDMAC0_5, t * 24ULL);
         z8_gf_on_irq(a->ctx, Z8_C311_INTID_TM, (t + 14300ULL) * 24ULL);
         t += 16667ULL;
+        usleep(100);
     }
     return NULL;
 }
@@ -1224,6 +1226,42 @@ static void *tsan_meta_bvr_thread(void *arg)
         for (int i = 0; i < 5; ++i) bp.hall_x[i] = (int16_t)(i * 10);
         z8_gf_on_bvr_hall(a->ctx, &bp);
         t += 16667ULL;
+        usleep(100);
+    }
+    return NULL;
+}
+
+static void *tsan_imu_thread(void *arg)
+{
+    TsanArgs *a = (TsanArgs *)arg;
+    int16_t acc[3] = { 0, 0, 16384 };
+    for (int iter = 0; iter < 120 && !__atomic_load_n(&a->stop, __ATOMIC_ACQUIRE); ++iter) {
+        pthread_mutex_lock(&a->env->mu);
+        a->env->now_us += 10000ULL;
+        if (a->env->fifo_len + 16u <= sizeof(a->env->fifo)) {
+            mock_fifo_push_pkt(a->env, 0x20u, 10, -10, 5, 0);
+            mock_fifo_push_pkt(a->env, 0x20u, 12, -8,  4, 0);
+        }
+        pthread_mutex_unlock(&a->env->mu);
+        z8_gf_on_imu_tick(a->ctx, acc);
+        usleep(100);
+    }
+    return NULL;
+}
+
+static void *tsan_rec_thread(void *arg)
+{
+    TsanArgs *a = (TsanArgs *)arg;
+    for (int clip = 0; clip < 3; ++clip) {
+        pthread_mutex_lock(&a->env->mu);
+        snprintf(a->env->clip_path, sizeof(a->env->clip_path),
+                 "A:\\DCIM\\110NCZ_8\\DSC_%04d.MP4", 3000 + clip);
+        pthread_mutex_unlock(&a->env->mu);
+        z8_gf_on_mov_open(a->ctx);
+        z8_gf_on_rec_start(a->ctx);
+        usleep(3000);
+        z8_gf_on_rec_stop(a->ctx);
+        usleep(3000);
     }
     return NULL;
 }
@@ -1234,32 +1272,142 @@ static void test_suite7_tsan_concurrency(void)
     mock_init(&env);
     Z8GfPlatformOps ops = mock_ops(&env);
     Z8GfStreamCtx ctx;
-    assert(z8_gf_stream_init(&ctx, &ops, Z8_GF_FLAG_ENABLE | Z8_GF_FLAG_IBIS_SYNERGY) == Z8_GF_OK);
+    assert(z8_gf_stream_init(&ctx, &ops,
+                             Z8_GF_FLAG_ENABLE | Z8_GF_FLAG_IBIS_SYNERGY |
+                             Z8_GF_FLAG_ASYNC_WRITER) == Z8_GF_OK);
+    assert(z8_gf_stream_prealloc(&ctx) == Z8_GF_OK);
 
-    int16_t acc[3] = { 0, 0, 16384 };
-    z8_gf_on_imu_tick(&ctx, acc); /* pre-allocate rings on main thread before starting IRQ/meta */
+    /* Verify BodyVR real inter-packet period overrides stale 5 ms dt_ms reg */
+    {
+        Z8GfBvrPacket bp;
+        memset(&bp, 0, sizeof(bp));
+        bp.dt_ms = 5u;
+        bp.bvr_active = 1u;
+        bp.pkt_ts_us = 1000000ULL;
+        z8_gf_on_bvr_hall(&ctx, &bp);
+        bp.pkt_ts_us = 1016665ULL; /* real 60 Hz = 16.665 ms -> step_us = 3333 */
+        z8_gf_on_bvr_hall(&ctx, &bp);
+        uint32_t p = __atomic_load_n(&ctx.ibis_prod, __ATOMIC_ACQUIRE);
+        uint64_t t_a = ctx.ibis_ring[(p - 2u) & (Z8_GF_IBIS_RING_CAP - 1u)].ts_us;
+        uint64_t t_b = ctx.ibis_ring[(p - 1u) & (Z8_GF_IBIS_RING_CAP - 1u)].ts_us;
+        assert(t_b - t_a == 3333ULL);
+    }
 
+    /* Verify streaming parser handles >48 KiB moov boxes cleanly */
+    {
+        uint8_t big_mov[65536];
+        size_t pos = 0;
+        memset(big_mov, 0, sizeof(big_mov));
+        /* ftyp (16 B) */
+        memcpy(big_mov + pos, "\x00\x00\x00\x10""ftyp""mp42""\x00\x00\x00\x00", 16);
+        pos += 16;
+        /* Construct moov > 48 KiB: mvhd(108) + free(40000) + trak(tkhd+mdia) + udta(NCTG) */
+        size_t moov_pos = pos;
+        pos += 8; /* reserve moov hdr */
+        /* mvhd (108 B) */
+        memset(big_mov + pos, 0, 108);
+        big_mov[pos + 3] = 108; memcpy(big_mov + pos + 4, "mvhd", 4);
+        big_mov[pos + 107] = 4; /* next_track_id = 4 */
+        pos += 108;
+        /* Big 40,000 B filler box before trak (simulates huge audio/meta/stsz) */
+        uint32_t fill_sz = 40000u;
+        big_mov[pos + 0] = (uint8_t)(fill_sz >> 24); big_mov[pos + 1] = (uint8_t)(fill_sz >> 16);
+        big_mov[pos + 2] = (uint8_t)(fill_sz >> 8);  big_mov[pos + 3] = (uint8_t)fill_sz;
+        memcpy(big_mov + pos + 4, "free", 4);
+        memset(big_mov + pos + 8, 0, fill_sz - 8);
+        pos += fill_sz;
+        /* Video trak: tkhd(92) + mdia(mdhd(32)+hdlr(32)+minf(stbl(stts(24)+stsz(20+8000)))) */
+        size_t trak_pos = pos; pos += 8;
+        /* tkhd (92 B: 3840x2160) */
+        memset(big_mov + pos, 0, 92);
+        big_mov[pos + 3] = 92; memcpy(big_mov + pos + 4, "tkhd", 4);
+        big_mov[pos + 84] = (uint8_t)(3840 >> 8); big_mov[pos + 85] = (uint8_t)(3840 & 0xFF);
+        big_mov[pos + 88] = (uint8_t)(2160 >> 8); big_mov[pos + 89] = (uint8_t)(2160 & 0xFF);
+        pos += 92;
+        size_t mdia_pos = pos; pos += 8;
+        /* mdhd (32 B: ts=60000, dur=2002000) */
+        memset(big_mov + pos, 0, 32);
+        big_mov[pos + 3] = 32; memcpy(big_mov + pos + 4, "mdhd", 4);
+        big_mov[pos + 22] = (uint8_t)(60000 >> 8); big_mov[pos + 23] = (uint8_t)(60000 & 0xFF);
+        big_mov[pos + 25] = (uint8_t)(2002000 >> 16); big_mov[pos + 26] = (uint8_t)(2002000 >> 8); big_mov[pos + 27] = (uint8_t)(2002000 & 0xFF);
+        pos += 32;
+        /* hdlr (32 B: vide) */
+        memset(big_mov + pos, 0, 32);
+        big_mov[pos + 3] = 32; memcpy(big_mov + pos + 4, "hdlr", 4);
+        memcpy(big_mov + pos + 16, "vide", 4);
+        pos += 32;
+        size_t minf_pos = pos; pos += 8;
+        size_t stbl_pos = pos; pos += 8;
+        /* stts (24 B: 2000 frames, delta=1001) */
+        memset(big_mov + pos, 0, 24);
+        big_mov[pos + 3] = 24; memcpy(big_mov + pos + 4, "stts", 4);
+        big_mov[pos + 15] = 1;
+        big_mov[pos + 18] = (uint8_t)(2000 >> 8); big_mov[pos + 19] = (uint8_t)(2000 & 0xFF);
+        big_mov[pos + 22] = (uint8_t)(1001 >> 8); big_mov[pos + 23] = (uint8_t)(1001 & 0xFF);
+        pos += 24;
+        /* stsz (8020 B: variable sizes for 2000 frames) */
+        uint32_t stsz_sz = 8020u;
+        memset(big_mov + pos, 0, stsz_sz);
+        big_mov[pos + 2] = (uint8_t)(stsz_sz >> 8); big_mov[pos + 3] = (uint8_t)(stsz_sz & 0xFF);
+        memcpy(big_mov + pos + 4, "stsz", 4);
+        big_mov[pos + 18] = (uint8_t)(2000 >> 8); big_mov[pos + 19] = (uint8_t)(2000 & 0xFF);
+        pos += stsz_sz;
+        /* Patch container sizes */
+        uint32_t sz_stbl = (uint32_t)(pos - stbl_pos);
+        big_mov[stbl_pos + 2] = (uint8_t)(sz_stbl >> 8); big_mov[stbl_pos + 3] = (uint8_t)sz_stbl;
+        memcpy(big_mov + stbl_pos + 4, "stbl", 4);
+        uint32_t sz_minf = (uint32_t)(pos - minf_pos);
+        big_mov[minf_pos + 2] = (uint8_t)(sz_minf >> 8); big_mov[minf_pos + 3] = (uint8_t)sz_minf;
+        memcpy(big_mov + minf_pos + 4, "minf", 4);
+        uint32_t sz_mdia = (uint32_t)(pos - mdia_pos);
+        big_mov[mdia_pos + 2] = (uint8_t)(sz_mdia >> 8); big_mov[mdia_pos + 3] = (uint8_t)sz_mdia;
+        memcpy(big_mov + mdia_pos + 4, "mdia", 4);
+        uint32_t sz_trak = (uint32_t)(pos - trak_pos);
+        big_mov[trak_pos + 2] = (uint8_t)(sz_trak >> 8); big_mov[trak_pos + 3] = (uint8_t)sz_trak;
+        memcpy(big_mov + trak_pos + 4, "trak", 4);
+        /* udta with NCTG focal=240/10 (24mm) */
+        uint8_t udta[32];
+        memset(udta, 0, sizeof(udta));
+        udta[3] = 32; memcpy(udta + 4, "udta", 4);
+        udta[8] = 0x01; udta[9] = 0x10; udta[10] = 0x92; udta[11] = 0x0A;
+        udta[13] = 5; udta[17] = 1;
+        udta[21] = 240; udta[25] = 10;
+        memcpy(big_mov + pos, udta, sizeof(udta));
+        pos += sizeof(udta);
+        uint32_t sz_moov = (uint32_t)(pos - moov_pos);
+        big_mov[moov_pos + 1] = (uint8_t)(sz_moov >> 16); big_mov[moov_pos + 2] = (uint8_t)(sz_moov >> 8); big_mov[moov_pos + 3] = (uint8_t)sz_moov;
+        memcpy(big_mov + moov_pos + 4, "moov", 4);
+
+        mock_create_file(&env, "A:\\DCIM\\110NCZ_8\\BIG_MOOV.MP4", big_mov, pos);
+        Z8GfMovInfo mi;
+        assert(z8_gf_parse_mov_info(&ops, "A:\\DCIM\\110NCZ_8\\BIG_MOOV.MP4", &mi) == Z8_GF_OK);
+        assert(mi.vw == 3840u && mi.vh == 2160u && mi.nframes == 2000u && mi.t_us == 16683u);
+        assert(mi.next_track_id == 4u);
+        assert(mi.focal_mm_x1000 == 25920u); /* 24.0 mm * 1.08x NCTG focal cal */
+    }
+
+    /* 5-thread concurrent stress: IRQ + Meta/BodyVR + IMU + RecStart/Stop + Worker VFS */
     TsanArgs ta = { &env, &ctx, 0 };
-    pthread_t th_irq, th_meta;
-    assert(pthread_create(&th_irq, NULL, tsan_irq_thread, &ta) == 0);
+    pthread_t th_irq, th_meta, th_imu, th_rec;
+    assert(pthread_create(&th_irq,  NULL, tsan_irq_thread,      &ta) == 0);
     assert(pthread_create(&th_meta, NULL, tsan_meta_bvr_thread, &ta) == 0);
+    assert(pthread_create(&th_imu,  NULL, tsan_imu_thread,      &ta) == 0);
+    assert(pthread_create(&th_rec,  NULL, tsan_rec_thread,      &ta) == 0);
 
-    for (int iter = 0; iter < 150; ++iter) {
-        pthread_mutex_lock(&env.mu);
-        env.now_us += 10000ULL;
-        mock_fifo_push_pkt(&env, 0x20u, 10, -10, 5, 0);
-        mock_fifo_push_pkt(&env, 0x20u, 12, -8,  4, 0);
-        pthread_mutex_unlock(&env.mu);
-        z8_gf_on_imu_tick(&ctx, acc);
-
+    for (int iter = 0; iter < 200; ++iter) {
+        z8_gf_stream_service(&ctx);
         Z8GfTelemSnapshot snap;
         z8_gf_stream_snapshot(&ctx, &snap);
         assert(snap.magic == Z8_GF_STATE_MAGIC);
     }
 
+    pthread_join(th_rec, NULL);
     __atomic_store_n(&ta.stop, 1, __ATOMIC_RELEASE);
+    pthread_join(th_imu, NULL);
     pthread_join(th_irq, NULL);
     pthread_join(th_meta, NULL);
+    z8_gf_stream_service(&ctx);
+    assert(ctx.gy_writes < 20000u && ctx.gy_write_errs == 0u); /* Bounded <= ~40 writes/service */
 
     mock_free(&env, ctx.imu_ring);
     mock_free(&env, ctx.meta_ring);
@@ -1267,7 +1415,7 @@ static void test_suite7_tsan_concurrency(void)
     mock_free(&env, ctx.stage_buf);
     mock_free(&env, ctx.i2c_tmp);
     mock_destroy(&env);
-    printf("[PASS] Suite 7: Multi-threaded TSan concurrency stress (0 data races!)\n");
+    printf("[PASS] Suite 7: 5-thread async-writer TSan stress + >48 KiB streaming MOOV + BodyVR dt (0 races!)\n");
 }
 
 int main(int argc, char **argv)

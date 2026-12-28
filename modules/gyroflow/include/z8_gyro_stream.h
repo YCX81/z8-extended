@@ -64,7 +64,7 @@ typedef struct {
     uint8_t  lvr_seen_active;     /* 1 if lens optical VR was active         */
     uint8_t  is_nev;              /* 1 if clip path ends with .NEV/.nev      */
     uint8_t  pad;
-    char     clip_base[96];       /* Canonical "<drive>:\<dir>\<stem>"       */
+    char     clip_base[64];       /* Canonical "<drive>:\<dir>\<stem>"       */
     char     clip_ext[8];         /* Original extension (".MOV", ".NEV",...) */
 } Z8GfPendingClip;
 
@@ -107,7 +107,19 @@ typedef struct {
     /* Readout tracker (updated in IRQ context for INTID 186 / 311 only) */
     Z8GfReadoutTracker     readout;
 
-    /* Active recording / ~GY streaming file state */
+    /* BodyVR real inter-packet period tracking (avoids stale 5 ms dt_ms reg) */
+    uint64_t               last_bvr_pkt_us;
+
+    /* Lock-free async start/stop handoff (movie task -> single VFS worker) */
+    uint32_t               start_gen;
+    uint32_t               seen_start_gen;
+    uint32_t               stop_gen;
+    uint32_t               seen_stop_gen;
+    uint32_t               stream_open_pending;
+    uint32_t               io_lock;
+    uint64_t               stop_req_us;
+
+    /* Active recording / ~GY streaming file state (solely owned by VFS thread) */
     uint32_t               rec_active;
     int32_t                gy_fd;
     uint32_t               stage_used;
@@ -123,7 +135,7 @@ typedef struct {
     uint64_t               open_us;
     uint32_t               open_mseq;
     uint32_t               open_count;
-    char                   clip_base[96];
+    char                   clip_base[64];
     char                   clip_ext[8];
 
     /* Latched handoff for post-record embedder */
@@ -140,6 +152,8 @@ typedef struct {
 int  z8_gf_stream_init(Z8GfStreamCtx *ctx,
                        const Z8GfPlatformOps *ops,
                        uint32_t config_flags);
+int  z8_gf_stream_prealloc(Z8GfStreamCtx *ctx);
+void z8_gf_stream_service(Z8GfStreamCtx *ctx);
 void z8_gf_stream_set_flags(Z8GfStreamCtx *ctx, uint32_t config_flags);
 void z8_gf_stream_set_ibis_calib(Z8GfStreamCtx *ctx, const Z8GyroIbisCalib *calib);
 void z8_gf_stream_snapshot(const Z8GfStreamCtx *ctx, Z8GfTelemSnapshot *out);
