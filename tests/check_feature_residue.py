@@ -176,6 +176,8 @@ def main() -> int:
     args = ap.parse_args()
     kind = {d: (json.loads((d / 'manifest.json').read_text())['compat_nfp_applied'], frozenset(json.loads((d / 'zone.json').read_text())['modules']))
             for d in args.builds}
+    if any(nfp for nfp, _ in kind.values()) and not args.nfp:
+        ap.error('a build has NFP: --nfp is needed')
     pairs = [(a, b, *(kind[b][1] - kind[a][1])) for a in args.builds for b in args.builds
              if kind[a][0] == kind[b][0] and kind[a][1] < kind[b][1] and len(kind[b][1] - kind[a][1]) == 1]
     bad = 0
