@@ -1114,8 +1114,8 @@ static int scan_gy_pass1(const Z8GfPlatformOps *ops,
                     out->meta_total++;
                     prev_meta_ts = m.frame_ts_us;
 
-                    /* Rule 1 (preferred): exact mseq == open_mseq + 3 within [-T, +1s] */
-                    if (best_mseq_ord == 0u && open_mseq > 0u && m.mseq == target_mseq) {
+                    /* Rule 1 (preferred): first unique meta with mseq >= open_mseq + 3 within [-T, +1s] */
+                    if (best_mseq_ord == 0u && open_mseq > 0u && m.mseq >= target_mseq) {
                         uint64_t lo = (open_us > (uint64_t)t_us) ? (open_us - (uint64_t)t_us) : 0u;
                         uint64_t hi = open_us + 1000000u;
                         if (m.frame_ts_us >= lo && m.frame_ts_us <= hi) {
@@ -2025,12 +2025,28 @@ int z8_gf_process_pending_clip(Z8GfStreamCtx *ctx, Z8GfEmbedResult *res_out)
             ctx->clips_failed++;
         }
     } else {
+        /* When Nikon Z8 shoots N-RAW, MSG_PATH points to the companion proxy .MP4
+         * while <clip_base>.NEV sits alongside it. Export .gcsv BEFORE optional
+         * ~GY deletion when a sibling .NEV exists and NEV_SIDECAR_GCSV is set. */
+        uint32_t mov_flags = flags;
+        int has_sibling_nev = 0;
+        if ((flags & Z8_GF_FLAG_NEV_SIDECAR_GCSV) != 0u) {
+            char nev_path[128];
+            if (emb_join_ext(ctx->pending.clip_base, ".NEV", nev_path, (uint32_t)sizeof(nev_path))) {
+                int32_t nfd = ctx->ops->vfs_open(ctx->ops->ctx, nev_path, Z8_GF_VFS_O_RDONLY);
+                if (nfd >= 0) {
+                    ctx->ops->vfs_close(ctx->ops->ctx, nfd);
+                    has_sibling_nev = 1;
+                    mov_flags &= ~Z8_GF_FLAG_DELETE_GY_ON_OK;
+                }
+            }
+        }
         rc = z8_gf_embed_mov_sync(ctx->ops,
                                   ctx->pending.clip_base,
                                   ctx->pending.clip_ext,
                                   ctx->pending.open_us,
                                   ctx->pending.open_mseq,
-                                  flags,
+                                  mov_flags,
                                   &ctx->ibis_calib,
                                   &local_res);
         if (rc == Z8_GF_OK) {
@@ -2041,6 +2057,29 @@ int z8_gf_process_pending_clip(Z8GfStreamCtx *ctx, Z8GfEmbedResult *res_out)
         } else {
             ctx->clips_failed++;
             __atomic_fetch_or(&ctx->status_flags, Z8_GF_STAT_ROLLBACK_FREE, __ATOMIC_RELEASE);
+        }
+        if (has_sibling_nev) {
+            Z8GfEmbedResult gcsv_res;
+            if (z8_gf_export_gcsv_sync(ctx->ops,
+                                       ctx->pending.clip_base,
+                                       ctx->pending.open_us,
+                                       ctx->pending.open_mseq,
+                                       Z8_GF_DEFAULT_FOCAL_X1000,
+                                       flags,
+                                       &ctx->ibis_calib,
+                                       &gcsv_res) == Z8_GF_OK) {
+                ctx->clips_gcsv_ok++;
+                __atomic_fetch_or(&ctx->status_flags, Z8_GF_STAT_NEV_GCSV_WRITTEN, __ATOMIC_RELEASE);
+            }
+            if (rc == Z8_GF_OK &&
+                (flags & Z8_GF_FLAG_DELETE_GY_ON_OK) != 0u &&
+                (flags & Z8_GF_FLAG_KEEP_RAW_GY) == 0u &&
+                ctx->ops->vfs_remove) {
+                char gy_path[128];
+                if (emb_join_ext(ctx->pending.clip_base, ".~GY", gy_path, (uint32_t)sizeof(gy_path))) {
+                    (void)ctx->ops->vfs_remove(ctx->ops->ctx, gy_path);
+                }
+            }
         }
     }
 

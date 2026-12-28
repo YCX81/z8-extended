@@ -1259,6 +1259,11 @@ static void *tsan_rec_thread(void *arg)
         pthread_mutex_unlock(&a->env->mu);
         z8_gf_on_mov_open(a->ctx);
         z8_gf_on_rec_start(a->ctx);
+        /* Simulate real Z8 per-frame 0x40CE42D8 re-entry (must be a no-op!) */
+        for (int rf = 0; rf < 20; ++rf) {
+            z8_gf_on_rec_start(a->ctx);
+            z8_gf_on_mov_open(a->ctx);
+        }
         usleep(3000);
         z8_gf_on_rec_stop(a->ctx);
         usleep(3000);
@@ -1402,6 +1407,7 @@ static void test_suite7_tsan_concurrency(void)
     }
 
     pthread_join(th_rec, NULL);
+    assert(ctx.start_gen == 3u); /* 1 edge per clip despite 20x per-frame rec_start re-entries */
     __atomic_store_n(&ta.stop, 1, __ATOMIC_RELEASE);
     pthread_join(th_imu, NULL);
     pthread_join(th_irq, NULL);

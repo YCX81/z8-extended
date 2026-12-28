@@ -436,6 +436,9 @@ void z8_gf_on_mov_open(Z8GfStreamCtx *ctx)
     flags = __atomic_load_n(&ctx->config_flags, __ATOMIC_ACQUIRE);
     if ((flags & Z8_GF_FLAG_ENABLE) == 0u) return;
 
+    /* Ignore secondary file opens once a recording session is already active */
+    if (__atomic_load_n(&ctx->rec_active, __ATOMIC_ACQUIRE) != 0u) return;
+
     __atomic_store_n(&ctx->open_us,   ctx->ops->now_us(ctx->ops->ctx), __ATOMIC_RELAXED);
     __atomic_store_n(&ctx->open_mseq, __atomic_load_n(&ctx->meta_prod, __ATOMIC_ACQUIRE), __ATOMIC_RELAXED);
     __atomic_fetch_add(&ctx->open_count, 1u, __ATOMIC_RELEASE);
@@ -570,7 +573,9 @@ void z8_gf_on_rec_start(Z8GfStreamCtx *ctx)
     flags = __atomic_load_n(&ctx->config_flags, __ATOMIC_ACQUIRE);
     if ((flags & Z8_GF_FLAG_ENABLE) == 0u) return;
 
-    __atomic_store_n(&ctx->rec_active, 1u, __ATOMIC_RELEASE);
+    /* 0x40CE42D8 fires on EVERY written video frame (e.g. 2x per frame in N-RAW+proxy).
+     * Only the 0 -> 1 edge starts a new clip stream; subsequent per-frame calls are no-ops! */
+    if (__atomic_exchange_n(&ctx->rec_active, 1u, __ATOMIC_ACQ_REL) != 0u) return;
     __atomic_fetch_or(&ctx->status_flags, Z8_GF_STAT_RECORDING, __ATOMIC_RELEASE);
 
     /* Async single-worker mode (EL1 default): ZERO VFS I/O on movie task! */
