@@ -23,8 +23,8 @@
 
 - **原生纯源码模块（`modules/<name>/`）**
   - 适用于纯源码（C/ASM）编写的功能模块，直接由 `core/pipeline/builder.py` 编入固件。
-  - 新模块请放进**功能区**：在 `modules/<name>/module.json` 中写明源码、对外函数和 Hook，代码与状态的位置由构建自动安排，不需要自己选择或预留地址。可参考 `modules/hs-rate/`，规则见 [docs/architecture.md](docs/architecture.md)。
-  - 若为可选模块，请提供零开销空桩（参考 `modules/lut-3d/stub/` 与 `modules/usb-diag/stub/`），并在 `modules/registry.json` 中登记。
+  - 新模块用 `modules/<name>/module.json` 描述：源码、Hook、设置、菜单和系统事件。代码与状态的位置、菜单接入和配置文件都由构建自动生成，不需要自己选地址、排菜单位置或写空桩。`modules/dx-fx/` 是一个简短的例子，格式见 [docs/modules.md](docs/modules.md)。
+  - 在 `modules/registry.json` 中登记模块。
 - **外部第三方兼容适配（`compat/<name>/`）**
   - 对接外部固件补丁或独立开源项目时，请遵循 `compat/nfp/` 的 **非 Fork 外部动态重定位器** 模式（例如 `--with-<name> /path/to/upstream`）。
   - **不要**把预编译二进制、上游转储文件或编码后的大体积二进制 diff（例如包在 `.json` 里的 zlib/base64 补丁）直接提交进本仓库。

@@ -65,6 +65,7 @@
 | **`modules/c64-slots`** | 必选 | **64 槽位自定义优化校准**：`[FC]C-10..C-64` 双卡持久化、拍摄库 A/B/C/D 切换隔离、独立轮询防抖与关机前同步落盘（切换优化校准后立刻关机也不丢槽位）、`i` 菜单摘要与 `Fn` + 拨盘快切。 |
 | **`modules/portrait-video`** | 必选 | **9:16 竖屏视频**：持久化竖拍录制、原生竖排 OSD/直方图布局、MP4 `tkhd` 旋转标记与兼容 NFP 的回放比例修正。 |
 | **`modules/video-dual-card`** | **可选** | **视频双卡录制**：支持常规视频（H.264 / H.265 / ProRes 422 HQ）双卡同步备份与 RAW 代理（仅主卡 / 仅副卡 / 双卡 / 不写）独立分流，具备原厂空间/目录上限前置检查、单卡异常停录及健康卡 `moov` 保护与按流分档的 FAT32 4 GB 自动停录。可通过 `--disable video-dual-card` 关闭。 |
+| **`modules/dx-fx`** | **可选** | **DX 镜头允许 FX 画幅**：接上 DX 镜头时仍使用你选的影像区域和视频画面尺寸（在 `Z8 扩展设置` 中默认关闭）。使用 `--disable dx-fx` 可不包含。 |
 | **`modules/usb-diag`** | **可选（默认关闭）** | 严格只读 USB PTP 诊断（仅 `0x95E0..0x95E3`，零写操作/HIL 指令）+ 主机探针 [`z8_nf_probe.py`](modules/usb-diag/host/z8_nf_probe.py)。默认构建安装 **0 个 USB PTP ROM Hook**；需显式传 `--enable usb-diag` 启用。 |
 | **`compat/nfp`** | **可选（外部）** | 非 Fork 外部重定位适配器，兼容原版 [`XinmiaoZhao/NikonFirmwarePatch`](https://github.com/XinmiaoZhao/NikonFirmwarePatch) **`v0.5.2`**（`b01d1a6`）：Open-Gate 8.3K/4.1K 3:2 N-RAW、S-Log3/Log3G10、SDR HEIF（含机内 HEIF 润饰与视频角标）、4:3/2.39:1/65:24 裁切画幅（含不裁切 FX RAW、HLG 显影、实时遮罩、标记线、润饰剪裁、C120 剪裁）、像素位移合成、C15/C30 RAW 预拍。 |
 | **`compat/spaf`** | **可选（外部适配器）** | `--with-spaf` 外部适配器，适配 South-Bridge 单点 AF 主体侦测 `v36-lite`：动态重定位 core/arena 到已注册的物理别名安全 `spaf_core` bank，串联当前菜单文本处理器与 NFP Q3 钩子，标题 id 迁到 `0xFAD`，运行期入口加 safe-bypass 门控；提供照片单点 AF 识别框、AF 点框共存、原生「活动拍摄对象侦测选项」菜单与持久化掩码。详见 [`compat/spaf/README.md`](compat/spaf/README.md)。 |

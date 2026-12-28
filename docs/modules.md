@@ -1,0 +1,109 @@
+# Modules With a Manifest
+
+A module with a `modules/<name>/module.json` describes everything the rest of the firmware needs to know about it: its sources, its hooks, its settings, its menu rows and the events it wants. The build turns the manifests of the selected modules into tables and links the code. Shared code never names such a module, so I can add or leave out one without touching any other file except `modules/registry.json`.
+
+You never choose or reserve an address, a menu position, a bit in a shared mask or a file name.
+
+## A small example
+
+```json
+{
+  "schema": "z8-extended.module/v1",
+  "id": "my-feature",
+  "units": ["src/my_feature.c", "src/my_feature_hooks.S"],
+  "include": [],
+  "exports": [],
+  "config": {
+    "magic": "MYF1",
+    "apply": "my_feature_apply",
+    "values": [{"key": "mode", "max": 2}]
+  },
+  "menu": {
+    "key": "mode",
+    "title": {"en": "My feature", "sc": "我的功能", "tc": "我的功能", "ja": "マイ機能"},
+    "help": {"en": "One line has at most\n40 characters.", "sc": "说明", "tc": "說明", "ja": "説明"},
+    "choices": ["Off", "1", "2"]
+  },
+  "events": {"card": "my_feature_card"},
+  "hooks": [
+    {"va": "0x40ED91C0", "stock": "69000035", "kind": "B", "handler": "my_feature_entry", "why": "what the site does"}
+  ]
+}
+```
+
+The function `void my_feature_apply(const uint8_t *values)` gets the settings in the order of `values`. The module keeps them in a `static` variable and reads that in its hooks. That is all the glue there is.
+
+Licence, dependencies and the default selection of a module are in `modules/registry.json`. `--enable <name>` and `--disable <name>` change the selection of one build.
+
+## Keys
+
+| Key | Meaning |
+| :--- | :--- |
+| `schema`, `id` | `z8-extended.module/v1` and the directory name |
+| `units`, `include` | `.c` and `.S` sources to compile and include directories, inside the module |
+| `exports` | Functions that the core and dependent modules may call. A build stops at any other reference into the module |
+| `absent` | Optional. What an export returns in a build without the module, 0 to 65535. The build writes these functions, so users of the export need no `#ifdef`, and nobody writes a stub |
+| `hooks` | One entry for each stock site, see below |
+| `config` | Optional. The settings of the module, see below |
+| `menu` | Optional. Its row in `Z8 Extensions` and the page behind it, see below |
+| `events` | Optional. System events and the function to call for each |
+
+### Hooks
+
+`va` is the address, `stock` the bytes of every instruction that the handler replaces, and `why` says what the site does. The build stops if the stock bytes differ, or if two modules want the same instruction, also when one only covers it as part of a longer patch.
+
+| `kind` | What is written |
+| :--- | :--- |
+| `B`, `BL` | A branch to the handler |
+| `ADDR` | The address of the handler in place of a stock `movz` … `movk` pair, for callbacks that stock code registers |
+| `PTR64` | The address of the handler in place of a pointer in a table |
+
+Hooks in the middle of a function have their own rules for registers and flags, so each has its own entry in assembly. There is no common trampoline.
+
+**Shared sites.** If another module or the core hooks a call already, name its handler in `before`. The build then calls your handler first and defines the symbol `<handler>_next`, which your code continues with. Without the module the site goes straight to the other handler.
+
+### Settings
+
+`magic` identifies the file, four characters from `A-Z0-9`. `values` lists up to 16 settings of one byte each, with a permanent `key` and the highest value `max`. **0 is always the behaviour of the stock camera**, and it is what the module gets after a start, without a card and in safe mode. There is no other default. `apply` runs on any task whenever a setting may have changed, so it should only store the values.
+
+The settings are saved on the card in `FWEXT/<NAME>0.CFG` and `1.CFG`, named after the module, in turns, with a check sum. Add new values at the end: a value that an old file does not have is 0.
+
+### Menu
+
+Without `rows`, the module is one row in the main list, and OK changes the setting `key`. With `rows`, the row opens a page, and each entry of `rows` is a setting there.
+
+- `title` and `help` are one text for all languages, or one each for `en`, `sc`, `tc` and `ja`.
+- `choices` names the values of a setting from 0 to `max`. Without it, a setting with `max` 1 shows Off and On.
+- `show` names a function `void f(const uint8_t *values, char out[Z8_FEATURE_TEXT])` that writes the text instead. It runs on the GUI task and must not wait. A row with `show` and without `key` is read only.
+
+The build stops if a row or a line of help is too long, and if the font lacks a character. The main list has room for four modules with a menu.
+
+### Events
+
+| Event | When | Task |
+| :--- | :--- | :--- |
+| `start` | The system is up | GUI |
+| `shutdown` | Before power off, and before standby, which ends in a restart | GUI |
+| `resume` | The shutdown was cancelled | GUI |
+| `card` | A card was inserted or removed | GUI |
+| `tick` | Regularly | Background worker. The only one that may use files |
+
+`core/include/z8_features.h` also offers `z8_system_state()`, which tells whether the camera must stay stock, and `z8_file_read()` and `z8_file_write()` for `tick`.
+
+## Code and state
+
+The linker places all selected modules one after the other in the feature zone, code first and writable state on the pages behind it. Adding, removing or resizing one moves the others. `<output-dir>/zone.json` lists the addresses of a build.
+
+- Writable state is a plain `static` variable without an initial value. It is zero at every start, also after a restart that keeps the memory. Initialised writable data and custom sections are rejected.
+- `handler`, `exports` and the functions named in the manifest are global. In assembly they need `.type name, %function`.
+- A module can only use its own state. A build stops if its code names the state of another module or the borders of the zone.
+- The code must not contain a fixed address of this repository: no ROM bank, no writable view of one and no DRAM block, whichever way the number is written. The build looks for them in the sources, in the LLVM IR of the C units and in the objects. Stock addresses are fine.
+- To jump to a stock address from assembly, load it into a register that is free at that place. The assembler cannot encode `b <address>`, because the place of the code is not known yet.
+
+## When a module is left out
+
+Nothing of it is in the image: its hook sites keep the stock instructions, or what NFP or the next handler puts there, and there is no code, state, text or settings file of it. `tests/check_feature_residue.py` checks that in finished builds, and compares builds that differ by one module word for word:
+
+```bash
+python3 -B tests/check_feature_residue.py --stock <stock MAIN> <build directory>...
+```

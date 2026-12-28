@@ -5,7 +5,7 @@
 ```text
 z8-extended/
 ├── core/               # Pure-EL1 runtime base, Layer 0 preview, display binding, CJK font, standalone .bin codec
-├── modules/            # Self-contained feature modules (with optional compile-time stubbing for lut-3d, bird-af, hs-rate & usb-diag)
+├── modules/            # Self-contained feature modules (lut-3d, bird-af, usb-diag and all modules with a module.json can be left out)
 └── compat/nfp/         # External non-fork compatibility adapter & packager for upstream XinmiaoZhao/NikonFirmwarePatch v0.5.2
 ```
 
@@ -66,7 +66,7 @@ In `C 4.71` (`04.71.p3`), **`+118.75 KiB`** of additional zero-collision ROM cap
 | `0x40ACFB00..0x40AD2E00` | 12.75 KiB | `core` (`reserve_lang_a`) | P0 Re-ID FSM, body tier classifier & zh-CN `?` help strings (reclaimed via `share_tables.py`) |
 | `0x40AD9400..0x40ADD000` | 15.0 KiB | `core` (`reserve_lang_b`) | Auto HD 480 controller helpers (inside `0x40AD9400..0x40AE6000` shared table span) |
 | `0x40AEF900..0x40AF2C00` | 12.75 KiB | `core` (`reserve_lang_c`) | Body Re-ID FSM step & shared Core 2 / XM6 read-only tables (reclaimed via `share_tables.py`) |
-| `0x40AF3000..0x40AF4000` | 4.0 KiB | `modules/ai-af` (`core2_hd_ext`) | Extended Core 2 HD Sub-NPU helpers, `ext_cfg` apply helpers, and optional `hs-rate` zero-overhead stub |
+| `0x40AF3000..0x40AF4000` | 4.0 KiB | `modules/ai-af` (`core2_hd_ext`) | Extended Core 2 HD Sub-NPU helpers and `ext_cfg` apply helpers |
 | `0x40AF4000..0x40AFA000` | 24.0 KiB | `compat/nfp` *(optional)* | Relocated NFP `v0.5.2` `R7/R9` `area_p2_quick`, `area_p2_variants`, `area_hlg_develop` (RW-alias `0xA100F9F80`) |
 | `0x40AFA000..0x40B00000` | 24.0 KiB | `modules/face-priority` (`face_ux_grid`) | `600×380` Sample Inspector Wall & blue-box direct-confirm helpers |
 | `0x40B01000..0x40B08000` | 28.0 KiB | `modules/face-priority` (`face_reid_p0`) | P0 Re-ID state machine & face geometry v2 |
@@ -96,24 +96,9 @@ In `C 4.71` (`04.71.p3`), **`+118.75 KiB`** of additional zero-collision ROM cap
 
 ## Feature Zone: Modules Without Fixed Addresses
 
-A module with a `modules/<name>/module.json` has no ROM bank and no DRAM block of its own. The linker places all enabled modules one after the other in the feature zone, code first and writable state on the pages behind it, so adding, removing or resizing one moves the others. Nothing has to be reserved in advance. `<output-dir>/zone.json` lists the addresses of a build. `modules/hs-rate` is the first module that works this way.
+A module with a `modules/<name>/module.json` has no ROM bank and no DRAM block of its own. The linker places all enabled modules one after the other in the feature zone, code first and writable state on the pages behind it, so adding, removing or resizing one moves the others. Nothing has to be reserved in advance. `<output-dir>/zone.json` lists the addresses of a build. `hs-rate`, `burst-precapture`, `video-dual-card` and `dx-fx` work this way.
 
-`module.json` has these keys:
-
-| Key | Meaning |
-| :--- | :--- |
-| `schema`, `id` | `z8-extended.module/v1` and the directory name |
-| `units`, `include` | Sources to compile and include directories, inside the module |
-| `exports` | Functions that the core and dependent modules may call. A build stops at any other reference into the module |
-| `hooks` | One entry for each stock call site: `va`, `stock` (the bytes of every instruction that the handler replaces), `kind` (`B` or `BL`), `handler` and `why` |
-
-Licence, dependencies, stub and default selection stay in `modules/registry.json`. The rules for the code:
-
-- Writable state is a plain `static` variable without an initial value. It is zero at every start, also after a restart that keeps the memory. Initialised writable data and custom sections are rejected.
-- `handler` and `exports` name global functions. In assembly they need `.type name, %function`.
-- A module can only use its own state. A build stops if its code names the state of another module or the borders of the zone.
-- The code must not contain a fixed address of this repository: no ROM bank, no writable view of one and no DRAM block, whichever way the number is written. The build looks for them in the sources, in the LLVM IR of the C units and in the objects. Stock addresses are fine.
-- Two modules cannot hook the same instruction, also when one of them only covers it as part of a longer patch.
+[docs/modules.md](modules.md) explains the manifest, the rules for the code, settings, menu rows and events. Shared code does not name a module with a manifest: the build generates its tables from the manifests of the selected modules (`core/pipeline/features.py`), and `core/runtime/features/` works from them.
 
 **Start-up.** The stock firmware copies its code from flash to DRAM only up to `0x412A31F4`, and it skips the copy when it believes that DRAM kept the last one. Two hooks in the `boot_zone` bank extend this. The copy hook also copies the zone. The check hook compares a marker in DRAM with the build ID: after an update, a failed copy or an interrupted one the marker does not match, and everything is copied again. The marker is written last. The stock code maps the copies even if the DMA engine reported an error, so in that case the CPU completes the copy, also of the stock code, and the marker stays empty. Every build has both hooks, because one without a module in the zone also must not run the kept code of another build.
 

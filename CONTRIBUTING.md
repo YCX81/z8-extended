@@ -23,8 +23,8 @@ See [docs/architecture.md](docs/architecture.md) and [modules/registry.json](mod
 
 - **Native source modules (`modules/<name>/`)**
   - Use this for clean-room C/ASM features authored in source form and compiled directly by `core/pipeline/builder.py`.
-  - Put new modules in the **feature zone**: describe the sources, exported functions and hooks in `modules/<name>/module.json`, and the build places code and state by itself. You do not choose or reserve any address. `modules/hs-rate/` is an example, and [docs/architecture.md](docs/architecture.md) explains the rules.
-  - If a module is optional, provide a zero-overhead stub (see `modules/lut-3d/stub/` and `modules/usb-diag/stub/` for examples) and register it in `modules/registry.json`.
+  - Describe a new module in `modules/<name>/module.json`: sources, hooks, settings, menu rows and events. The build places code and state and generates the glue, so you do not choose an address, a menu position or a file name, and you do not write a stub. `modules/dx-fx/` is a small example, and [docs/modules.md](docs/modules.md) explains the format.
+  - Register the module in `modules/registry.json`.
 - **External third-party compatibility adapters (`compat/<name>/`)**
   - When integrating an external firmware patch or third-party project, follow the **non-fork external dynamic relocator** pattern used by `compat/nfp/` (e.g., `--with-<name> /path/to/upstream`).
   - Do **not** commit precompiled binaries, vendored upstream dumps, or encoded binary diffs (such as zlib/base64 blobs wrapped in `.json`) into this repository.

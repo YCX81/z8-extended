@@ -25,7 +25,7 @@ Every feature compiles directly into native EL1 firmware with **no external runt
 13. [Optional External Upstream NFP `v0.5.2` Composition (`--with-nfp`)](#13-optional-external-upstream-nfp-v052-composition---with-nfp)
 14. [Optional Read-Only USB Diagnostics (`--enable usb-diag`)](#14-optional-read-only-usb-diagnostics---enable-usb-diag)
 15. [Flashing, Safe Bypass & Stock Rollback Checklist](#15-flashing-safe-bypass--stock-rollback-checklist)
-16. [FX Area with DX Lens (Root Row 5, `DXFX0/1.CFG`)](#16-fx-area-with-dx-lens-root-row-5-dxfx01cfg)
+16. [FX Area with DX Lens (`DXFX0/1.CFG`)](#16-fx-area-with-dx-lens-dxfx01cfg)
 
 ---
 
@@ -116,7 +116,7 @@ On boot, the firmware waits up to `3.0 s` for inserted cards to mount:
 | :---: | :---: | :---: | :---: |
 | ![Setup Menu Row 0](images/v717r25-setup-menu-en.png) | ![Z8 Extensions Root](images/v717r25-ext-root-en.png) | ![Safe Bypass No Card](images/c471-safe-bypass-nocard-en.png) | ![Safe Bypass SAFE.FLAG](images/v717r25-safe-bypass-flag-en.png) |
 
-*(Note: `C 4.71` expands the `Z8 Extensions` root menu from the baseline 8 rows shown above to **11 rows** when optional `video-dual-card` is enabled, adding Row 6 `Face Priority & Reg`, Row 7 `AF Strategy`, and Row 8 `Video Dual-Card` above `Diagnostics & Reset`.)*
+*(Note: `C 4.71` adds Row 6 `Face Priority & Reg` and Row 7 `AF Strategy` to the baseline rows shown above. The optional modules of the build follow, one row each, above `Diagnostics & Reset`.)*
 
 ### 3.1 Entry Point (Setup Menu Page `0x297`, Row 0)
 
@@ -127,11 +127,11 @@ On boot, the firmware waits up to `3.0 s` for inserted cards to mount:
   - **`Safe (No Card)`** — No card with `FWEXT/` detected (`0 B` dormant).
   - **`Safe (SAFE.FLAG)`** — Physical `SAFE.FLAG` bypass active (`0 B` dormant).
 
-- **Full Multi-Line `?` Help Viewer (`Page 0x7`)**: Highlight any row anywhere inside `Z8 Extensions` (`Page 0x5D5`) and press the physical **`?`** button (or tap the top-right **`?`** icon) to open a full scrollable multi-line help sheet covering all **95 menu items** (**99** with `--with-nfp` `Burst speed`) in all 4 languages (`EN / zh-CN / zh-TW / JA`, 0 missing Stage 3 CJK glyphs).
+- **Full Multi-Line `?` Help Viewer (`Page 0x7`)**: Highlight any row anywhere inside `Z8 Extensions` (`Page 0x5D5`) and press the physical **`?`** button (or tap the top-right **`?`** icon) to open a full scrollable multi-line help sheet covering all menu items, also those of the optional modules in the build, in all 4 languages (`EN / zh-CN / zh-TW / JA`, 0 missing Stage 3 CJK glyphs).
 
-### 3.2 Complete `C 4.71` Root Menu (10 Rows Normal; 11 with `--with-nfp` / 4 Rows Safe Bypass)
+### 3.2 Complete `C 4.71` Root Menu
 
-**Normal Mode (10 Rows; 11 Rows with `--with-nfp`)**:
+**Normal Mode**: 8 fixed rows, one row for each optional module with a menu (up to 4), and two rows at the end.
 
 | Row | English Label | Dynamic Right-Side Value | Action on `OK` / Right |
 | :-: | :--- | :--- | :--- |
@@ -143,9 +143,11 @@ On boot, the firmware waits up to `3.0 s` for inserted cards to mount:
 | 5 | `Slow & Quick (S&Q)` | `Off` / `On` / `Slow 24p..60p` / `Fast 2x..30x` | Opens [Slow & Quick (S&Q)](#9-dual-pipeline-slow--quick-motion-sq--video-row-45-g2-row-94--g1-row-39) |
 | 6 | `Face Priority & Reg` | `Off` / `Registered VIP` / `Leftmost Face` / `Rightmost Face` + `(<n>)` | Opens [Face Priority & Reg](#4-vip-face-priority-re-id-24-avatar-grid-photo-enrollment--native-f2-controls) |
 | 7 | `AF Strategy` | `Off` / `Standard` / `Panasonic style` / `Sony style` / `Hybrid` | Opens [AF Strategy](#5-ai-af-strategy-af-strategy-105-menu-core-2-hd-sub-npu-rg45-guard-hook-b1--expeed-7-models) |
-| 8 *(NFP only)* | `Burst speed` | `30/120` / `40/120` / `30/140` / `40/140` | Opens [High-Speed Burst Rate](#high-speed-burst-rate-moduleshs-rate-c30-at-40-fps-and-c120-at-140-fps) *(shifts rows below by +1)* |
-| 8 *(or 9)* | `Diagnostics & Reset` | — | Opens [Diagnostics & Reset](#12-diagnostics--reset-z8-extensions--diagnostics--reset) |
-| 9 *(or 10)* | `Back` | — | Returns to Setup Menu |
+| next | `FX Area with DX Lens` | `Off` / `On` | **Inline toggle**, see [FX Area with DX Lens](#16-fx-area-with-dx-lens-dxfx01cfg) |
+| next | `Video Dual-Card` | `Stock` / `Custom` | Opens [Video Dual-Card Recording](#111-video-dual-card-recording-optional-modulesvideo-dual-card) |
+| next *(NFP only)* | `Burst speed` | `30/120` / `40/120` / `30/140` / `40/140` | Opens [High-Speed Burst Rate](#high-speed-burst-rate-moduleshs-rate-c30-at-40-fps-and-c120-at-140-fps) |
+| next | `Diagnostics & Reset` | — | Opens [Diagnostics & Reset](#12-diagnostics--reset-z8-extensions--diagnostics--reset) |
+| last | `Back` | — | Returns to Setup Menu |
 
 **Safe Bypass Mode (4 Rows)**:
 
@@ -457,7 +459,7 @@ Expands Photo & Video Custom Picture Controls from 9 stock slots (`C-1..C-9`) up
 
 ### 11.1 Video Dual-Card Recording (Optional `modules/video-dual-card`)
 
-- **Location**: **`Z8 Extensions` Root Row 8 (`Video Dual-Card`)**, persisted across reboots in `FWEXT/FXVDC0.CFG` / `FXVDC1.CFG` (omitted when built with `--disable video-dual-card`).
+- **Location**: **`Z8 Extensions` → `Video Dual-Card`**, persisted across reboots in `FWEXT/VIDEODU0.CFG` / `VIDEODU1.CFG` (omitted when built with `--disable video-dual-card`).
 - **Always-Editable Settings** (matched automatically to the active video format at record start; primary vs secondary slot follows the stock Video Recording Menu `Destination`):
   - **`RAW Proxy`** (N-RAW / ProRes RAW HQ): `Primary Only` (stock default), `Secondary Only`, `Dual-Card`, or `Off` (omits proxy allocation cleanly). Primary RAW always records to the primary slot only.
   - **`Standard Video`** (H.264 / H.265 / ProRes 422 HQ): `Primary Only` (stock default) or `Dual-Card` (simultaneous single-segment recording to both slots).
@@ -489,7 +491,7 @@ Expands Photo & Video Custom Picture Controls from 9 stock slots (`C-1..C-9`) up
 
 ### High-Speed Burst Rate (`modules/hs-rate`, C30 at 40 fps and C120 at 140 fps)
 
-This option appears only in builds that include `--with-nfp` (or `--with-nfp-bundle`), because it uses the NFP `v0.5.2` RAW pre-capture pipeline. Builds without NFP link a zero-overhead stub and keep all stock burst rates.
+This option appears only in builds that include `--with-nfp` (or `--with-nfp-bundle`), because it uses the NFP `v0.5.2` RAW pre-capture pipeline. Builds without NFP do not contain the module and keep all stock burst rates.
 
 1. Open `Setup Menu → Z8 Extensions → Burst speed`.
 2. Select `C30 speed` to switch between `30 fps` (default) and `40 fps`.
@@ -597,14 +599,14 @@ The idea of one half-press pre-capture for every speed of `CL` and `CH`, switche
 
 ---
 
-## 16. FX Area with DX Lens (Root Row 5, `DXFX0/1.CFG`)
+## 16. FX Area with DX Lens (`DXFX0/1.CFG`)
 
 Stock firmware `C 3.11` switches the image area to DX as soon as a DX lens with CPU contacts is attached (Z mount DX, or F mount DX through the FTZ adapter). This switch turns that rule off, in the same way as `Auto DX crop` = `OFF` on a D850, so you can shoot full frame with a DX lens and crop later.
 
-- **Location**: **`Z8 Extensions` Root Row 5**: `FX Area with DX Lens` (EN) / `DX 镜头允许 FX 画幅` (zh-CN) / `DX 鏡頭允許 FX 畫幅` (zh-TW) / `DXレンズでFXを許可` (JA). Default: **`Off`**. The row is hidden in Safe Bypass / No Card.
+- **Location**: **`Z8 Extensions`, below `AF Strategy`**: `FX Area with DX Lens` (EN) / `DX 镜头允许 FX 画幅` (zh-CN) / `DX 鏡頭允許 FX 畫幅` (zh-TW) / `DXレンズでFXを許可` (JA). Default: **`Off`**. The row is hidden in Safe Bypass / No Card.
 - **`Off`**: Stock behavior. A DX lens forces the DX image area, and the image-area and the movie frame-size options for FX turn gray.
 - **`On`**: The image area and the movie frame size you chose stay in use when a DX lens is attached. `FX` and the other areas stay selectable for photos and movies.
-- **Behavior**: Press `OK` to toggle in place. The new state applies at once without a restart. It persists across reboots in `FWEXT/DXFX0.CFG` / `DXFX1.CFG` (dual slot, `32 B`, CRC32).
+- **Behavior**: Press `OK` to toggle in place. The new state applies at once without a restart. It persists across reboots in `FWEXT/DXFX0.CFG` / `DXFX1.CFG` (dual slot, `64 B`, CRC32).
 - **With a non-DX lens**: Non-DX lenses are meant to behave exactly as stock. This has not been verified on a camera yet.
 - **With an F mount DX lens on the FTZ**: This combination is supported by design. This has not been verified on a camera yet.
 - **Limits**:
