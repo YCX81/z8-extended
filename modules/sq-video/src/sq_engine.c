@@ -1350,16 +1350,13 @@ static void sq_imenu_repaint_now(volatile Z8SqRuntimeState *st) {
 }
 #endif
 
-/* Hook 23 (0x4048B2BC): Video i-Menu State 0 OK / Rear Touchscreen Tap Activate.
- * Runs on the GUI thread when the user taps an S&Q tile on the rear touchscreen
- * (0x4048BAA4 -> 0x4048BDAC -> 0x4048BE0C(0, 0x1c)) or triggers virtual OK.
- * Returns 1 if handled/swallowed (skipping stock 0x4048A6C8(0xE0) freeze), 0 for stock. */
-uint32_t sq_imenu_on_activate(void) {
+/* Select the next S&Q mode if the tile at `slot` of the open video i-menu is bound. GUI thread.
+ * Returns 1 if the input is used up, 0 to let the stock code handle it. */
+static uint32_t sq_imenu_step_tile(uint32_t slot) {
     if (!z8_sq_is_enabled() || !sq_is_movie_mode()) return 0u;
     if (!sq_is_imenu_page_top()) return 0u;
     if (sq_read_imenu_mode_id() != Z8_SQ_IMENU_MODE_VIDEO) return 0u;
-    uint32_t cur_slot = sq_read_imenu_slot();
-    if (!sq_g1_slot_bound(cur_slot)) return 0u;
+    if (!sq_g1_slot_bound(slot)) return 0u;
 
     /* Recording guard: never mutate mode/active_stride or invoke
      * z8_sq_sync_native_state() during active recording. Return 1u (fail-closed
@@ -1374,7 +1371,7 @@ uint32_t sq_imenu_on_activate(void) {
 
     /* Safe on GUI thread while idle: refresh valid_mode_mask & self-heal g1 mask. */
     z8_sq_sync_native_state();
-    if (!z8_sq_is_enabled() || !sq_g1_slot_bound(cur_slot)) return 0u;
+    if (!z8_sq_is_enabled() || !sq_g1_slot_bound(slot)) return 0u;
 
     volatile Z8SqRuntimeState *st = z8_sq_state();
     sq_step_mode_delta(st, 1);
@@ -1387,6 +1384,19 @@ uint32_t sq_imenu_on_activate(void) {
 #endif
     __atomic_store_n(&st->imenu_redraw_req, 1u, __ATOMIC_RELEASE);
     return 1u;
+}
+
+/* Hook 23 (0x4048B2BC): Video i-Menu State 0 OK / virtual OK on the focused tile.
+ * Returns 1 if handled/swallowed (skipping stock 0x4048A6C8(0xE0) freeze), 0 for stock. */
+uint32_t sq_imenu_on_activate(void) {
+    return sq_imenu_step_tile(sq_read_imenu_slot());
+}
+
+/* Hook 25 (0x4048BCE0): a finger left the widget that it had pressed. The stock code selects by
+ * type (0 = tile) and calls Hook 23 from here only under further conditions, so a tap on an S&Q
+ * tile was often lost. When this returns 1, that code is skipped and a tap never counts twice. */
+uint32_t sq_imenu_on_release(uint32_t type, uint32_t slot) {
+    return type == 0u ? sq_imenu_step_tile(slot) : 0u;
 }
 
 /* Hooks 10 & 11 (0x4032DC80 / 0x4032DD60): Serve 14 grayscale PNGs (0x8100..0x810B + 0x810C/0x810D 72x36) */

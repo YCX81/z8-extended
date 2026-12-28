@@ -291,12 +291,13 @@ uint32_t sq_pb_group_resolve(uint32_t stock_group, uint32_t safe_bypass,
 uint32_t sq_on_pb_group_fix(uint32_t stock_group);
 uint32_t sq_pb_ring_bytes(const uint32_t plan[4], uint32_t stock_bytes);
 
-/* Video i-menu (Page 0x5D8 / 0x61F) Hooks 7..11, 23 + REC UI Orient Lock Hook 12 + g2/g1 Hooks 17..18 */
+/* Video i-menu (Page 0x5D8 / 0x61F) Hooks 7..11, 23, 25 + REC UI Orient Lock Hook 12 + g2/g1 Hooks 17..18 */
 int            z8_sq_is_imenu_page_id(uint32_t page_id);
 uint32_t       sq_imenu_override_disable(uint32_t orig_disable, uint32_t mode_id, uint32_t slot_idx);
 uint32_t       sq_imenu_override_tile_bmp(uint32_t slot_idx);
 uint32_t       sq_imenu_override_banner_text(uint32_t orig_text_id, void *banner_widget);
 uint32_t       sq_imenu_on_activate(void);
+uint32_t       sq_imenu_on_release(uint32_t type, uint32_t slot);
 const uint8_t *sq_bmp_lookup(uint32_t bmp_id, uint32_t *size_out);
 uint32_t       sq_on_ui_pose_update_block(void);
 uint32_t       sq_g2_override_focus_text(uint32_t orig_text_id, uint32_t btn_row_idx);
