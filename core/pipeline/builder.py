@@ -1268,7 +1268,8 @@ SECTIONS {
     zone_modules = plan['zone_modules']
     selected = {m: manifests[m] for m in zone_modules}
     feature_tables = obj / 'z8_feature_tables.c'
-    feature_tables.write_text(features.generate_c(zone_modules, manifests), encoding='utf-8')
+    icons = features.make_icons(REPO_ROOT, zone_modules, manifests, stock)
+    feature_tables.write_text(features.generate_c(zone_modules, manifests, icons), encoding='utf-8')
     absent_exports = obj / 'z8_absent_exports.S'
     absent_exports.write_text(absent_source(zone_modules, manifests), encoding='utf-8')
     # 1e. Ext menu + slotcard + pair_journal + optional usb-diag + sq-video + xm6_c2_probe

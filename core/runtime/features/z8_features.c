@@ -191,6 +191,50 @@ void z8_features_press(uint32_t feature, const Z8FeatureRow *row)
     apply(feature);
 }
 
+int z8_features_store(void (*feature_apply)(const uint8_t *values), const uint8_t *values)
+{
+    for (uint32_t n = 0; n < z8_feature_count; n++) {
+        const Z8Feature *f = &z8_features[n];
+
+        if (f->apply != feature_apply)
+            continue;
+        for (uint32_t i = 0; i < f->values; i++)
+            if (values[i] > f->max[i])
+                return 0;
+        if (z8_system_state() != Z8_SYSTEM_READY)
+            return 0;
+        for (uint32_t i = 0; i < f->values; i++)
+            set(n, i, values[i]);
+        __atomic_store_n(&z8_feature_state[n].changed, 1u, __ATOMIC_SEQ_CST);
+        return 1;
+    }
+    return 0;
+}
+
+const uint16_t *z8_feature_text(uint32_t language, uint32_t id, uint32_t *bytes)
+{
+    const Z8Text *t;
+    const uint16_t *s;
+    uint32_t n = 0;
+
+    if (id - Z8_TEXT_FIRST >= z8_feature_text_count)
+        return NULL;
+    t = &z8_feature_texts[id - Z8_TEXT_FIRST];
+    s = language == 0u ? t->ja : language == 8u ? t->sc : language == 9u ? t->tc : t->en;
+    while (s[n])
+        n++;
+    *bytes = 2u * n;
+    return s;
+}
+
+const uint8_t *z8_feature_icon(uint32_t id, uint32_t *bytes)
+{
+    if (id - Z8_ICON_FIRST >= z8_feature_icon_count)
+        return NULL;
+    *bytes = z8_feature_icons[id - Z8_ICON_FIRST].bytes;
+    return z8_feature_icons[id - Z8_ICON_FIRST].png;
+}
+
 uint32_t z8_features_choice(const Z8FeatureRow *row, const uint8_t *values)
 {
     uint32_t any = 0;

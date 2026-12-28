@@ -29,9 +29,9 @@ CORE_PREFIX = 'zonecore'
 
 SCHEMA = 'z8-extended.module/v1'
 KEYS = {'schema': str, 'id': str, 'units': list, 'include': list, 'exports': list, 'hooks': list}
-# Settings, menu rows and events are described in features.py. `absent` lists what an export returns in a
+# Settings, menu rows, events, texts and icons are described in features.py. `absent` lists what an export returns in a
 # build without the module, so that its users need no #ifdef.
-OPTIONAL_KEYS = {'config': dict, 'menu': dict, 'events': dict, 'absent': dict}
+OPTIONAL_KEYS = {'config': dict, 'menu': dict, 'events': dict, 'texts': dict, 'icons': dict, 'absent': dict}
 HOOK_KEYS = {'va', 'stock', 'kind', 'handler', 'before', 'why'}
 ID_RE = re.compile(r'[a-z0-9]+(-[a-z0-9]+)*')
 C_NAME_RE = re.compile(r'[A-Za-z_]\w*')
@@ -59,7 +59,7 @@ def check_manifest(data: dict, directory: Path) -> list[str]:
         return problems
     if data['id'] != directory.name or not ID_RE.fullmatch(data['id']):
         problems.append(f'{where}: id must be the directory name')
-    for rel in (*data['units'], *data['include']):
+    for rel in (*data['units'], *data['include'], *map(str, data.get('icons', {}).values())):
         if not (directory / rel).resolve().is_relative_to(directory.resolve()) or not (directory / rel).exists():
             problems.append(f'{where}: {rel} is not in the module')
     if not data['units'] or any(Path(u).suffix not in ('.c', '.S') for u in data['units']):
