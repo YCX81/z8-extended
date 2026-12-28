@@ -5,6 +5,7 @@
  *
  * Lives strictly inside boot-cleared DRAM tail 0xA1171B000..0xA1172B000 (64 KiB).
  * ZERO byte overlaps — verified by compile-time _Static_asserts!
+ * modules/resources.json is the checked list of every block and request bit. Register new ones there.
  *
  * Clean Unified DRAM Map (0x0A1171B000..0x0A1172B000):
  *   0xA1171B000..0xA1171B04F : cardslot CSL1 state (80 B)

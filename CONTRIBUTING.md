@@ -38,6 +38,11 @@ See [docs/architecture.md](docs/architecture.md) and [modules/registry.json](mod
      - `.ai_ext` must remain strictly **`< 0x4097F000`** (protects NFP writable `ap_state` alias `0x0A0FF7F000`).
      - **`0x40A06000..0x40A10000`** is permanently retired and asserted zero (`movie_hook.c` writable scratch alias `0xA10006000`).
      - **`0x40B0E000..0x40B10000`** is 100% zero-guarded for the NFP Log recording workspace.
+   - Every hook, patched stock byte, fixed DRAM block and request bit has one registered owner:
+     - `modules/resources.json` holds hooks, shared patches, DRAM blocks and request bits. Edit it by hand. A site that two owners change needs `shared_with` and `why`.
+     - `modules/patch_sites.json` holds the other patched stock bytes. Do not edit it by hand.
+     - `verify.py --audit-source` rejects overlaps and unregistered addresses or bits. The build rejects every changed byte that its owner has not registered.
+     - After such a build, review `<output-dir>/ownership.json` and run `python3 -B -m core.pipeline.resources <output-dir>/ownership.json`. It adds the patched bytes and prints the hook entries to paste.
 2. **No Hardcoded Cross-Module Symbols or Static Preimages**
    - Never hardcode compiled addresses of another module's functions or single-build static preimages. Chain shared hooks dynamically at build time.
    - Account for all supported build combinations: **`--profile full`**, **`--profile core-no-lut`**, and **`--with-nfp`** (including language-table relocation differences when `share_tables.py` runs).

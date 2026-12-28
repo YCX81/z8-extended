@@ -36,7 +36,9 @@ from core.package import (
     stamp_identity,
 )
 from core.package.z8_package import eg_module_name, package_filename, sha256_bytes, sha256_file
+from core.pipeline.ownership import WriteLedger, source_owner, symbol_owners
 from core.pipeline.registry import REPO_ROOT, build_plan, load_registry
+from core.pipeline.resources import areas_for_plan
 
 CS_PATHS = 0x40A2F000
 CS_LIMIT = 0x40A30000
@@ -246,6 +248,8 @@ def required_paths_for_plan(plan: dict, *, font_path: Path | None = None) -> lis
     """Return build inputs including an optional user-supplied font."""
     r = REPO_ROOT
     req: list[Path] = [
+        r / 'modules/resources.json',
+        r / 'modules/patch_sites.json',
         # Core
         r / 'core/package/z8_package.py',
         r / 'core/pipeline/share_tables.py',
@@ -573,6 +577,7 @@ class _ParallelCompiler:
         self.jobs: list[tuple[list[str], Path]] = []
         self._lock = threading.Lock()
         self._sha_memo: dict[str, tuple[int, str] | None] = {}
+        self.sources: dict[Path, Path] = {}
 
     def _sig(self, path_str: str) -> tuple[int, str] | None:
         with self._lock:
@@ -589,6 +594,7 @@ class _ParallelCompiler:
 
     def add(self, cmd: list[str], out_obj: Path) -> Path:
         self.jobs.append((list(cmd), Path(out_obj)))
+        self.sources[Path(out_obj)] = Path(cmd[cmd.index('-c') + 1])
         return Path(out_obj)
 
     def _key(self, cmd: list[str]) -> str:
@@ -739,6 +745,7 @@ def run_build(
     stock_main_path.write_bytes(stock)
     assert len(stock) == MAIN_BYTES and sha256_bytes(stock) == STOCK_MAIN_SHA256
     img = bytearray(stock)
+    ledger = WriteLedger(stock, areas_for_plan(plan))
 
     # Optional external NFP v0.5.2 compatibility composition (NON-FORK)
     nfp_receipt = None
@@ -758,6 +765,7 @@ def run_build(
         share_lang_tables(img)
         print(f"  [compat/nfp] Interned language blocks end at {end:#x}", flush=True)
         print(f"  [compat/nfp] Applied relocated NFP v0.5.2 ({nfp_receipt['applied_v052_windows']} windows, 0 collisions)", flush=True)
+        ledger.step('compat:nfp', img)
 
     # Self-contained C64 + Portrait tools (zero dependency on z8-qemu)
     c64_tools = REPO_ROOT / 'modules/c64-slots/tools'
@@ -769,18 +777,15 @@ def run_build(
 
     orientation = build_portrait_plan(stock, video=True, video_portrait=True, video_file_rotation=True)['image']
     combine(stock, img, orientation, 'portrait')
+    ledger.step('module:portrait-video', img)
 
     # Legacy movie hook (0x40A02000)
     movie_dir = s0 / 'movie'
     movie_dir.mkdir(exist_ok=True)
-    msrc = (REPO_ROOT / 'modules/live-photo/legacy/movie_hook.c').read_text(encoding='utf-8')
-    for before, after in [('0x408c0024', '0x40a02024'), ('0xa0fec3c00', '0xa10005c00'),
-                          ('0xa0fec3c80', '0xa10005c80'), ('0xa0fec4000', '0xa10006000')]:
-        msrc = msrc.replace(before, after)
-    (movie_dir / 'hook.c').write_text(msrc, encoding='utf-8')
     subprocess.run([movie_clang, '--target=aarch64-none-elf', '-ffreestanding', '-fno-builtin',
                     '-fno-stack-protector', '-mgeneral-regs-only', '-fno-pic', '-O1',
-                    '-c', str(movie_dir / 'hook.c'), '-o', str(movie_dir / 'hook.o')], check=True)
+                    '-c', str(REPO_ROOT / 'modules/live-photo/legacy/movie_hook.c'),
+                    '-o', str(movie_dir / 'hook.o')], check=True)
     subprocess.run(['ld.lld', '-T', str(REPO_ROOT / 'modules/live-photo/legacy/movie_hook.ld'), '-e', 'live_entry',
                     str(movie_dir / 'hook.o'), '-o', str(movie_dir / 'hook.elf')], check=True)
     subprocess.run(['llvm-objcopy', '-O', 'binary', str(movie_dir / 'hook.elf'), str(movie_dir / 'hook.bin')], check=True)
@@ -793,6 +798,7 @@ def run_build(
                              (0x40C59D18, 'live_picture_entry', True), (0x40D09710, 'live_take_entry', True),
                              (0x40D09764, 'live_batch_entry', True)]:
         img[addr - BASE:addr - BASE + 4] = enc_branch(addr, msyms[name], link=call)
+    ledger.step('module:live-photo', img)
 
     # GUI object pool 1: 140 -> 240
     gui_pool_t = 0x4B13000 + (0xA0282C1A0 - 0xA02808000)
@@ -805,6 +811,7 @@ def run_build(
     assert img[0x40399DDC - BASE:0x40399DDC - BASE + 4].hex() == '003c8552'
     img[0x40399DCC - BASE:0x40399DCC - BASE + 4] = bytes.fromhex('08b48052')
     img[0x40399DDC - BASE:0x40399DDC - BASE + 4] = bytes.fromhex('00a08552')
+    ledger.step('core', img)
 
     # Moved C64 (0x40B50000)
     SHIFT = 0x50000
@@ -861,6 +868,7 @@ def run_build(
     copy_at = COPY_END_SITE - BASE
     end_addr = max(0x40B8A000, new_c64['copy_end'], decode_copy_end(img[copy_at:copy_at + 8]))
     img[copy_at:copy_at + 8] = copy_end_bytes(end_addr)
+    ledger.step('module:c64-slots', img)
 
     # Portrait gate (tkhd/policy @ 0x401FE264) + OSD table B fix
     pg_mod = load_mod('z8ext_portrait_gate', portrait_tools / 'portrait_gate_patch.py')
@@ -906,6 +914,7 @@ def run_build(
     hist_s, hist_e = 0x4041B248 - BASE, 0x4041B2C4 - BASE
     assert bytes(img[hist_s:hist_e]) == stock[hist_s:hist_e]
     img[hist_s:hist_e] = HIST_CODE_V50
+    ledger.step('module:portrait-video', img)
 
     with tempfile.TemporaryDirectory() as td:
         tdp = Path(td)
@@ -925,6 +934,7 @@ def run_build(
         assert img[0x40CEA514 - BASE:0x40CEA514 - BASE + 4].hex() == 'e0071f32'
         img[0x401FD200 - BASE:0x401FD200 - BASE + len(mcode2)] = mcode2
         img[0x40CEA514 - BASE:0x40CEA514 - BASE + 4] = enc_branch(0x40CEA514, 0x401FD200, link=True)
+    ledger.step('module:live-photo', img)
 
     p52_dir = REPO_ROOT / 'modules/portrait-video/overlay52'
     sys.path.insert(0, str(p52_dir))
@@ -967,6 +977,7 @@ def run_build(
         assert len(aspect_payload) <= 64 and not any(img[0x4019FFC0 - BASE:0x401A0000 - BASE])
         img[0x4019FFC0 - BASE:0x4019FFC0 - BASE + len(aspect_payload)] = aspect_payload
         img[0x407138D0 - BASE:0x407138D4 - BASE] = enc_branch(0x407138D0, 0x4019FFC0, link=False)
+    ledger.step('module:portrait-video', img)
 
     # EVF Pool #6 superset (0x1C2000) + C64 i-menu UI + optional XM6 DSP
     for addr, old_ws, new_w in [
@@ -976,16 +987,20 @@ def run_build(
         off = addr - BASE
         assert struct.unpack_from('<I', img, off)[0] in old_ws
         struct.pack_into('<I', img, off, new_w)
+    ledger.step('core', img)
 
     patch_c64_ui = load_mod('z8ext_patch_c64_ui', c64_tools / 'patch_c64_imenu_ui.py')
     patch_c64_ui.apply(img)
+    ledger.step('module:c64-slots', img)
 
     core2 = load_mod('z8ext_core2', CORE2)
     if plan['xm6_dsp_enabled']:
         patch_xm6 = load_mod('z8ext_patch_xm6', REPO_ROOT / 'modules/filmsim-hdf/patch_xm6_elf0_stage0.py')
         xm6_meta = patch_xm6.apply(img, payload_dir=REPO_ROOT / 'modules/filmsim-hdf/xm6_coexist')
         patch_xm6.verify(img, xm6_meta)
+        ledger.step('module:filmsim-hdf', img)
         core2.apply(img)
+        ledger.step('module:face-priority', img)
 
     # Pure-EL1 z8_display_lib (0x401A0000..0x401A3000) + cardslot (0x401FE300).
     # pb-fix37 (0x40196000..0x4019F020) is linked in Stage 1 right after payload.elf
@@ -1076,6 +1091,7 @@ SECTIONS {
         img[at - BASE:at - BASE + 4] = bytes.fromhex(h['branch'])
 
     stamp_build_id(img)
+    ledger.step('core', img)
     s0_main = s0 / 'stage0.main'
     s0_main.write_bytes(img)
     print(f'  [Stage 0 DONE] stage0.main SHA-256 = {sha256_bytes(img)}', flush=True)
@@ -2274,9 +2290,12 @@ SECTIONS {
     s1_img = bytearray(stage0_bytes)
     assert not any(s1_img[pb_lo - BASE:pb_hi - BASE]), 'pb-fix37 bank 0x40196000..0x4019F020 not zero in stage0'
     s1_img[pb_lo - BASE:pb_lo - BASE + len(pb_bin)] = pb_bin
+    ledger.linked_step(s1_img)
     for at, exp_hex, sname, is_call in pb_sites:
         assert s1_img[at - BASE:at - BASE + 4].hex() == exp_hex, (hex(at), sname)
         s1_img[at - BASE:at - BASE + 4] = enc_branch(at, pb_syms[sname], link=is_call)
+    ledger.hook_step(s1_img, [(at, sname, pb_syms[sname]) for at, _, sname, _ in pb_sites],
+                     {sname: 'core' for _, _, sname, _ in pb_sites})
     for disp_off, disp_sym in (
         (0xC0, 'pb_output_target_enabled'),
         (0xC8, 'pb_output_target_enable'),
@@ -2299,6 +2318,7 @@ SECTIONS {
                 s1_img[va - BASE:va - BASE + 4] = enc_branch(va, pb_syms[sname_d], link=(op_d == 37))
                 relocated_disp_calls.add(sname_d)
     assert relocated_disp_calls == {'pb_output_initialize_global', 'pb_output_valid'}, relocated_disp_calls
+    ledger.step('core', s1_img)
 
     for rname, (lo, hi) in bounds.items():
         rs = sorted(regions[rname])
@@ -2313,6 +2333,7 @@ SECTIONS {
         assert cur <= hi and not audit_split_llsc_raw(bytes(data), lo)
         assert not any(s1_img[lo - BASE:hi - BASE]), f'Bank {rname} ({lo:#x}..{hi:#x}) not zero!'
         s1_img[lo - BASE:lo - BASE + len(data)] = data
+    ledger.linked_step(s1_img)
 
     # Verify retired .enroll_ux (0x40A06000..0x40A10000) remains strictly zero
     assert not any(s1_img[RETIRED_ENROLL_UX[1] - BASE:RETIRED_ENROLL_UX[2] - BASE]), (
@@ -2334,6 +2355,15 @@ SECTIONS {
         f"ROM physical-alias collision: lit={alias_audit['literal_hits'][:5]} "
         f"movz_movk={alias_audit['movz_movk_hits'][:5]}"
     )
+
+    generated = {sq_tables: sq_src_dir}
+    script_built = {o: filmsim_dir for o in filmsim_objs}
+    object_owner = {}
+    for o in all_s1_objs:
+        src = cc_pool.sources.get(o) or script_built[o]
+        object_owner[o] = source_owner(generated.get(src, src), REPO_ROOT)
+    symbol_owner = symbol_owners(object_owner)
+    installed: list[tuple[int, str, int]] = []
 
     # Install hooks (zero lab HIL / zero AFY1 / zero C2 timing / zero usb_unblock; usb-diag optional default OFF)
     for at, exp_hex, sname, is_call in [
@@ -2415,12 +2445,14 @@ SECTIONS {
         (0x40FF1194, '1f2d0094', 'z8_cv_thresh_s2_trampoline', True),
         *(BIRD_AF_HOOKS if plan.get('bird_af_enabled') else ()),
     ]:
+        installed.append((at, sname, symbols[sname]))
         if sname != 'live_writer_wrap':
             assert s1_img[at - BASE:at - BASE + 4].hex() == exp_hex, (hex(at), sname)
         s1_img[at - BASE:at - BASE + 4] = enc_branch(at, symbols[sname], link=is_call)
 
     evf_ptr_at = s0_syms['fx_native_display_profile'] + 0x100
     s1_img[evf_ptr_at - BASE:evf_ptr_at - BASE + 8] = struct.pack('<Q', symbols['live_ui_evf_submit'])
+    ledger.hook_step(s1_img, installed, symbol_owner, beside='core')
 
     hooks_dir = REPO_ROOT / 'modules/live-photo/hooks'
     patch_review = load_mod('z8ext_patch_review', hooks_dir / 'patch_review_call.py')
@@ -2438,40 +2470,45 @@ SECTIONS {
             hf_img[at - BASE:at - BASE + 8] = struct.pack('<Q', tgt)
         else:
             hf_img[at - BASE:at - BASE + 4] = enc_branch(at, tgt, link=(h['kind'] == 'BL'))
+    ledger.step('module:live-photo', hf_img)
 
     patch_photo = load_mod('z8ext_patch_photo', filmsim_dir / 'patch_photo_v69.py')
     photo_bytes, _ = patch_photo.apply(bytes(hf_img), symbols, expected_base_sha256=sha256_bytes(bytes(hf_img)), require_bank=True)
     v_img = bytearray(photo_bytes)
+    ledger.step('module:filmsim-hdf', v_img)
 
     # RAM init patches: Setup Ext (2) + Native S&Q (8) + Native Photo f2 (3) + optional Photo LUT Row 47 (2)
     gen_ext = load_mod('z8ext_gen_ext', ext_menu_dir / 'gen_ext_menu_tables.py')
     gen_fpf2 = load_mod('z8ext_gen_fpf2', fp_ui / 'gen_fp_f2_tables.py')
-    ram_patches = (
-        gen_ext.build_ram_init_patches(
+    ram_patches = [
+        ('core', gen_ext.build_ram_init_patches(
             stage0_bytes,
             parent_desc_va=symbols['v71nf_setup_parent_desc'],
             ext_vector_va=symbols['v71nf_ext_child_vector'],
             ext_desc_va=symbols['v71nf_ext_child_desc'],
-        )
-        + gen_sq.build_ram_init_patches(stage0_bytes, symbols)
-        + gen_fpf2.build_ram_init_patches(stage0_bytes, symbols)
-    )
+        )),
+        ('module:sq-video', gen_sq.build_ram_init_patches(stage0_bytes, symbols)),
+        ('module:face-priority', gen_fpf2.build_ram_init_patches(stage0_bytes, symbols)),
+    ]
     if plan['lut_3d_enabled']:
         gen_lut = load_mod('z8ext_gen_lut', lut_menu_dir / 'gen_photo_menu_tables.py')
-        ram_patches = gen_lut.build_ram_init_patches(
+        ram_patches.insert(0, ('module:lut-3d', gen_lut.build_ram_init_patches(
             stage0_bytes,
             parent_desc_va=symbols['v71r7_photo_parent_desc'],
             lut_vector_va=symbols['v71r7_lut_child_vector'],
             lut_desc_va=symbols['v71r7_lut_child_desc'],
-        ) + ram_patches
+        )))
 
-    for rp in ram_patches:
-        foff = int(rp['file_offset'], 16)
-        sz = int(rp['bytes'])
-        assert bytes(v_img[foff:foff + sz]) == bytes.fromhex(rp['old_hex']), rp['name']
-        v_img[foff:foff + sz] = bytes.fromhex(rp['new_hex'])
+    for owner, patches in ram_patches:
+        for rp in patches:
+            foff = int(rp['file_offset'], 16)
+            sz = int(rp['bytes'])
+            assert bytes(v_img[foff:foff + sz]) == bytes.fromhex(rp['old_hex']), rp['name']
+            v_img[foff:foff + sz] = bytes.fromhex(rp['new_hex'])
+        ledger.step(owner, v_img)
 
     bid1 = stamp_build_id(v_img)
+    ledger.step('core', v_img)
     s1_main = s1 / 'stage1.main'
     s1_main.write_bytes(v_img)
     s1_build_json = s1 / 'stage1-build.json'
@@ -2498,6 +2535,7 @@ SECTIONS {
         '--version', f'z8-extended-{version}{tag}-stage2',
     ], check=True)
     s2_sha = sha256_file(s2_main)
+    ledger.step('module:portrait-video', s2_main.read_bytes())
 
     # ── Stage 3: CJK Font Overlay + Identity Stamp ──
     final_main = out / 'main.main'
@@ -2521,6 +2559,8 @@ SECTIONS {
         bid_f = stamp_identity(img_f, version, tag)
         final_main.write_bytes(img_f)
 
+    ledger.step('core', img_f)
+
     # Legacy runtime & retired card-path signature guard on 81.8 MB MAIN
     # Optional external South-Bridge single-point AF adapter (compat/spaf).
     spaf_receipt = None
@@ -2530,7 +2570,9 @@ SECTIONS {
         spaf_mod = load_mod('z8ext_relocate_spaf', REPO_ROOT / 'compat/spaf/relocate_spaf.py')
         img_s = bytearray(final_main.read_bytes())
         spaf_receipt = spaf_mod.apply_spaf(img_s, stock, with_spaf_repo)
+        ledger.step('compat:spaf', img_s)
         bid_f = stamp_identity(img_s, version, tag)
+        ledger.step('core', img_s)
         final_main.write_bytes(img_s)
         spaf_banks = [('spaf_core', spaf_mod.BANK_LO, spaf_mod.BANK_HI)]
         if 'bird_af' in bounds:
@@ -2542,6 +2584,8 @@ SECTIONS {
         print(f'  [compat/spaf] Applied single-point AF v36-lite overlay: {spaf_receipt}', flush=True)
 
     main_bytes = final_main.read_bytes()
+    (out / 'ownership.json').write_text(json.dumps(ledger.report(), indent=0) + '\n', encoding='utf-8')
+    ledger.finish(main_bytes)
     for name, (lo, hi) in reserve.items():
         if main_bytes[lo - BASE:hi - BASE] != s1_img[lo - BASE:hi - BASE]:
             raise ValueError(f'{name} modified after linking')

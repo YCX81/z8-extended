@@ -16,8 +16,8 @@ typedef unsigned long u64;
 // The recorder keeps the current file's path here; the cave itself is read-only.
 #define SAVED_PATH (*(char **)0xa03194f00 + 0x68)
 // Empty functions at fixed addresses, so a trace point shows how far the hook got.
-#define MARK(n) ((void (*)(long))(0x408c0024 + (n) * 4))(0)
-#define MARKV(n, v) ((void (*)(long))(0x408c0024 + (n) * 4))(v)
+#define MARK(n) ((void (*)(long))(0x40a02024 + (n) * 4))(0)
+#define MARKV(n, v) ((void (*)(long))(0x40a02024 + (n) * 4))(v)
 #define TAG(a, b, c, d) ((u32)(a) << 24 | (b) << 16 | (c) << 8 | (d))
 #define SAMPLE_BOX 17
 
@@ -223,7 +223,7 @@ static u8 *text_id(char *o)
 
 // First full press of a recording: remember where it fell. The cave's writable alias in RAM
 // holds this, since the cave itself is read-only.
-#define PRESS ((volatile u64 *)0xa0fec3c00)
+#define PRESS ((volatile u64 *)0xa10005c00)
 #define RECORDER_STATE (*(volatile u32 *)0xa03bc22d4)
 #define PRESS_MAGIC 0x4c495645u
 #define PICTURES PRESS[3]
@@ -234,7 +234,7 @@ static u8 *text_id(char *o)
 #define KEY_HOLD 8
 #define DROPPED PRESS[5]
 #define HEAD_SAVED PRESS[6]
-#define SAVED_HEAD ((u8 *)0xa0fec3c80)
+#define SAVED_HEAD ((u8 *)0xa10005c80)
 #define VIDEO_QUEUE ((void *)0xa031b9198)
 #define QUEUE_COUNT ((u32 (*)(void *, u32))0x40ca341c)
 // Batches of 15 pictures kept in the firmware's own queue before the press.
@@ -248,7 +248,7 @@ static u8 *text_id(char *o)
 #define BATCH_HEAD 0xb54
 #define BATCH_END 0xc18
 // The recorder task has about 7 KiB of stack left here, too little for these buffers.
-#define WORK ((u8 *)0xa0fec4000)
+#define WORK ((u8 *)0xa10006000)
 
 #ifndef PRE_FRAMES
 #define PRE_FRAMES 45

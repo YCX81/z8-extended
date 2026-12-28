@@ -38,6 +38,11 @@
      - `.ai_ext` 必须严格 **`< 0x4097F000`**（避让 NFP 可写状态页别名 `0x0A0FF7F000`）。
      - **`0x40A06000..0x40A10000`** 为永久退役清零禁区（与 `movie_hook.c` 可写工作区 `0xA10006000` 物理别名重合）。
      - **`0x40B0E000..0x40B10000`** 为 NFP Log 录制工作区 100% 清零保护区。
+   - 每个 Hook、被修改的原厂字节、固定 DRAM 块和请求位都要登记唯一归属：
+     - `modules/resources.json` 登记 Hook、共享修改点、DRAM 块和请求位，手工编辑。两方都会修改的位置必须写明 `shared_with` 和 `why`。
+     - `modules/patch_sites.json` 登记其余被修改的原厂字节，不要手工编辑。
+     - `verify.py --audit-source` 会拒绝重叠，以及未登记的地址和请求位。构建会拒绝任何归属方没有登记的字节改动。
+     - 构建因此停止后，先核对 `<output-dir>/ownership.json`，再运行 `python3 -B -m core.pipeline.resources <output-dir>/ownership.json`。它会补上修改的字节，并打印可直接粘贴的 Hook 条目。
 2. **禁止硬编码跨模块地址与单版本静态 preimage**
    - 禁止写死其他模块编译后的函数地址或某个特定构建的静态 preimage；共享 Hook 必须在构建期动态解码并串联。
    - 必须兼顾全部构建矩阵：**`--profile full`**、**`--profile core-no-lut`** 以及 **`--with-nfp`**（注意 `share_tables.py` 与多语言表重定位在纯版和 NFP 版下的差异）。

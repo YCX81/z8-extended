@@ -23,6 +23,7 @@ from core.pipeline.registry import (
     load_nfp_manifest,
     load_registry,
 )
+from core.pipeline.resources import audit_resources
 
 IGNORED_DIRS = {'.git', '__pycache__', '.venv', 'build', 'out', 'objects'}
 
@@ -181,6 +182,9 @@ def audit_source_tree(root: Path = REPO_ROOT) -> dict:
                     f'Bank {s.owner}/{s.name} ({s.lo:#x}..{s.hi:#x}) '
                     f'overlaps {gname} ({glo:#x}..{ghi:#x})'
                 )
+
+    # Hooks, patched stock bytes, DRAM blocks and request bits
+    violations.extend(audit_resources(root))
 
     return {
         'passed': len(violations) == 0,
