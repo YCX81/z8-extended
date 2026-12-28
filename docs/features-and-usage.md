@@ -87,6 +87,7 @@ All settings apply instantaneously in EL1 with **zero card I/O on the GUI thread
 │   ├── FLMSIM0.CFG / 1.CFG       # Auto dual-slot FilmSim / 3-Style HDF / RAW preview config (64 B)
 │   ├── FXLUT0.CFG / 1.CFG        # Auto dual-slot 3D LUT gates (32 B)
 │   ├── FXPHOTO0.CFG / 1.CFG      # Auto dual-slot active .cube relative path (96 B)
+│   ├── LUTDIAL0.CFG / 1.CFG      # Auto dual-slot LUT tiles of the photo i-Menu (64 B)
 │   ├── live-z8.0 / live-z8.1     # Auto dual-slot Live Photo config (64 B)
 │   ├── SQ0.CFG / SQ1.CFG         # Auto dual-slot S&Q master, mode, g2 & g1 bindings (32 B)
 │   ├── SLTCARD0.CFG / 1.CFG      # Auto dual-slot C64 preferred card (32 B)
@@ -362,6 +363,16 @@ People uses Portrait & Event, Animal uses Wildlife, and Vehicle and Airplanes us
 - **23-Row Paginated Browser**: Row 0 = `Off` (at root) or `Back` (inside a category); Rows 1–20 = up to 20 folders or `.cube` files per page; Row 21 = `Prev`; Row 22 = `Next`. Flat `FWEXT/*.cube` files appear under `Root LUTs`.
 - **File Rules**: ASCII filenames only, max `2 MiB` (`2,097,152 B`) per `.cube`, relative path `< 64 B`, 1-level subfolders under `FWEXT/LUTS/<category>/*.cube`. Pre-bakes a `528 KiB` L2-resident `64×64×33` YCbCr LUT; automatically suspends to `0 B` in Movie mode.
 - **10 Built-In Localized Category Names** (plus any custom ASCII folder name): `01-Fuji-Film`, `02-Kodak-Negative`, `03-Classic-Negative`, `04-Color-Slide`, `05-Black-and-White`, `06-Instant-Polaroid`, `07-Cinema-Print`, `08-Camera-Style`, `09-Portrait-Daily`, `10-Creative-Vintage`.
+
+### 7.3 LUTs on the Front Dial and in the Photo `i`-Menu (`modules/lut-dial`)
+
+Everything here works only while `Z8 Extensions → 3D LUT Grading → 3D LUT Master` is on. With the master off, and in movie mode, the buttons, menus and names are the stock ones.
+
+- **Hold and turn**: assign `Set Picture Control/LUT` to a button in `f2` (the stock `Set Picture Control`, which has this name while the master is on). Hold the button, turn the rear dial for the Picture Control and the front dial for the LUT. The list is `OFF`, `L01`, `L02` and so on, in the order of the `Select LUT` page, and the file name is shown below it. The dial stops at both ends.
+- **Creative Picture Controls**: with one of the 20 creative ones, the front dial changes the effect level as on the stock camera. The selected LUT stays. All others, the monochrome ones too, have the LUT list.
+- **Photo `i`-Menu tile**: `f1` has the additional function `Select LUT`. On that tile, `OK`, a tap and both dials go through the LUTs, around the ends. Each photo shooting menu bank has its own tiles.
+
+The list is read in the background after the card is inserted, so with many files the LUTs appear on the dial a little later. The tile assignment is saved in `FWEXT/LUTDIAL0.CFG` and `LUTDIAL1.CFG`. In the settings of the camera such a tile is `None`, so it is empty in a build without this module.
 
 ---
 

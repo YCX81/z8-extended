@@ -47,6 +47,7 @@ Licence, dependencies and the default selection of a module are in `modules/regi
 | `config` | Optional. The settings of the module, see below |
 | `menu` | Optional. Its row in `Z8 Extensions` and the page behind it, see below |
 | `events` | Optional. System events and the function to call for each |
+| `texts`, `icons` | Optional. Texts and pictures for stock pages, see below |
 
 ### Hooks
 
@@ -89,6 +90,23 @@ The build stops if a row or a line of help is too long, and if the font lacks a 
 | `tick` | Regularly | Background worker. The only one that may use files |
 
 `core/include/z8_features.h` also offers `z8_system_state()`, which tells whether the camera must stay stock, and `z8_file_read()` and `z8_file_write()` for `tick`.
+
+### Texts and icons for stock pages
+
+A module that changes a stock page needs numbers for its own texts and pictures. `texts` gives each a C name and a text, `icons` a C name and a Python file of the module. The build assigns the numbers and defines `const uint32_t <name>`.
+
+```json
+"texts": {"my_feature_text": {"en": "My feature", "sc": "我的功能", "tc": "我的功能", "ja": "マイ機能"}},
+"icons": {"my_feature_icon": "icons.py"}
+```
+
+The function `icon(name, stock)` in that file returns a PNG file as `bytes`. `stock` is the stock MAIN, because an icon may contain a stock one. Such a picture must not be in the repository.
+
+`z8_feature_text()` and `z8_feature_icon()` return the text or the picture of a number, and `NULL` for a number of somebody else. The module hooks the stock lookups and calls them. The stock tables have 5 free text numbers and 18 free icon numbers for all modules together, and the build stops if the selected modules need more. Menu rows do not use any.
+
+### Settings that a module changes itself
+
+`z8_features_store(apply, values)` stores all values of the module that owns `apply`, for a setting that is not in the menu. It does not call `apply`. The file is written in the background.
 
 ## Code and state
 
