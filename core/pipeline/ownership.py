@@ -117,6 +117,7 @@ class WriteLedger:
         self.hooks: dict[int, Hook] = {}
         self.hook_owner: dict[int, str] = {}
         self.unchecked: dict[int, str] = {}
+        self.gates: dict[int, tuple[int, int]] = {}
         for a in areas:
             for _, _, b in self.areas.overlapping(a.lo, a.hi):
                 raise ValueError(f'{a.owner} {a.lo:#x}..{a.hi:#x} overlaps {b.owner} {b.lo:#x}..{b.hi:#x}')
@@ -200,6 +201,13 @@ class WriteLedger:
             if not h.reached_by(self._bytes(image, h)):
                 self.problems.append(f'Hook {h.at:#x} does not reach {h.name}')
 
+    def gate(self, at: int, lo: int, hi: int) -> None:
+        """Another owner put its code [lo, hi) in front of the hook at `at`.
+
+        The site must now lead to `lo`, and that code must still branch to the hook's handler.
+        """
+        self.gates[at] = (lo, hi)
+
     @staticmethod
     def _bytes(image: bytes | bytearray, h: Hook) -> bytes:
         return bytes(image[h.at - BASE:h.at - BASE + h.size])
@@ -210,12 +218,12 @@ class WriteLedger:
             self.problems.append(f'{lo:#x}..{hi:#x} changed after the last recorded step')
         self.problems += self.unchecked.values()
         for h in self.hooks.values():
-            # Another owner of a shared site may chain its own handler in front, but not drop the hook.
-            chained = any(o != a.owner for _, _, a in self.areas.overlapping(h.at, h.at + 4)
-                          for _, _, o in self.written.overlapping(h.at, h.at + 4))
-            now = self._bytes(image, h)
-            if now == self._bytes(self.stock, h) or not (chained or h.reached_by(now)):
+            lo, hi = self.gates.get(h.at, (h.target, h.target))
+            if not h._replace(target=lo).reached_by(self._bytes(image, h)):
                 self.problems.append(f'Hook {h.at:#x} no longer reaches {h.name}')
+            elif h.at in self.gates and not any(
+                    Hook(at, h.name, h.target, 'B').reached_by(image[at - BASE:at - BASE + WORD]) for at in range(lo, hi, WORD)):
+                self.problems.append(f'The gate {lo:#x}..{hi:#x} does not continue to {h.name}')
         if self.problems:
             more = f' (+{len(self.problems) - 12} more)' if len(self.problems) > 12 else ''
             raise ValueError('Image ownership: ' + '; '.join(self.problems[:12]) + more)
@@ -243,11 +251,15 @@ MAP_ROW_RE = re.compile(r'^ *([0-9a-f]+) +[0-9a-f]+ +([0-9a-f]+) +\d+ {9}(\S.*\.
 def read_link_map(text: str, object_owner: dict[Path, str]) -> SpanMap:
     """Owner of every input section in an lld link map (-Map)."""
     owners = {str(k): v for k, v in object_owner.items()}
-    rows = []
+    rows: list[list] = []
     for line in text.splitlines():
         m = MAP_ROW_RE.match(line)
         if m and int(m[2], 16):
             rows.append([int(m[1], 16), int(m[1], 16) + int(m[2], 16), owners[m[3]]])
+        elif not m and '.o:(' in line:
+            raise ValueError(f'Unknown link map row: {line.strip()}')
+    if not rows:
+        raise ValueError('The link map has no input sections')
     placed = SpanMap()
     for lo, hi, owner in sorted(rows):
         last = placed.items[-1] if placed.items else None

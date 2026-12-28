@@ -159,6 +159,8 @@ def audit_flags(resources: dict) -> list[str]:
 # ── Sources against the registry ──
 
 COMMENT_RE = re.compile(r'/\*.*?\*/|//[^\n]*', re.S)
+ANY_DEFINE_RE = re.compile(r'^[ \t]*#[ \t]*define[ \t]+(\w+)(?:\([^)\n]*\))?[ \t]+(.+)$', re.M)
+WORD_RE = re.compile(r'\b[A-Za-z_]\w*')
 DEFINE_RE = re.compile(r'^[ \t]*#[ \t]*define[ \t]+(\w+)[ \t]+(.+)$', re.M)
 STATIC_ASSERT_RE = re.compile(r'\b_Static_assert\s*\(.*?\)\s*;', re.S)
 LIMIT_SUFFIXES = ('_END', '_END_VA', '_LIMIT')
@@ -228,11 +230,45 @@ def source_texts(root: Path) -> Iterator[tuple[str, str]]:
                 yield rel.as_posix(), ' '.join(t.string for t in tokens if t.type == tokenize.NUMBER)
 
 
+def address_uses(code: dict[str, str], named: dict[str, dict[str, set[str]]]) -> dict[tuple[str, str], set[str]]:
+    """Which file uses which block through a macro: {(file, block): macro names}.
+
+    `named` maps macro -> defining file -> blocks. Macros built on such a macro are followed, for
+    example pointer casts. A name means the closest definition: same file, same owner, core/include.
+    """
+    defines = [(rel, m[1], set(WORD_RE.findall(m[2]))) for rel, text in code.items() for m in ANY_DEFINE_RE.finditer(text)]
+    definers: dict[str, set[str]] = {}
+    for rel, name, _ in defines:
+        definers.setdefault(name, set()).add(rel)
+
+    def meaning(name: str, rel: str) -> set[str]:
+        files = definers[name]
+        near = [at for at in files if at == rel] or [at for at in files if at.split('/')[:2] == rel.split('/')[:2]] \
+            or [at for at in files if at.startswith('core/include/')] or list(files)
+        return set().union(*(named[name].get(at, ()) for at in near))
+
+    changed = True
+    while changed:
+        changed = False
+        for rel, name, words in defines:
+            blocks = {b for w in words & named.keys() if w != name for b in meaning(w, rel)}
+            if blocks - named.get(name, {}).get(rel, set()):
+                named.setdefault(name, {}).setdefault(rel, set()).update(blocks)
+                changed = True
+    uses: dict[tuple[str, str], set[str]] = {}
+    for rel, text in code.items():
+        for name in set(WORD_RE.findall(text)) & named.keys():
+            for block in meaning(name, rel):
+                uses.setdefault((rel, block), set()).add(name)
+    return uses
+
+
 def audit_sources(resources: dict, root: Path = REPO_ROOT) -> list[str]:
     """Every fixed address and request bit in the sources must be registered.
 
-    A module may write down only the addresses of its own blocks and of those that list it in
-    `used_by`. The shared headers in core/include may name every block.
+    A module may use only the addresses of its own blocks and of those that list it in `used_by`,
+    whether as a number or through a macro from any header. The shared headers in core/include
+    may define addresses of every block. Accessor functions are not followed.
     """
     known: dict[int, dict | None] = {lo: None for lo, _ in dram_regions(resources)}
     ends = {hi for _, hi in dram_regions(resources)}
@@ -249,6 +285,7 @@ def audit_sources(resources: dict, root: Path = REPO_ROOT) -> list[str]:
     found: dict[tuple[str, int], str] = {}
     problems: list[str] = []
     macros = Macros()
+    code: dict[str, str] = {}
     for rel, text in source_texts(root):
         # Adapters name upstream addresses that they relocate, so only our own block counts there.
         windows = [RESERVED_DRAM] if rel.startswith('compat/') else ours
@@ -263,6 +300,7 @@ def audit_sources(resources: dict, root: Path = REPO_ROOT) -> list[str]:
                      for name in sorted(set(flag_re.findall(text)) - set(flags) - groups)]
         if not rel.endswith('.py'):
             macros.add(rel, text)
+            code[rel] = plain.replace('\\\n', ' ')
     values: dict[tuple[str, str], set[int]] = {}
     for rel, name, value in macros.values():
         va = value - CACHED_DELTA if value >= 0xE00000000 else value
@@ -272,15 +310,26 @@ def audit_sources(resources: dict, root: Path = REPO_ROOT) -> list[str]:
                 found[rel, va] = name
         if name in flags:
             values.setdefault((name, rel), set()).add(value)
+    named: dict[str, dict[str, set[str]]] = {}
+    uses: dict[tuple[str, str], set[str]] = {}
     for (rel, va), name in sorted(found.items()):
         if (rel, va) in unused:
             continue
         if va not in known:
             problems.append(f'{rel}: fixed address {va:#x} ({name}) is not registered in modules/resources.json')
-            continue
-        block, owner = known[va], source_owner(root / rel, root)
-        if block and not rel.startswith(('core/include/', 'compat/')) and owner not in (block['owner'], *block.get('used_by', ())):
-            problems.append(f'{rel}: {va:#x} ({name}) is in {block["name"]} of {block["owner"]}, which does not list {owner} in used_by')
+        elif block := known[va]:
+            uses.setdefault((rel, block['name']), set()).add(f'{va:#x}')
+    for rel, name, value in macros.values():
+        block = known.get(value - CACHED_DELTA if value >= 0xE00000000 else value)
+        if block and not name.endswith(LIMIT_SUFFIXES):
+            named.setdefault(name, {}).setdefault(rel, set()).add(block['name'])
+    for (rel, block), names in address_uses(code, named).items():
+        uses.setdefault((rel, block), set()).update(names)
+    blocks = {d['name']: d for d in resources['dram']}
+    for (rel, name), what in sorted(uses.items()):
+        d, owner = blocks[name], source_owner(root / rel, root)
+        if not rel.startswith(('core/include/', 'compat/')) and owner not in (d['owner'], *d.get('used_by', ())):
+            problems.append(f'{rel}: {", ".join(sorted(what))} is in {name} of {d["owner"]}, which does not list {owner} in used_by')
     for name, bit in flags.items():
         for rel in macros.defs.get(name, {}):
             if (got := values.get((name, rel), set())) != {1 << bit}:

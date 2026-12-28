@@ -2297,8 +2297,9 @@ SECTIONS {
     for o in [*all_s1_objs, *pb_objs]:
         src = cc_pool.sources.get(o) or script_built[o]
         object_owner[o] = source_owner(generated.get(src, src), REPO_ROOT)
-    placed = read_link_map((s1 / 'payload.map').read_text(encoding='utf-8')
-                           + (s1 / 'pb_payload.map').read_text(encoding='utf-8'), object_owner)
+    placed = read_link_map((s1 / 'payload.map').read_text(encoding='utf-8'), object_owner)
+    for lo, hi, owner in read_link_map((s1 / 'pb_payload.map').read_text(encoding='utf-8'), object_owner).items:
+        placed.put(lo, hi, owner)
 
     s1_img = bytearray(stage0_bytes)
     assert not any(s1_img[pb_lo - BASE:pb_hi - BASE]), 'pb-fix37 bank 0x40196000..0x4019F020 not zero in stage0'
@@ -2582,6 +2583,7 @@ SECTIONS {
         img_s = bytearray(final_main.read_bytes())
         spaf_receipt = spaf_mod.apply_spaf(img_s, stock, with_spaf_repo)
         ledger.step('compat:spaf', img_s)
+        ledger.gate(spaf_mod.TEXT_HOOK_VA, spaf_mod.GATE_TEXT, spaf_mod.GATE_S1)
         bid_f = stamp_identity(img_s, version, tag)
         ledger.step('core', img_s)
         final_main.write_bytes(img_s)

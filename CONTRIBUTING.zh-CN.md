@@ -39,7 +39,7 @@
      - **`0x40A06000..0x40A10000`** 为永久退役清零禁区（与 `movie_hook.c` 可写工作区 `0xA10006000` 物理别名重合）。
      - **`0x40B0E000..0x40B10000`** 为 NFP Log 录制工作区 100% 清零保护区。
    - 每个 Hook、被修改的原厂字节、固定 DRAM 块和请求位都要登记唯一归属：
-     - `modules/resources.json` 登记 Hook、共享修改点、DRAM 块和请求位，手工编辑。两方都会修改的位置必须写明 `shared_with` 和 `why`。模块代码里写了别人 DRAM 块的地址时，必须列入该块的 `used_by`。
+     - `modules/resources.json` 登记 Hook、共享修改点、DRAM 块和请求位，手工编辑。两方都会修改的位置必须写明 `shared_with` 和 `why`。模块用到别人 DRAM 块的地址时（包括通过宏），必须列入该块的 `used_by`。
      - `modules/patch_sites.json` 登记其余被修改的原厂字节，不要手工编辑。
      - `verify.py --audit-source` 会拒绝重叠，以及未登记的地址和请求位。构建会拒绝任何归属方没有登记的字节改动。
      - 构建因此停止后，先核对 `<output-dir>/ownership.json`，再运行 `python3 -B -m core.pipeline.resources <output-dir>/ownership.json`。它会补上修改的字节，并打印可直接粘贴的 Hook 条目。

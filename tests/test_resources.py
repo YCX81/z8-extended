@@ -135,7 +135,8 @@ class RegistryTests(unittest.TestCase):
 
 
 class SourceScanTests(unittest.TestCase):
-    def audit(self, text: str, name: str = 'core/demo/demo.h', other: str = '', bits=(), used_by=()) -> list[str]:
+    def audit(self, text: str, name: str = 'core/demo/demo.h', other: str = '', bits=(), used_by=(),
+              shared: str = '') -> list[str]:
         res = {'schema': '', 'hooks': [], 'patches': [],
                'dram': [{'name': 'a', 'lo': '0xA1171B000', 'hi': '0xA1171B100', 'owner': 'core', 'fields': ['0xA1171B010'],
                          'used_by': list(used_by)}],
@@ -145,6 +146,8 @@ class SourceScanTests(unittest.TestCase):
             path.parent.mkdir(parents=True)
             path.write_text(text, encoding='utf-8')
             (path.parent / 'other.c').write_text(other, encoding='utf-8')
+            (Path(tmp) / 'core/include').mkdir(parents=True, exist_ok=True)
+            (Path(tmp) / 'core/include/shared.h').write_text(shared, encoding='utf-8')
             return audit_sources(res, Path(tmp))
 
     def test_registered_addresses(self):
@@ -177,6 +180,19 @@ class SourceScanTests(unittest.TestCase):
             found = self.audit(text, 'modules/demo/a.c')
             self.assertTrue(found and 'does not list module:demo' in found[0], text)
             self.assertEqual(self.audit(text, 'modules/demo/a.c', used_by=['module:demo']), [])
+
+    def test_block_of_another_module_through_a_shared_macro(self):
+        shared = '#define A_VA UINT64_C(0xA1171B000)\n#define A_PTR(t) ((t *)(uintptr_t)A_VA)\n#define A_END 0xA1171B100ull\n'
+        for text, ok in (('#define MINE ((volatile unsigned *)(uintptr_t)A_VA)\nvoid f(void) { *MINE = 1; }\n', False),
+                         ('void f(void) { *(int *)A_VA = 1; }\n', False), ('void f(void) { *A_PTR(int) = 1; }\n', False),
+                         ('_Static_assert(A_VA == 1, "x");\nunsigned long e = A_END;\n/* A_VA */\n', True)):
+            for users in ([], ['module:demo']):
+                got = self.audit(text, 'modules/demo/a.c', used_by=users, shared=shared)
+                self.assertEqual(got == [], ok or bool(users), (text, got))
+
+    def test_macro_name_means_the_closest_definition(self):
+        self.assertEqual(self.audit('#define A_VA UINT64_C(0x1000)\nunsigned long e = A_VA;\n', 'modules/demo/a.c',
+                                    shared='#define A_VA UINT64_C(0xA1171B000)\n'), [])
 
     def test_request_bit_forms(self):
         name = 'Z8_NF_SAVE_DEMO'
@@ -310,18 +326,29 @@ class LedgerTests(unittest.TestCase):
             else:
                 self.assertRaisesRegex(ValueError, 'does not reach a_entry', ledger.finish, image)
 
-    def test_shared_owner_may_chain_but_not_drop_a_hook(self):
-        for word, ok in ((branch(BASE + 0x400, BASE + 0x100), True), (bytes(4), False)):
+    def test_gate_in_front_of_a_hook(self):
+        site, handler, gate = BASE + 0x400, BASE + 0x210, BASE + 0x100
+        def finish(word: bytes, back: int, declared: bool = True):
             image = bytearray(self.stock)
-            ledger = WriteLedger(self.stock, [Area(BASE + 0x400, BASE + 0x404, 'module:a', ('core',), symbol='a_entry')])
-            image[0x400:0x404] = branch(BASE + 0x400, BASE + 0x210)
-            ledger.hook_step(image, [Hook(BASE + 0x400, 'a_entry', BASE + 0x210, 'B')], {'a_entry': 'module:a'})
+            ledger = WriteLedger(self.stock, [Area(BASE + 0x100, BASE + 0x200, 'core', bank=True),
+                                              Area(site, site + 4, 'module:a', ('core',), symbol='a_entry')])
+            image[0x400:0x404] = branch(site, handler)
+            ledger.hook_step(image, [Hook(site, 'a_entry', handler, 'B')], {'a_entry': 'module:a'})
             image[0x400:0x404] = word
+            image[0x108:0x10C] = branch(gate + 8, back)
             ledger.step('core', image)
-            if ok:
-                ledger.finish(image)
-            else:
-                self.assertRaisesRegex(ValueError, 'no longer reaches a_entry', ledger.finish, image)
+            if declared:
+                ledger.gate(site, gate, gate + 0x20)
+            ledger.finish(image)
+        finish(branch(site, gate), handler)
+        for word in (branch(site, gate + 4), branch(site, gate, link=True), bytes.fromhex('1f2003d5'), bytes(4)):
+            self.assertRaisesRegex(ValueError, 'no longer reaches a_entry', finish, word, handler)
+        self.assertRaisesRegex(ValueError, 'does not continue to a_entry', finish, branch(site, gate), handler + 4)
+        self.assertRaisesRegex(ValueError, 'no longer reaches a_entry', finish, branch(site, gate), handler, False)
+
+    def test_link_map_must_be_understood(self):
+        for text in ('', '        40160100         40160100        8     4        /x/a.c.o:(.text.f)\n'):
+            self.assertRaises(ValueError, read_link_map, text, {Path('/x/a.c.o'): 'core'})
 
     def test_hook_changed_later(self):
         self.hook('a_entry', 'module:a')
