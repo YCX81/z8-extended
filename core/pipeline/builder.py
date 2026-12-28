@@ -1268,7 +1268,8 @@ SECTIONS {
     zone_modules = plan['zone_modules']
     selected = {m: manifests[m] for m in zone_modules}
     feature_tables = obj / 'z8_feature_tables.c'
-    feature_tables.write_text(features.generate_c(zone_modules, manifests), encoding='utf-8')
+    icons = features.make_icons(REPO_ROOT, zone_modules, manifests, stock)
+    feature_tables.write_text(features.generate_c(zone_modules, manifests, icons), encoding='utf-8')
     absent_exports = obj / 'z8_absent_exports.S'
     absent_exports.write_text(absent_source(zone_modules, manifests), encoding='utf-8')
     # 1e. Ext menu + slotcard + pair_journal + optional usb-diag + sq-video + xm6_c2_probe
@@ -1566,6 +1567,7 @@ SECTIONS {
         sq_nctg_cap_fps_resume=0x406D29D8, sq_pb_set_cfg_stock=0x40CF3FFC,
         sq_pb_group_fix_resume=0x40CF9A08, sq_pb_ring_resume=0x402F3EBC,
         sq_imenu_activate_resume=0x4048B2C0,
+        sq_imenu_release_resume=0x4048BCE4, sq_imenu_release_done=0x4048BE00,
         sq_g2_focus_text_resume=0x4053C72C, sq_g1_banner_text_resume=0x40523EDC,
         fp_f2_focus_text_resume=0x40535300,
         pb_m1_orig_ani_parser=0x40FE76A8, pb_m1_orig_veh_parser=0x40FE7E68,
@@ -2134,7 +2136,7 @@ SECTIONS {{
         'sq_imenu_banner_entry', 'sq_bmp_desc_entry', 'sq_bmp_ptr_entry', 'sq_rec_orient_lock_entry',
         'sq_muxer_b_fps_entry', 'sq_audio_mute_b_entry', 'sq_isp_gate_b_entry',
         'sq_nctg_fps_entry', 'sq_nctg_cap_fps_entry', 'sq_pb_cfg_fix_entry',
-        'sq_pb_group_fix_entry', 'sq_pb_ring_entry', 'sq_imenu_activate_entry',
+        'sq_pb_group_fix_entry', 'sq_pb_ring_entry', 'sq_imenu_activate_entry', 'sq_imenu_release_entry',
         'sq_g2_focus_text_entry', 'sq_g1_banner_text_entry', 'fp_f2_focus_text_entry',
         'z8_faceprio_a0_trampoline', 'z8_faceprio_a0_post_sync_trampoline', 'z8_faceprio_a1_trampoline',
         'z8_c2_video_power_trampoline', 'z8_c2_video_pol_flg_trampoline',
@@ -2165,6 +2167,8 @@ SECTIONS {{
     }
     if plan['lut_3d_enabled']:
         exports_s1.update({'v71r7_photo_parent_desc', 'v71r7_lut_child_vector', 'v71r7_lut_child_desc'})
+        # photo_service.h: always there, so the bank does not depend on the modules that use it
+        exports_s1.update({'photo_service_enabled', 'photo_service_state', 'photo_service_scan', 'v71r7_lut_get_active_path'})
     if plan.get('usb_diag_enabled'):
         exports_s1.update({'z8_nf_ptp_lookup', 'z8_nf_ptp_session', 'z8_nf_ptp_operations'})
     if plan.get('bird_af_enabled'):
@@ -2547,6 +2551,7 @@ SECTIONS {
         (0x402F3EB8, '0a791f53', 'sq_pb_ring_entry',           False),
         (0x40CF9A04, '88020039', 'sq_pb_group_fix_entry',      False),
         (0x4048B2BC, 'ffc300d1', 'sq_imenu_activate_entry',    False),
+        (0x4048BCE0, 'e90340b9', 'sq_imenu_release_entry',     False),
         (0x4053C728, 'e103162a', 'sq_g2_focus_text_entry',     False),
         (0x40523ED8, '61620091', 'sq_g1_banner_text_entry',    False),
         (0x405352FC, 'e103162a', 'fp_f2_focus_text_entry',     False),

@@ -61,12 +61,21 @@ typedef struct Z8FeatureEvent {
     void (*handler)(void);
 } Z8FeatureEvent;
 
+typedef struct Z8FeatureIcon {
+    const uint8_t *png;
+    uint32_t bytes;
+} Z8FeatureIcon;
+
 /* Generated. Modules with a menu come first. */
 extern const Z8Feature z8_features[];
 extern const uint32_t z8_feature_count, z8_feature_menus;
 extern Z8FeatureState z8_feature_state[];
 extern const Z8FeatureEvent z8_feature_events[];
 extern const uint32_t z8_feature_event_count;
+extern const Z8Text z8_feature_texts[];
+extern const uint32_t z8_feature_text_count;
+extern const Z8FeatureIcon z8_feature_icons[];
+extern const uint32_t z8_feature_icon_count;
 
 /* ---- for modules ---- */
 
@@ -76,6 +85,20 @@ enum {
     Z8_SYSTEM_READY,
 };
 uint32_t z8_system_state(void);
+
+/* Texts and pictures of modules for stock pages. The manifest gives each a name, and the builder gives it
+ * a free ID of the stock resource tables in `extern const uint32_t <name>`. These functions return NULL
+ * for any other ID. The module that uses them hooks the stock lookups (0x4032E130 for texts, 0x4032DC80
+ * and 0x4032DD60 for pictures). Any task. */
+#define Z8_TEXT_FIRST 0x1F4Bu
+#define Z8_ICON_FIRST 0x810Eu
+const uint16_t *z8_feature_text(uint32_t language, uint32_t id, uint32_t *bytes);
+const uint8_t *z8_feature_icon(uint32_t id, uint32_t *bytes);
+
+/* A module changes its own settings: all its values, with the function apply that names the module. They
+ * are saved like a choice in the menu, but apply is not called. Returns 0 if the system is not ready or a
+ * value is too large. Any task. */
+int z8_features_store(void (*apply)(const uint8_t *values), const uint8_t *values);
 
 /* Files in the FWEXT directory of the active card. Only on the background worker. A read returns the
  * number of bytes, 0 if there is no such file. A write takes up to 128 bytes and returns 1 if it is done. */

@@ -31,6 +31,7 @@
  *   22.  0x40CF9A04 (88020039: strb w8, [x20])            -> sq_pb_group_fix_entry   (Playback reorder group fix)
  *   23.  0x4048B2BC (ffc300d1: sub sp, sp, #0x30)         -> sq_imenu_activate_entry (Video i-menu touch/OK S&Q switch)
  *   24.  0x402F3EB8 (0a791f53: lsl w10, w8, #1)           -> sq_pb_ring_entry       (AVC playback bitstream allocation)
+ *   25.  0x4048BCE0 (e90340b9: ldr w9, [sp])              -> sq_imenu_release_entry  (Video i-menu tile tap, finger released)
  */
     .section .text.sq_hooks, "ax", %progbits
     .align 2
@@ -530,3 +531,26 @@ sq_pb_ring_entry:
 .Lsq_ring_done:
     b   sq_pb_ring_resume
     .size sq_pb_ring_entry, . - sq_pb_ring_entry
+
+/* ============================================================================
+ * Hook 25: 0x4048BCE0 (ldr w9, [sp]) — i-Menu Touch Release on the Pressed Widget
+ *   [sp] = widget type (0 = tile), [sp, #4] = u16 tile index. Runs before the stock code
+ *   selects by type. x8 stays live for one of the cases (0x4048BD80), so all caller
+ *   registers are kept. If the tile is bound to S&Q, continue where the stock code goes
+ *   after a handled touch (0x4048BE00 sets x9 and w0 again).
+ * ============================================================================ */
+    .global sq_imenu_release_entry
+    .type   sq_imenu_release_entry, %function
+sq_imenu_release_entry:
+    SQ_SAVE_CALLER
+    ldr w0, [sp, #176]
+    ldrh w1, [sp, #180]
+    bl  sq_imenu_on_release
+    cmp w0, #0
+    SQ_RESTORE_CALLER
+    b.ne .Lsq_imenu_release_handled
+    ldr w9, [sp]
+    b   sq_imenu_release_resume
+.Lsq_imenu_release_handled:
+    b   sq_imenu_release_done
+    .size sq_imenu_release_entry, . - sq_imenu_release_entry

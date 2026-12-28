@@ -223,6 +223,29 @@ static void test_touch_activate_guards_and_passthrough(void) {
     assert(z8_sq_host_state.mode == Z8_SQ_MODE_OFF);
 }
 
+/* A tap acts on the tile under the finger, whichever tile has the focus. */
+static void test_touch_release(void) {
+    reset_video_imenu((uint16_t)(1u << 4u), 0u);
+    z8_sq_host_imenu_slot = 0u;
+    assert(sq_imenu_on_release(0u, 4u) == 1u);
+    assert(z8_sq_host_state.mode == Z8_SQ_MODE_SLOW_24P);
+    assert(z8_sq_host_state.imenu_hits == 1u && z8_sq_host_state.imenu_redraw_req == 1u);
+
+    assert(sq_imenu_on_release(0u, 0u) == 0u);      /* not bound */
+    assert(sq_imenu_on_release(0u, 0xFFFFu) == 0u); /* no tile */
+    assert(sq_imenu_on_release(1u, 4u) == 0u);      /* another kind of widget */
+    z8_sq_host_imenu_open = 0u;
+    assert(sq_imenu_on_release(0u, 4u) == 0u);
+    z8_sq_host_imenu_open = 1u;
+    z8_sq_host_rec_state = 1u;
+    assert(sq_imenu_on_release(0u, 4u) == 1u);      /* used up, but no change while recording */
+    z8_sq_host_rec_state = 0u;
+    assert(z8_sq_host_state.mode == Z8_SQ_MODE_SLOW_24P && z8_sq_host_state.imenu_hits == 1u);
+    s_host_g1_nvram[4] = 5u;                        /* the tile has a stock function now */
+    assert(sq_imenu_on_release(0u, 4u) == 0u);
+    assert(z8_sq_host_state.g1_slot_mask == 0u);
+}
+
 static void test_multislot_and_physical_ok_no_double_step(void) {
     /* Multi-slot binding: slots 0 and 11 bound; both respond to touch tap */
     reset_video_imenu((uint16_t)((1u << 0u) | (1u << 11u)), 2u /* 60p */);
@@ -257,6 +280,7 @@ int main(void) {
     test_touch_activate_ntsc_120p_cycle();
     test_touch_activate_pal_50p_and_fps_refresh();
     test_touch_activate_guards_and_passthrough();
+    test_touch_release();
     test_multislot_and_physical_ok_no_double_step();
     printf("PASS: test_sq_imenu_touch_host (Hook 23 Video i-Menu touch switch + Page 0x5D8/0x61F + guards)\n");
     return 0;

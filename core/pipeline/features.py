@@ -19,6 +19,8 @@ ROW_CHARS, HELP_LINE = 62, 40
 RESERVED_FILES = {'FLMSIM', 'FLMREC', 'FXLUT', 'FXPHOTO', 'SLTCARD', 'SCSEL', 'PORT', 'PORTRAI', 'SQ', 'FACECFG', 'AFOPT'}
 OFF_ON = [{'en': 'Off', 'sc': '关闭', 'tc': '關閉', 'ja': 'OFF'}, {'en': 'On', 'sc': '开启', 'tc': '開啟', 'ja': 'ON'}]
 STOCK_CUSTOM = [{'en': 'Stock', 'sc': '原厂', 'tc': '原廠', 'ja': '純正'}, {'en': 'Custom', 'sc': '自定义', 'tc': '自訂', 'ja': 'カスタム'}]
+# IDs of the stock resource tables that nothing else uses.
+TEXT_IDS, ICON_IDS = range(0x1F4B, 0x1F50), range(0x810E, 0x8120)
 KEY_RE = re.compile(r'[a-z][a-z0-9_]*')
 C_NAME_RE = re.compile(r'[A-Za-z_]\w*')
 
@@ -47,7 +49,7 @@ def _keys(entry: object, need: set[str], may: set[str] = frozenset()) -> bool:  
 
 
 def check(data: dict) -> list[str]:
-    """Problems of the optional manifest entries config, menu and events."""
+    """Problems of the optional manifest entries config, menu, events, texts and icons."""
     problems: list[str] = []
     config, menu, events = data.get('config'), data.get('menu'), data.get('events', {})
     limits: dict[str, int] = {}
@@ -74,6 +76,10 @@ def check(data: dict) -> list[str]:
         problems += _row_problems('menu', menu, limits)
     if not isinstance(events, dict) or not set(events) <= set(EVENTS) or not all(map(is_c_name, events.values())):
         problems.append(f'events are {", ".join(EVENTS)}, each with one function')
+    problems += [f'the text {n} needs a C name and a string or an object with {", ".join(LANGUAGES)}'
+                 for n, t in data.get('texts', {}).items() if not is_c_name(n) or not _is_text(t)]
+    problems += [f'the icon {n} needs a C name and a Python file' for n, f in data.get('icons', {}).items()
+                 if not is_c_name(n) or not isinstance(f, str) or not f.endswith('.py')]
     return problems
 
 
@@ -105,8 +111,12 @@ def _row_problems(where: str, row: object, limits: dict[str, int], page: bool = 
 
 def check_all(manifests: dict[str, dict]) -> list[str]:
     """File names and identities must differ between all modules, not only between the selected ones."""
-    problems, stems, magics = [], {n: 'the core' for n in RESERVED_FILES}, {}
+    problems, stems, magics, names = [], {n: 'the core' for n in RESERVED_FILES}, {}, {}
     for mid, m in manifests.items():
+        for name in (*m.get('texts', {}), *m.get('icons', {})):
+            if name in names:
+                problems.append(f'{mid} and {names[name]} both name a text or icon {name}')
+            names[name] = mid
         if 'config' not in m:
             continue
         for table, name in ((stems, file_stem(mid)), (magics, m['config']['magic'])):
@@ -127,7 +137,24 @@ def functions(manifest: dict) -> list[str]:
 def texts(manifest: dict) -> list[dict[str, str]]:
     menu = manifest.get('menu')
     rows = [menu, *menu.get('rows', ())] if menu else []
-    return [text(t) for r in rows for t in (r['title'], r['help'], *r.get('choices', ()))]
+    return [text(t) for r in rows for t in (r['title'], r['help'], *r.get('choices', ()))] + [text(t) for t in manifest.get('texts', {}).values()]
+
+
+def make_icons(root: Path, modules: list[str], manifests: dict[str, dict], stock: bytes) -> dict[str, bytes]:
+    """The PNG files of the selected modules. The function icon(name, stock) in the file that the manifest
+    names draws them. It gets the stock MAIN, because a picture can contain a stock one. Such a picture must
+    not be in the repository."""
+    out = {}
+    for mid in modules:
+        for name, script in manifests[mid].get('icons', {}).items():
+            path = root / 'modules' / mid / script
+            code: dict = {'__name__': f'icons_{mid}', '__file__': str(path)}
+            exec(compile(path.read_text(encoding='utf-8'), str(path), 'exec'), code)
+            png = code['icon'](name, stock)
+            if not isinstance(png, bytes) or png[:8] != b'\x89PNG\r\n\x1a\n':
+                raise ValueError(f'module:{mid}: {script} did not return a PNG file for {name}')
+            out[name] = png
+    return out
 
 
 def label_source(manifests: dict[str, dict]) -> str:
@@ -149,8 +176,13 @@ def shown_characters(root: Path, manifests: dict[str, dict]) -> dict[str, str]:
     return {n: ''.join(sorted({c for row in rows for c in row[i] if ord(c) > 127})) for i, n in enumerate(LANGUAGES)}
 
 
-def generate_c(modules: list[str], manifests: dict[str, dict]) -> str:
+def generate_c(modules: list[str], manifests: dict[str, dict], icons: dict[str, bytes] | None = None) -> str:
     """The tables of the selected modules, in their order. Modules with a menu come first."""
+    own_texts = {n: t for m in modules for n, t in manifests[m].get('texts', {}).items()}
+    own_icons = {n: (icons or {})[n] for m in modules for n in manifests[m].get('icons', {})}
+    for kind, names, ids in (('texts', own_texts, TEXT_IDS), ('icons', own_icons, ICON_IDS)):
+        if len(names) > len(ids):
+            raise ValueError(f'The selected modules have {len(names)} {kind}, but only {len(ids)} IDs are free')
     chosen = [m for m in modules if 'menu' in manifests[m]] + [m for m in modules if 'config' in manifests[m] and 'menu' not in manifests[m]]
     menus = sum('menu' in manifests[m] for m in chosen)
     if menus > MAX_ROOT_ROWS:
@@ -192,6 +224,9 @@ def generate_c(modules: list[str], manifests: dict[str, dict]) -> str:
             magic = int.from_bytes(config['magic'].encode(), 'little')
             declared.append(f'void {apply}(const uint8_t *values);')
         features.append(f'    /* {mid} */ {{{apply}, {root}, {rows}, {len(page)}, {magic:#x}u, "{stem}", {len(keys)}, {{{limits}}}}},\n')
+    text_rows = [label(t) for t in own_texts.values()]
+    media = [f'const uint32_t {n} = {at:#x}u;' for names, ids in ((own_texts, TEXT_IDS), (own_icons, ICON_IDS)) for n, at in zip(names, ids)]
+    media += [f'static const uint8_t p{i}[] = {{{", ".join(map(str, png))}}};' for i, png in enumerate(own_icons.values())]
     events = [(e, manifests[m]['events'][e]) for m in modules for e in EVENTS if e in manifests[m].get('events', {})]
     declared += [f'void {h}(void);' for h in sorted({h for _, h in events})]
     return '\n'.join([
@@ -200,10 +235,15 @@ def generate_c(modules: list[str], manifests: dict[str, dict]) -> str:
         '#include "z8_features.h"', '#include <stddef.h>', '',
         *declared,
         *(f'static const uint16_t {name}[] = u{json.dumps(t, ensure_ascii=False)};' for t, name in strings.items()),
-        *out,
+        *out, *media,
         'const Z8Feature z8_features[] = {', ''.join(features) + '    {0}\n};',
         f'const uint32_t z8_feature_count = {len(chosen)}, z8_feature_menus = {menus};',
         f'Z8FeatureState z8_feature_state[{len(chosen) + 1}];',
         'const Z8FeatureEvent z8_feature_events[] = {',
         *(f'    {{Z8_EVENT_{e.upper()}, {h}}},' for e, h in events), '    {0}\n};',
-        f'const uint32_t z8_feature_event_count = {len(events)};', ''])
+        f'const uint32_t z8_feature_event_count = {len(events)};',
+        f'_Static_assert(Z8_TEXT_FIRST == {TEXT_IDS[0]:#x} && Z8_ICON_FIRST == {ICON_IDS[0]:#x}, "features.py and z8_features.h differ");',
+        f'const Z8Text z8_feature_texts[] = {{{", ".join([*text_rows, "{0}"])}}};',
+        f'const uint32_t z8_feature_text_count = {len(own_texts)};',
+        f'const Z8FeatureIcon z8_feature_icons[] = {{{", ".join([*(f"{{p{i}, {len(png)}}}" for i, png in enumerate(own_icons.values())), "{0}"])}}};',
+        f'const uint32_t z8_feature_icon_count = {len(own_icons)};', ''])

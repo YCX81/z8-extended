@@ -133,6 +133,7 @@
     {"va": "0x403EE36C", "owner": "module:face-priority", "handler": "z8_fp_plane3_clut_hook"},
     {"va": "0x40407F84", "owner": "module:live-photo", "handler": "live_review_pop"},
     {"va": "0x4048B2BC", "owner": "module:sq-video", "handler": "sq_imenu_activate_entry"},
+    {"va": "0x4048BCE0", "owner": "module:sq-video", "handler": "sq_imenu_release_entry"},
     {"va": "0x404CC4C8", "owner": "module:sq-video", "handler": "sq_imenu_tile0_entry", "shared_with": ["compat:nfp"], "why": "S&Q i-menu tile continues in the NFP hook"},
     {"va": "0x404D3128", "owner": "module:sq-video", "handler": "sq_imenu_banner_entry", "shared_with": ["compat:nfp"], "why": "S&Q i-menu banner continues in the NFP hook"},
     {"va": "0x404D8CD4", "owner": "module:sq-video", "handler": "sq_imenu_enable_entry"},
