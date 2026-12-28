@@ -26,6 +26,8 @@ static void hsrate_apply(const uint8_t *values) { applied_by(HSRATE, values); }
 static void dxfx_apply(const uint8_t *values) { applied_by(DXFX, values); }
 static void longest_apply(const uint8_t *values) { applied_by(LONGEST, values); }
 
+static void on_tick_values(const uint8_t *values) { (void)values; assert(0); }
+
 static char order[16];
 
 static void note(char c)
@@ -60,6 +62,12 @@ const Z8FeatureEvent z8_feature_events[] = {
     {Z8_EVENT_CARD, on_card}, {Z8_EVENT_TICK, on_tick}, {Z8_EVENT_START, on_start_too},
 };
 const uint32_t z8_feature_event_count = COUNT(z8_feature_events);
+const Z8Text z8_feature_texts[] = {
+    {.en = u"One", .sc = u"\u4E00", .tc = u"\u58F9", .ja = u"\u3072\u3068"}, {.en = u"", .sc = u"", .tc = u"", .ja = u""}, {0}};
+const uint32_t z8_feature_text_count = COUNT(z8_feature_texts) - 1u;
+static const uint8_t picture[] = {1, 2, 3};
+const Z8FeatureIcon z8_feature_icons[] = {{picture, sizeof picture}, {0}};
+const uint32_t z8_feature_icon_count = COUNT(z8_feature_icons) - 1u;
 
 static const Z8FeatureRow first = {.value = 0, .count = 2}, second = {.value = 1, .count = 2},
     four = {.value = 0, .count = 4}, last = {.value = 15, .count = 255}, read_only = {.value = 0, .count = 0},
@@ -120,6 +128,7 @@ static void test_starting(void)
     z8_features_reset();
     assert(z8_features_save() == 0);
     assert(!z8_feature_state[HSRATE].value[1] && z8_feature_state[HSRATE].value[0] == 1);
+    assert(!z8_features_store(hsrate_apply, (const uint8_t[]){1, 1}));
     assert(!applies && !card_reads && !card_writes);
 }
 
@@ -382,6 +391,43 @@ static void test_press(void)
     assert(z8_features_save() == 2u);
 }
 
+static void test_store(void)
+{
+    uint32_t before, writes;
+
+    card_format();
+    load();
+    before = applies;
+    writes = card_writes;
+    assert(!z8_features_store(hsrate_apply, (const uint8_t[]){1, 2}));       /* one is too large: none changes */
+    assert(!z8_features_store(on_tick_values, (const uint8_t[]){1, 1}));     /* no such module */
+    check_values(PLAIN, 0, 0);
+    assert(!z8_feature_state[HSRATE].value[0] && !z8_feature_state[HSRATE].changed && z8_features_save() == 0);
+    assert(z8_features_store(hsrate_apply, (const uint8_t[]){1, 1}));
+    assert(applies == before && z8_feature_state[HSRATE].value[0] == 1 && z8_feature_state[HSRATE].value[1] == 1);
+    assert(z8_features_save() && card_writes > writes);
+    load();
+    check_values(HSRATE, 1, 1);
+}
+
+static void test_texts_and_icons(void)
+{
+    static const struct { uint32_t language; const uint16_t *text; uint32_t bytes; } want[] = {
+        {0, u"\u3072\u3068", 4}, {8, u"\u4E00", 2}, {9, u"\u58F9", 2}, {1, u"One", 6}, {99, u"One", 6}};
+    uint32_t bytes = 77;
+
+    for (uint32_t i = 0; i < COUNT(want); i++) {
+        const uint16_t *t = z8_feature_text(want[i].language, Z8_TEXT_FIRST, &bytes);
+
+        assert(t && bytes == want[i].bytes && !memcmp(t, want[i].text, bytes + 2u));
+    }
+    assert(z8_feature_text(1, Z8_TEXT_FIRST + 1u, &bytes) && bytes == 0);
+    assert(z8_feature_icon(Z8_ICON_FIRST, &bytes) == picture && bytes == sizeof picture);
+    bytes = 77;
+    assert(!z8_feature_text(1, Z8_TEXT_FIRST - 1u, &bytes) && !z8_feature_text(1, Z8_TEXT_FIRST + 2u, &bytes));
+    assert(!z8_feature_icon(Z8_ICON_FIRST - 1u, &bytes) && !z8_feature_icon(Z8_ICON_FIRST + 1u, &bytes) && bytes == 77);
+}
+
 static void test_choice(void)
 {
     uint8_t values[Z8_FEATURE_VALUES] = {0};
@@ -505,6 +551,8 @@ int main(void)
     test_failed_write();
     test_change_during_save();
     test_press();
+    test_store();
+    test_texts_and_icons();
     test_choice();
     test_reset();
     test_off_and_return();

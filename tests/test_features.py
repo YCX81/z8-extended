@@ -19,6 +19,8 @@ from core.pipeline.registry import REPO_ROOT, audit_bank_overlaps, build_plan, c
 from core.pipeline.resources import all_areas, areas_for_plan, audit_areas, audit_shared_hooks, load_patch_sites, load_resources
 
 MANIFESTS = zone.load_manifests(REPO_ROOT)
+# The build draws the real ones, which need the stock firmware.
+ICONS = {name: b'png' for m in MANIFESTS.values() for name in m.get('icons', {})}
 FOUR = {n: str(n) for n in features.LANGUAGES}
 CONFIG = {'magic': 'DEM1', 'apply': 'demo_apply', 'values': [{'key': 'mode', 'max': 2}, {'key': 'extra', 'max': 1}]}
 MODE = {'key': 'mode', 'title': FOUR, 'help': 'one\ntwo', 'choices': ['Off', FOUR, '2']}
@@ -160,7 +162,7 @@ class GenerateTests(unittest.TestCase):
     """The tables of a selection. The compiler sees them with the flags of the build."""
 
     def tables(self, modules: list[str], manifests: dict[str, dict]) -> str:
-        return features.generate_c(modules, manifests)
+        return features.generate_c(modules, manifests, ICONS)
 
     def compile(self, *sources: str) -> None:
         clang = find_tool('clang')
@@ -183,7 +185,7 @@ class GenerateTests(unittest.TestCase):
         events_only = {'events': {'tick': 'ev_tick', 'start': 'ev_start'}}
         extra = {'demo': GOOD, 'settings': settings_only, 'show': show_only, 'events': events_only, 'nothing': {}}
         shipped = list(MANIFESTS)
-        cases = [([], MANIFESTS, (0, 0, 0)), (['burst-precapture'], MANIFESTS, (0, 0, 0)), (['dx-fx'], MANIFESTS, (1, 1, 0)), (shipped, MANIFESTS, (4, 4, 0)),
+        cases = [([], MANIFESTS, (0, 0, 0)), (['burst-precapture'], MANIFESTS, (0, 0, 0)), (['dx-fx'], MANIFESTS, (1, 1, 0)), (shipped, MANIFESTS, (5, 4, 2)),
                  (['demo'], extra, (1, 1, 2)), (['settings'], extra, (1, 0, 0)), (['events'], extra, (0, 0, 2)), (list(extra), extra, (3, 2, 4))]
         texts = [self.tables(modules, manifests) for modules, manifests, _ in cases]
         self.assertEqual([self.numbers(t) for t in texts], [n for _, _, n in cases])
@@ -394,11 +396,11 @@ class SharedSiteTests(unittest.TestCase):
 class SelectionTests(unittest.TestCase):
     """Every choice of the modules with a manifest is a build without a clash."""
 
-    CHOICE = ('hs-rate', 'burst-precapture', 'video-dual-card', 'dx-fx')
+    CHOICE = ('hs-rate', 'burst-precapture', 'video-dual-card', 'dx-fx', 'lut-dial')
 
     def test_all_selections(self):
         for nfp in (False, True):
-            for chosen in itertools.chain.from_iterable(itertools.combinations(self.CHOICE, n) for n in range(5)):
+            for chosen in itertools.chain.from_iterable(itertools.combinations(self.CHOICE, n) for n in range(6)):
                 with self.subTest(nfp=nfp, chosen=chosen):
                     plan = build_plan(with_nfp=nfp, enable=list(chosen), disable=[m for m in self.CHOICE if m not in chosen])
                     modules = [m for m in chosen if m != 'hs-rate' or nfp]       # needs the pre-capture of NFP
@@ -410,9 +412,9 @@ class SelectionTests(unittest.TestCase):
                     for m in modules:
                         for h in MANIFESTS[m]['hooks']:
                             self.assertIn((int(h['va'], 16), h['handler'], f'module:{m}'), {(a.lo, a.symbol, a.owner) for a in areas if a.symbol})
-                    self.assertEqual(bool(zone.next_symbols(modules, MANIFESTS)), 'burst-precapture' in modules)
+                    self.assertEqual(bool(zone.next_symbols(modules, MANIFESTS)), bool({'burst-precapture', 'lut-dial'} & set(modules)))
                     self.assertEqual(('hs-rate' in modules), 'z8_hs_rate_frame_engaged' not in zone.absent_source(modules, MANIFESTS))
-                    self.assertEqual(features.generate_c(modules, MANIFESTS).count('*/ {'), len(set(modules) - {'burst-precapture'}))
+                    self.assertEqual(features.generate_c(modules, MANIFESTS, ICONS).count('*/ {'), len(set(modules) - {'burst-precapture'}))
 
     def test_every_hook_is_written_and_guarded(self):
         plan = build_plan(with_nfp=True, enable=['burst-precapture', 'dx-fx-sim'])

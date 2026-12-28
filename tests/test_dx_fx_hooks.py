@@ -151,7 +151,7 @@ class DxFxSimTests(unittest.TestCase):
 
     def test_opt_in(self):
         plan = build_plan(enable=['dx-fx-sim'])
-        self.assertEqual(plan['zone_modules'][-2:], ['dx-fx', 'dx-fx-sim'])
+        self.assertEqual([m for m in plan['zone_modules'] if m.startswith('dx-fx')], ['dx-fx', 'dx-fx-sim'])
         self.assertIn(SIM_ASM, required_paths_for_plan(plan))
         self.assertEqual(check_paths_for_plan(plan), [])
         self.assertEqual(plan['banks'], build_plan()['banks'])

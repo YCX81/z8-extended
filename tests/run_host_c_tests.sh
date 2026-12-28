@@ -756,6 +756,15 @@ echo "Host ASan+UBSan: settings files, menu presses and events of the modules (t
   -o "$TMPDIR_TESTS/test_features_host"
 "$TMPDIR_TESTS/test_features_host"
 
+echo "Host ASan+UBSan: modules/lut-dial catalogue, dial, i-menu tile and pages (test_lut_dial_host.c)"
+"$CC" -std=c11 -D_POSIX_C_SOURCE=200809L -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror \
+  -include "$ROOT/tests/test_lut_dial_host.h" -I"$ROOT/core/include" \
+  "$ROOT/tests/test_lut_dial_host.c" \
+  "$ROOT/modules/lut-dial/src/catalog.c" "$ROOT/modules/lut-dial/src/dial.c" \
+  "$ROOT/modules/lut-dial/src/imenu.c" "$ROOT/modules/lut-dial/src/pages.c" \
+  -o "$TMPDIR_TESTS/test_lut_dial_host"
+"$TMPDIR_TESTS/test_lut_dial_host"
+
 echo "Host ASan+UBSan: modules/burst-precapture windows, stamps and verdicts (test_burst_precapture_host.c)"
 "$CC" "${ASAN_FLAGS[@]}" -I"$ROOT/modules/burst-precapture" \
   "$ROOT/tests/test_burst_precapture_host.c" -o "$TMPDIR_TESTS/test_burst_precapture_host"
