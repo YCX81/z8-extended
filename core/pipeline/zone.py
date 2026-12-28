@@ -34,7 +34,6 @@ KEYS = {'schema': str, 'id': str, 'units': list, 'include': list, 'exports': lis
 OPTIONAL_KEYS = {'config': dict, 'menu': dict, 'events': dict, 'absent': dict}
 HOOK_KEYS = {'va', 'stock', 'kind', 'handler', 'before', 'why'}
 ID_RE = re.compile(r'[a-z0-9]+(-[a-z0-9]+)*')
-C_NAME_RE = re.compile(r'[A-Za-z_]\w*')
 
 CFLAGS = [
     '--target=aarch64-none-elf', '-mcpu=cortex-a53', '-Oz', '-std=c11', '-ffreestanding', '-fno-builtin',
@@ -59,6 +58,8 @@ def check_manifest(data: dict, directory: Path) -> list[str]:
         return problems
     if data['id'] != directory.name or not ID_RE.fullmatch(data['id']):
         problems.append(f'{where}: id must be the directory name')
+    if any(not isinstance(rel, str) for rel in (*data['units'], *data['include'])):
+        return [*problems, f'{where}: units and include list paths']
     for rel in (*data['units'], *data['include']):
         if not (directory / rel).resolve().is_relative_to(directory.resolve()) or not (directory / rel).exists():
             problems.append(f'{where}: {rel} is not in the module')
@@ -67,20 +68,20 @@ def check_manifest(data: dict, directory: Path) -> list[str]:
     names = [unit_object('x', u) for u in data['units']]
     if len(set(names)) != len(names):
         problems.append(f'{where}: two units have the same name')
-    if any(not C_NAME_RE.fullmatch(str(n)) for n in data['exports']):
+    if any(not features.is_c_name(n) for n in data['exports']):
         problems.append(f'{where}: invalid export')
     for h in data['hooks']:
         if not isinstance(h, dict) or not {'va', 'stock', 'kind', 'handler'} <= set(h) <= HOOK_KEYS \
                 or not all(isinstance(v, str) for v in h.values()):
             problems.append(f'{where}: a hook needs va, stock, kind and handler, all as text')
         elif not re.fullmatch(r'0x[0-9A-F]{8}', h['va']) or int(h['va'], 16) % 4 or h['kind'] not in ('B', 'BL', 'PTR64', 'ADDR') \
-                or not re.fullmatch(r'([0-9a-f]{8})+', h['stock']) or not C_NAME_RE.fullmatch(h['handler']):
+                or not re.fullmatch(r'([0-9a-f]{8})+', h['stock']) or not features.is_c_name(h['handler']):
             problems.append(f'{where}: invalid hook {h["va"]}')
         elif h['kind'] == 'PTR64' and (int(h['va'], 16) % 8 or len(h['stock']) != 16):
             problems.append(f'{where}: {h["va"]} is not an aligned 8-byte pointer')
         elif h['kind'] == 'ADDR' and mov_pair(bytes.fromhex(h['stock'])) is None:
             problems.append(f'{where}: the stock code at {h["va"]} must go from a movz to the movk of the same register')
-        elif 'before' in h and (h['kind'] not in ('B', 'BL') or not h.get('why') or not C_NAME_RE.fullmatch(h['before'])):
+        elif 'before' in h and (h['kind'] not in ('B', 'BL') or not h.get('why') or not features.is_c_name(h['before'])):
             problems.append(f'{where}: {h["va"]} shares a branch, so it needs the next handler and a reason')
     absent = data.get('absent', {})
     if not set(absent) <= {n for n in data['exports'] if isinstance(n, str)} or any(type(v) is not int or not 0 <= v < 1 << 16 for v in absent.values()):

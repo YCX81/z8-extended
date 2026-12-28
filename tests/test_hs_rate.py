@@ -231,9 +231,12 @@ class BuildPlanTest(unittest.TestCase):
         self.assertEqual(mod['depends'], ['core'])
         self.assertTrue(mod['optional'])
         self.assertTrue(mod['default_enabled'])
-        self.assertEqual(mod['stub_source'], 'modules/hs-rate/stub/z8_hs_rate_stub.c')
+        self.assertEqual(mod['banks'], [])
         self.assertTrue((ROOT / mod['path']).is_dir())
-        self.assertTrue((ROOT / mod['stub_source']).is_file())
+        # Without the module, its users get "not engaged" from generated code instead of a stub file.
+        self.assertNotIn('stub_source', mod)
+        manifest = load_manifests(ROOT)['hs-rate']
+        self.assertEqual(manifest['absent'], dict.fromkeys(manifest['exports'], 0))
         for profile in PROFILES:
             self.assertIn('hs-rate', load_registry()['profiles'][profile]['modules'])
 
@@ -242,7 +245,7 @@ class BuildPlanTest(unittest.TestCase):
             plan = build_plan(profile=profile)
             self.assertIn('hs-rate', plan['disabled_modules'], profile)
             self.assertNotIn('hs-rate', plan['enabled_modules'], profile)
-            self.assertEqual(plan['zone_modules'], [], profile)
+            self.assertNotIn('hs-rate', plan['zone_modules'], profile)
             self.assertNotIn('module:hs-rate', [b['owner'] for b in plan['banks']], profile)
 
     def test_hs_rate_is_enabled_with_nfp(self):
@@ -250,12 +253,12 @@ class BuildPlanTest(unittest.TestCase):
             plan = build_plan(profile=profile, with_nfp=True)
             self.assertIn('hs-rate', plan['enabled_modules'], profile)
             self.assertNotIn('hs-rate', plan['disabled_modules'], profile)
-            self.assertEqual(plan['zone_modules'], ['hs-rate'], profile)
+            self.assertEqual(plan['zone_modules'][0], 'hs-rate', profile)
             self.assertNotIn('module:hs-rate', [b['owner'] for b in plan['banks']], profile)
 
     def test_hs_rate_follows_an_explicit_disable(self):
         plan = build_plan(profile='full', with_nfp=True, disable=['hs-rate'])
-        self.assertEqual(plan['zone_modules'], [])
+        self.assertNotIn('hs-rate', plan['zone_modules'])
         self.assertIn('hs-rate', plan['disabled_modules'])
         self.assertNotIn('hs-rate', plan['enabled_modules'])
         self.assertNotIn('module:hs-rate', [b['owner'] for b in plan['banks']])

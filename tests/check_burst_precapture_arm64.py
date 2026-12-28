@@ -4,22 +4,28 @@
 still-pipeline engine, ready function and abort check, with mocked kernel calls.
 
     python3 -B tests/check_burst_precapture_arm64.py <build directory> [--seconds 3600]
+
+The build needs --enable burst-precapture. The addresses of the module come from its zone.json and
+stage1/payload.elf. Needs unicorn and llvm-nm.
 """
 import argparse
+import json
 from pathlib import Path
 import random
 import struct
-import subprocess
 import sys
 
 from unicorn import (Uc, UC_ARCH_ARM64, UC_MODE_ARM, UC_HOOK_CODE, UC_HOOK_MEM_UNMAPPED)
 from unicorn import arm64_const as A
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from arm64_asm import elf_symbols  # noqa: E402
+
 BASE = 0x40160000
 STOP, FINISHED = 0x30000000, 0x30000800
 STACK, ENGINE, TABLE, JOBS = 0x20100000, 0x21000000, 0x21010000, 0xA50000000
 TASK, WAIT, WAIT_MS = 0x20108000, 0x40D2BD34, 0x40D2BDAC     # the engine's stack; its two ways to sleep
-STATE, STAMPS, CTRL = 0xA1171D080, 0xA1171D3A0, 0xA1171B090
+STARTING, SAFE, READY = 0, 1, 2                         # z8_system_state()
 LINES, CONTACTS, CSC_FULL, CSC_HALF = 0x0D15100C, 0xA0320169C, 0xA03BD0560, 0xA03BD055C
 TIMER = 0xA032B4860 + 0x2E * 32
 VIEW, PAGES, PLAYBACK = 0xA032280C8, 0xA032B5160, 0xA03F31A6C
@@ -33,14 +39,24 @@ JOB_SIZE, JOB_COUNT = 0x4000, 200                       # a job's memory is used
 SAVED = [A.UC_ARM64_REG_X18, *range(A.UC_ARM64_REG_X19, A.UC_ARM64_REG_X28 + 1), A.UC_ARM64_REG_X29, A.UC_ARM64_REG_LR, A.UC_ARM64_REG_SP]
 
 
+def load(build, cache={}):
+    """Symbols, the image and the code of the module."""
+    if build not in cache:
+        sym, zone = elf_symbols(build / 'stage1/payload.elf'), json.loads((build / 'zone.json').read_text())
+        module = zone['modules'].get('burst-precapture')
+        if not module:
+            raise SystemExit('burst-precapture is not in this build')
+        code, state, system = ([int(v, 16) for v in span] for span in (module['code'], module['state'], zone['core']['state']))
+        assert all(code[0] <= int(at, 16) == sym[name] < code[1] for name, at in module['symbols'].items())
+        assert all(state[0] <= sym[f'bp_session_{n}'] < state[1] for n in ('state', 'stamps')) and system[0] <= sym['g_system'] < system[1]
+        cache[build] = sym, (build / 'main.main').read_bytes(), code
+    return cache[build]
+
+
 class Camera:
     def __init__(self, build, pre, speed=20, kind=1):
-        self.sym = {}
-        nm = subprocess.check_output(['llvm-nm', '--defined-only', str(build / 'stage1/payload.elf')], text=True)
-        for line in nm.splitlines():
-            value, _, name = line.split()
-            self.sym[name] = int(value, 16)
-        main = (build / 'main.main').read_bytes()
+        self.sym, main, (lo, hi) = load(build)
+        self.state, self.system = self.sym['bp_session_state'], self.sym['g_system']
         self.cpu = cpu = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
         cpu.ctl_set_cpu_model(A.UC_CPU_ARM64_A53)
         cpu.mem_map(BASE, (len(main) + 4095) & ~4095)
@@ -59,8 +75,7 @@ class Camera:
                          0x04002B01: 0, 0x212B: 0, 0x0700050E: 0, 0x07000685: 0, 0x06006200: 0, 0x06001722: 200}
         self.shutter = (24, 240)                        # 1/1000 s
         self.settings_hook = None
-        lo = 0x40AE0000
-        code = main[lo - BASE:lo - BASE + 0x2000]
+        code = main[lo - BASE:hi - BASE]
         for at in range(0, len(code), 4):
             w = struct.unpack_from('<I', code, at)[0]
             if w & ~31 == 0xD53BE040:                   # mrs Xt, cntvct_el0
@@ -86,7 +101,7 @@ class Camera:
         self.write(TABLE, struct.pack('<2Q', TABLE + 0x1000, TABLE + 0x1050))
         self.poke(LINES, 0)
         self.half = self.full = 0
-        self.write(CTRL, struct.pack('<4I', 0x31464E5A, 2, 0, 0))            # cards searched, no SAFE.FLAG
+        self.poke(self.system, READY)                   # cards searched, no SAFE.FLAG
         self.write(VIEW, struct.pack('<Q', 0xA02842828))
         self.write(PAGES, struct.pack('<Q', 0xA02850000))                    # the stack of pages, one deep
         self.write(0xA02850000, struct.pack('<I4xI4xQ', 8, 1, 0xA02850100))
@@ -425,7 +440,7 @@ def gui_waits(build):
             cam.time += 25 * MS
             cam.engine()
         assert cam.dropped == list(range(40)) and not cam.registered, (len(cam.dropped), len(cam.registered))
-        assert not cam.peek(STATE) >> 16 == 0x4250 and cam.peek(CSC_FULL) == 0, 'the session goes on'
+        assert not cam.peek(cam.state) >> 16 == 0x4250 and cam.peek(CSC_FULL) == 0, 'the session goes on'
         assert cam.limit is None, 'the engine still looks for photos'
         run(cam, 3000)
         # the next session is an ordinary one
@@ -446,7 +461,7 @@ def cores(build):
             cam.half_line(0)
             run(cam, 250)
             assert cam.peek(CSC_FULL) == 0
-        cam.write(STATE + field, struct.pack('<Q', (cam.time >> 4) + 300))
+        cam.write(cam.state + field, struct.pack('<Q', (cam.time >> 4) + 300))
         cam.shoot(0, 0)
         cam.engine()
         cam.half_line(0)
@@ -521,7 +536,7 @@ def screens(build):
     cam = begin(page=I_MENU)                             # a full press in between is the stock one
     cam.full_line(1)
     run(cam, 1000)
-    assert cam.lines == BURST and cam.peek(STATE) == 0
+    assert cam.lines == BURST and cam.peek(cam.state) == 0
     print('i menu, overlays, review: the burst waits for the live view')
 
 
@@ -529,11 +544,11 @@ def power_on(build):
     """Until the cards have been searched for SAFE.FLAG nothing starts; the half-press may be held meanwhile."""
     for safe in (0, 1):
         cam = Camera(build, 2)
-        cam.write(CTRL, bytes(16))
+        cam.poke(cam.system, STARTING)
         assert cam.call(cam.sym['bp_pre_ms'], 0) == 0
         cam.half_line(1)
         assert started(cam, 2000) is None
-        cam.write(CTRL, struct.pack('<4I', 0x31464E5A, 3 if safe else 2, safe, 0))
+        cam.poke(cam.system, SAFE if safe else READY)
         assert (started(cam, 3000) is None) == bool(safe)
         assert not (safe and cam.timer)
         release(cam)
@@ -543,9 +558,9 @@ def power_on(build):
 def one_start(build):
     """While one task starts the session, the other one leaves it alone."""
     cam = Camera(build, 2)
-    cam.poke(STATE, 0x5354)
+    cam.poke(cam.state, 0x5354)
     cam.half_line(1)
-    assert cam.lines == STOCK and not cam.timer and cam.peek(STATE) == 0x5354
+    assert cam.lines == STOCK and not cam.timer and cam.peek(cam.state) == 0x5354
 
 
 def picture(build):
@@ -631,7 +646,7 @@ def check(build, seconds):
                         ('1/6 s', lambda c: setattr(c, 'shutter', (24, 64))), ('30 s', lambda c: setattr(c, 'shutter', (6, -30))),
                         ('interval timer', lambda c: c.poke(0xA03BC7628, 2)), ('focus shift', lambda c: c.poke(0xA03BC8060, 1)),
                         ('time-lapse', lambda c: c.poke(0xA03BC7818, 1)),
-                        ('SAFE.FLAG', lambda c: c.write(CTRL, struct.pack('<4I', 0x31464E5A, 3, 1, 2)))):
+                        ('SAFE.FLAG', lambda c: c.poke(c.system, SAFE))):
         cam = Camera(build, 2)
         setup(cam)
         cam.half_line(1)
@@ -671,7 +686,7 @@ def check(build, seconds):
     # Photos submitted late, after the release, are dropped too; after the next press they are new ones.
     cam = Camera(build, 2)
     half_press(cam, 5, [])
-    end = struct.unpack('<Q', cam.cpu.mem_read(STATE + 0x20, 8))[0] * 16
+    end = struct.unpack('<Q', cam.cpu.mem_read(cam.state + 0x20, 8))[0] * 16
     first = len(cam.dropped)
     cam.dropped.clear()
     for k, ms in enumerate((100, 700, 1500)):

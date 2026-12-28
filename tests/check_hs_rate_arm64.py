@@ -1,123 +1,43 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Emulate the eleven stock-site trampolines of modules/hs-rate (manual check).
+"""Run the eleven entries of modules/hs-rate in a finished build (manual check, needs unicorn).
 
-This check is not part of CI. It needs clang, ld.lld, llvm-nm and
-llvm-objcopy, and the unicorn package:
+    python3 -B tests/check_hs_rate_arm64.py BUILD_DIR
 
-    python3 tests/check_hs_rate_arm64.py [--llvm-bin DIR]
-
-The check assembles modules/hs-rate/src/z8_hs_rate_hooks.S next to a callee
-that spoils every caller register. It then runs each trampoline and compares
-the registers with the rule that the trampoline must keep.
+BUILD_DIR is the --output-dir of a build with NFP. The code comes from its main.main, the addresses from
+zone.json and stage1/payload.elf. First every entry calls a stand-in that spoils all the registers a C
+function may change, then the entries run with the real functions, with the settings off and on.
 """
 import argparse
+import json
 import struct
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 import unicorn.arm64_const as regs
-from unicorn import Uc, UC_ARCH_ARM64, UC_MODE_ARM, UC_HOOK_CODE
+from unicorn import Uc, UC_ARCH_ARM64, UC_MODE_ARM, UC_HOOK_CODE, UC_HOOK_MEM_UNMAPPED
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from tests.test_hs_rate import load_sites  # noqa: E402
+sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
+from arm64_asm import elf_symbols  # noqa: E402
+from core.pipeline.builder import BASE  # noqa: E402
+from test_hs_rate import STOCK_POST_LIMIT, load_sites  # noqa: E402
 
-CODE = 0x40000000                 # link base of the trampolines and the test callee
 STACK = 0x50000000                # 64 KiB of stack for the stock caller
 SP0 = STACK + 0x8000
-DATA = 0x50020000                 # the stock pair table and the cell of the callee
-CELL = DATA + 0x10
+DATA = 0x50020000                 # the stock tables
 RET_TO = 0x41174100               # where a BL in stock code would continue
+PHOTO, DIAL, CAPTURE, MOVIE, EV_STEP = 0xA03D74254, 0xA03D7C7A4, 0xA03BC6BC8, 0xA03D7C94C, 0xA03D6C6FC
 
 X = [getattr(regs, f'UC_ARM64_REG_X{i}') for i in range(29)] + [regs.UC_ARM64_REG_FP, regs.UC_ARM64_REG_LR]
-SP, PC = regs.UC_ARM64_REG_SP, regs.UC_ARM64_REG_PC
+SP, PC, NZCV = regs.UC_ARM64_REG_SP, regs.UC_ARM64_REG_PC, regs.UC_ARM64_REG_NZCV
 
-# The test callee answers with the word at CELL, then spoils x1..x18 and x30.
-SPOIL = '\n'.join(f'    mov     x{i}, x1' for i in range(2, 19))
-
-CALLEE = f"""
-    .section .text, "ax", %progbits
-    .globl z8_hs_rate_c40_num
-z8_hs_rate_c40_num:
-    str     x30, [sp, #-16]!
-    movz    x10, #{CELL & 0xFFFF}
-    movk    x10, #{CELL >> 16 & 0xFFFF}, lsl #16
-    ldr     w0, [x10]
-    movz    x1, #0x1111
-    movk    x1, #0x1111, lsl #16
-    movk    x1, #0x1111, lsl #32
-    movk    x1, #0x1111, lsl #48
-{SPOIL}
-    mov     x30, x1
-    ldr     x9, [sp], #16
-    ret     x9
-
-    .globl z8_hs_rate_c140_num
-z8_hs_rate_c140_num:
-    b       z8_hs_rate_c40_num
-
-    .globl z8_hs_rate_post_limit
-z8_hs_rate_post_limit:
-    b       z8_hs_rate_c40_num
-
-    .globl z8_hs_rate_shutter_floor_code
-z8_hs_rate_shutter_floor_code:
-    cmp     x0, x0                 /* clobber NZCV inside callee */
-    b       z8_hs_rate_c40_num
-
-    .globl z8_hs_rate_ae_denom
-z8_hs_rate_ae_denom:
-    b       z8_hs_rate_c40_num
-
-    .globl z8_hs_rate_exp_lv_tv192
-z8_hs_rate_exp_lv_tv192:
-    b       z8_hs_rate_c40_num
-
-    .globl z8_hs_rate_exp_hs_tv192
-z8_hs_rate_exp_hs_tv192:
-    b       z8_hs_rate_c40_num
-
-    .globl z8_hs_rate_exp_lv_tv_clamp
-z8_hs_rate_exp_lv_tv_clamp:
-    b       z8_hs_rate_c40_num
-
-    .globl z8_hs_rate_exp_pa_clamp
-z8_hs_rate_exp_pa_clamp:
-    b       z8_hs_rate_c40_num
-
-    .globl z8_hs_rate_exp_pa_floor
-z8_hs_rate_exp_pa_floor:
-    b       z8_hs_rate_c40_num
-"""
+# The C functions behind the entries.
+FUNCTIONS = ('c40_num', 'c140_num', 'post_limit', 'shutter_floor_code', 'ae_denom', 'exp_lv_tv192', 'exp_hs_tv192', 'exp_lv_tv_clamp',
+             'exp_pa_clamp', 'exp_pa_floor')
 
 
-def tool(args, name):
-    if args.llvm_bin:
-        return str(Path(args.llvm_bin) / name)
-    return name
-
-
-def build(args, work):
-    (work / 'callee.S').write_text(CALLEE, encoding='utf-8')
-    for src in (ROOT / 'modules/hs-rate/src/z8_hs_rate_hooks.S', work / 'callee.S'):
-        subprocess.run([tool(args, 'clang'), '--target=aarch64-none-elf', '-mcpu=cortex-a53',
-                        '-c', str(src), '-o', str(work / (src.stem + '.o'))], check=True)
-    elf = work / 'trampolines.elf'
-    subprocess.run([tool(args, 'ld.lld'), f'-Ttext={CODE:#x}', '--entry=z8_hs_rate_c40_fraction',
-                    str(work / 'z8_hs_rate_hooks.o'), str(work / 'callee.o'), '-o', str(elf)], check=True)
-    subprocess.run([tool(args, 'llvm-objcopy'), '-O', 'binary', str(elf), str(work / 'trampolines.bin')], check=True)
-    symbols = {}
-    for line in subprocess.check_output([tool(args, 'llvm-nm'), '--defined-only', str(elf)], text=True).splitlines():
-        fields = line.split()
-        if len(fields) == 3:
-            symbols[fields[2]] = int(fields[0], 16)
-    return (work / 'trampolines.bin').read_bytes(), symbols
-
-
-def check(args):
+def check(build):
     sites = load_sites()
     resume = sites.C40_FRACTION_RESUME
     resume_c140 = sites.C140_FRACTION_RESUME
@@ -129,26 +49,52 @@ def check(args):
     resume_pa1 = sites.EXP_PA_CLAMP1_RESUME
     resume_pa2 = sites.EXP_PA_CLAMP2_RESUME
     resume_pa3 = sites.EXP_PA_FLOOR_RESUME
-    code, sym = build(args, Path(tempfile.mkdtemp(prefix='hs-rate-arm64-')))
+    main = (build / 'main.main').read_bytes()
+    sym = elf_symbols(build / 'stage1/payload.elf')
+    module = json.loads((build / 'zone.json').read_text())['modules'].get('hs-rate')
+    if not module:
+        raise SystemExit('hs-rate is not in this build')
+    lo, hi = (int(v, 16) for v in module['code'])
+    for name, at in module['symbols'].items():
+        assert sym[name] == int(at, 16) and lo <= sym[name] < hi, name
+    assert all(lo <= sym[f'z8_hs_rate_{n}'] < hi for n in FUNCTIONS)
+    state_lo, state_hi = (int(v, 16) for v in module['state'])
+
     cpu = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
-    cpu.mem_map(CODE, 0x1000)
-    cpu.mem_write(CODE, code)
-    for page in sorted({a & ~0xFFF for a in (resume, resume_c140, resume_floor, resume_ae, resume_lv, resume_hs, resume_lv_tv, resume_pa1, resume_pa2, resume_pa3, RET_TO)}):
-        cpu.mem_map(page, 0x1000)
+    cpu.ctl_set_cpu_model(regs.UC_CPU_ARM64_A53)
+    cpu.mem_map(BASE, (len(main) + 4095) & ~4095)
+    cpu.mem_write(BASE, main)
     cpu.mem_map(STACK, 0x10000)
     cpu.mem_map(DATA, 0x1000)
+
+    def unmapped(uc, access, address, size, value, data):
+        if not 0xA00000000 <= address < 0xB00000000:
+            print(f'unexpected access {address:#x} at {uc.reg_read(PC):#x}', file=sys.stderr)
+            return False
+        uc.mem_map(address & ~0xFFFF, 0x10000)
+        return True
+
+    cpu.hook_add(UC_HOOK_MEM_UNMAPPED, unmapped)
 
     def stop(uc, pc, size, data):
         uc.emu_stop()
 
     for at in (resume, resume_c140, resume_floor, resume_ae, resume_lv, resume_hs, resume_lv_tv, resume_pa1, resume_pa2, resume_pa3, RET_TO):
         cpu.hook_add(UC_HOOK_CODE, stop, begin=at, end=at)
-    # (sp, x0, x1) at each entry of the callee: the frame the trampoline took and the words it passed.
+    # (sp, x0, x1) at each call: the frame the entry took and the words it passed.
     at_callee = []
-    callee = sym['z8_hs_rate_c40_num']
-    cpu.hook_add(UC_HOOK_CODE,
-                 lambda uc, pc, size, data: at_callee.append((uc.reg_read(SP), uc.reg_read(X[0]), uc.reg_read(X[1]))),
-                 begin=callee, end=callee)
+    answer = 0
+
+    def stand_in(uc, pc, size, data):
+        at_callee.append((uc.reg_read(SP), uc.reg_read(X[0]), uc.reg_read(X[1])))
+        back = uc.reg_read(X[30])
+        uc.reg_write(X[0], answer)
+        for i in (*range(1, 19), 30):
+            uc.reg_write(X[i], 0x1111111111111111)
+        uc.reg_write(NZCV, 0x60000000)
+        uc.reg_write(PC, back)
+
+    hooks = [cpu.hook_add(UC_HOOK_CODE, stand_in, begin=sym[f'z8_hs_rate_{n}'], end=sym[f'z8_hs_rate_{n}']) for n in FUNCTIONS]
 
     def write(regs_in, lr):
         cpu.reg_write(SP, SP0)
@@ -163,7 +109,7 @@ def check(args):
     # 1. z8_hs_rate_c40_fraction: the replaced load, or the numerator and 1001.
     for result, want8, want9 in ((0, 0xAAAAAAAA, 0xBBBBBBBB), (40000, 40000, 1001)):
         cpu.mem_write(DATA, struct.pack('<II', 0xAAAAAAAA, 0xBBBBBBBB))
-        cpu.mem_write(CELL, struct.pack('<I', result))
+        answer = result
         regs_in = {i: 0x1000 + i for i in range(19)}
         regs_in.update({0: 2, 1: 4, 8: DATA})        # kind, index, the stock pair table
         write(regs_in, RET_TO)
@@ -186,7 +132,7 @@ def check(args):
         (140000, 0x104, 140000,     1001,       0x04, 0),
     ):
         cpu.mem_write(DATA, struct.pack('<II', 0xAAAAAAAA, 0xBBBBBBBB))
-        cpu.mem_write(CELL, struct.pack('<I', result))
+        answer = result
         regs_in = {i: 0x1000 + i for i in range(19)}
         regs_in.update({0: 14, 1: 0, 3: w3_in, 8: DATA})
         write(regs_in, RET_TO)
@@ -204,7 +150,7 @@ def check(args):
 
     # 2. z8_hs_rate_post_limit_entry: x0 in, the count out, all else as it was.
     for option, result in ((0, 40), (3, 27)):
-        cpu.mem_write(CELL, struct.pack('<I', result))
+        answer = result
         regs_in = {i: 0x1000 + i for i in range(19)}
         regs_in[0] = option
         write(regs_in, RET_TO)
@@ -219,7 +165,7 @@ def check(args):
 
     # 3. z8_hs_rate_shutter_floor: w13 out, preserves NZCV and all caller regs except w13/x16.
     for result, nzcv_in in ((0xA8, 0x40000000), (0xB0, 0xA0000000), (0xB0, 0x00000000)):
-        cpu.mem_write(CELL, struct.pack('<I', result))
+        answer = result
         regs_in = {i: 0x2000 + i for i in range(19)}
         write(regs_in, RET_TO)
         cpu.reg_write(regs.UC_ARM64_REG_NZCV, nzcv_in)
@@ -235,7 +181,7 @@ def check(args):
     # 4. z8_hs_rate_ae_denom_entry: replays ldr w8, [x8, w28, sxtw #2], passes (w28, w8), w8 out.
     cpu.mem_write(DATA, struct.pack('<4I', 60, 120, 60, 60))
     for hs_idx, stock_v, result in ((0, 60, 60), (1, 120, 160), (2, 60, 60)):
-        cpu.mem_write(CELL, struct.pack('<I', result))
+        answer = result
         regs_in = {i: 0x3000 + i for i in range(29)}
         regs_in[8] = DATA
         regs_in[28] = hs_idx
@@ -251,7 +197,7 @@ def check(args):
 
     # 5. z8_hs_rate_exp_lv_floor: replays csel w22, w10, w11, eq, passes w22, keeps x8/w9/etc.
     for nzcv_in, want_arg, cell_v in ((0x40000000, 0x4FB, 0x4FB), (0x00000000, 0x52E, 0x580)):
-        cpu.mem_write(CELL, struct.pack('<I', cell_v))
+        answer = cell_v
         regs_in = {i: 0x4000 + i for i in range(29)}
         regs_in[10] = 0x4FB
         regs_in[11] = 0x52E
@@ -267,7 +213,7 @@ def check(args):
     # 6. z8_hs_rate_exp_hs_floor: table load for w8!=1, calls exp_hs_tv192 for w8==1 (C120).
     cpu.mem_write(DATA, struct.pack('<4I', 0x46E, 0x52E, 0x46E, 0x46E))
     for idx, cell_v, want21, want_calls in ((0, 0x580, 0x46E, 0), (1, 0x580, 0x580, 1), (1, 0x52E, 0x52E, 1), (2, 0x580, 0x46E, 0)):
-        cpu.mem_write(CELL, struct.pack('<I', cell_v))
+        answer = cell_v
         regs_in = {i: 0x5000 + i for i in range(29)}
         regs_in[8] = idx
         regs_in[9] = DATA
@@ -281,7 +227,7 @@ def check(args):
 
     # 7. z8_hs_rate_exp_pa_clamp1: clamps [x19, #0x2f0] from w8 and resumes at 0x40D77180.
     cpu.mem_write(DATA + 0x2f0, struct.pack('<I', 0x480))
-    cpu.mem_write(CELL, struct.pack('<I', 0x580))
+    answer = 0x580
     regs_in = {i: 0x6000 + i for i in range(29)}
     regs_in[8] = 0x480
     regs_in[19] = DATA
@@ -295,7 +241,7 @@ def check(args):
 
     # 8. z8_hs_rate_exp_pa_clamp2: clamps [x20, #0x244] from w8 and resumes at 0x40D79A28.
     cpu.mem_write(DATA + 0x244, struct.pack('<I', 0x480))
-    cpu.mem_write(CELL, struct.pack('<I', 0x580))
+    answer = 0x580
     regs_in = {i: 0x7000 + i for i in range(29)}
     regs_in[8] = 0x480
     regs_in[20] = DATA
@@ -310,7 +256,7 @@ def check(args):
     # 9. z8_hs_rate_exp_pa_floor_entry: table load for w8!=3, calls exp_pa_floor for w8==3 (C120).
     cpu.mem_write(DATA, struct.pack('<4I', 0x480, 0x480, 0x480, 0x52D))
     for idx, cell_v, want23, want_calls in ((0, 0x580, 0x480, 0), (1, 0x580, 0x480, 0), (3, 0x580, 0x580, 1), (3, 0x52D, 0x52D, 1)):
-        cpu.mem_write(CELL, struct.pack('<I', cell_v))
+        answer = cell_v
         regs_in = {i: 0x8000 + i for i in range(29)}
         regs_in[8] = idx
         regs_in[9] = DATA
@@ -325,7 +271,7 @@ def check(args):
     # 10. z8_hs_rate_exp_lv_tv_entry: replays ldrh w0, [x11, w13, sxtw #1], clamps via exp_lv_tv_clamp, resumes at 0x40D83CC0 (ret).
     cpu.mem_write(DATA, struct.pack('<4H', 0x52E, 0x540, 0x600, 0x6C0))
     for idx, cell_v, want0, arg0 in ((0, 0x580, 0x580, 0x52E), (1, 0x580, 0x580, 0x540), (2, 0x600, 0x600, 0x600)):
-        cpu.mem_write(CELL, struct.pack('<I', cell_v))
+        answer = cell_v
         regs_in = {i: 0x9000 + i for i in range(29)}
         regs_in[11] = DATA
         regs_in[13] = idx
@@ -337,10 +283,81 @@ def check(args):
         kept(regs_in, (*range(1, 16), 17, 18))
         assert at_callee == [(SP0 - 144, arg0, regs_in[1])], at_callee
 
-    print('PASS: all 11 hs-rate trampolines keep caller registers and NZCV')
+    print('all 11 entries keep the registers and flags of the stock code')
+
+    # The same entries with the real functions behind them.
+    for hook in hooks:
+        cpu.hook_del(hook)
+    asked = []
+
+    def stock_count(uc, pc, size, data):
+        asked.append(uc.reg_read(X[0]))
+        uc.reg_write(X[0], 77)
+        uc.reg_write(PC, uc.reg_read(X[30]))
+
+    cpu.hook_add(UC_HOOK_CODE, stock_count, begin=STOCK_POST_LIMIT, end=STOCK_POST_LIMIT)
+
+    def poke(at, *words):
+        try:
+            cpu.mem_read(at, 4)
+        except Exception:
+            cpu.mem_map(at & ~0xFFFF, 0x10000)
+        cpu.mem_write(at, struct.pack(f'<{len(words)}I', *words))
+
+    def enter(name, until, regs_in, flags=0):
+        write(regs_in, RET_TO)
+        cpu.reg_write(NZCV, flags)
+        cpu.emu_start(sym[f'z8_hs_rate_{name}'], until, count=20000)
+        assert cpu.reg_read(PC) == until and cpu.reg_read(SP) == SP0 and cpu.reg_read(X[30]) == RET_TO, name
+
+    def state():
+        return bytes(cpu.mem_read(state_lo, state_hi - state_lo))
+
+    poke(state_lo, 0)
+    TV = 0x580                                      # 1/160 s in Tv * 192
+    for values, dial, photo in (((0, 0), 4, 1), ((1, 1), 4, 1), ((1, 1), 3, 1), ((1, 0), 3, 1), ((1, 0), 4, 1), ((0, 1), 4, 1), ((1, 1), 4, 0), ((0, 0), 3, 1)):
+        cpu.mem_write(DATA, bytes(values))
+        enter('apply', RET_TO, {0: DATA})
+        assert any(state()) == any(values), 'the state is zero exactly while both settings are off'
+        for at, value in ((PHOTO, photo), (DIAL, dial), (CAPTURE, dial), (MOVIE, 0), (EV_STEP, 0)):
+            poke(at, value)
+        c40, armed = values[0] and dial == 3 and photo, values[1]
+        c140 = armed and dial == 4 and photo
+        poke(DATA, 60, 120, 60, 1001)
+        enter('c40_fraction', resume, {0: 2, 1: 4, 8: DATA})
+        assert (cpu.reg_read(X[8]), cpu.reg_read(X[9])) == ((40000, 1001) if c40 else (60, 120))
+        enter('c140_fraction', resume_c140, {0: 14, 1: 0, 3: 0x100, 8: DATA})
+        assert (cpu.reg_read(X[8]), cpu.reg_read(X[10])) == ((140000, 1001) if c140 else (60, 120))
+        for option in range(4):
+            asked.clear()
+            enter('post_limit_entry', RET_TO, {0: option})
+            ours = option < 3 and (c40 or c140)
+            assert cpu.reg_read(X[0]) == ((option + 1) * (140 if c140 else 40) if ours else 77) and asked == ([] if ours else [option])
+        enter('shutter_floor', resume_floor, {})
+        assert cpu.reg_read(X[13]) == (0xB0 if armed else 0xA8)
+        enter('ae_denom_entry', resume_ae, {8: DATA, 28: 1})
+        assert cpu.reg_read(X[8]) == (160 if armed and photo else 120)
+        for flags, stock in ((0x40000000, 0x4FB), (0, 0x52E)):
+            enter('exp_lv_floor', resume_lv, {10: 0x4FB, 11: 0x52E}, flags)
+            assert cpu.reg_read(X[22]) == (TV if c140 else stock)
+        poke(DATA, 0x46E, 0x52E, 0x46E, 0x52D)
+        enter('exp_hs_floor', resume_hs, {8: 1, 9: DATA})
+        assert cpu.reg_read(X[21]) == (TV if armed and photo else 0x52E)
+        enter('exp_pa_floor_entry', resume_pa3, {8: 3, 9: DATA})
+        assert cpu.reg_read(X[23]) == (TV if armed and photo else 0x52D)
+        for name, until, register, offset in (('exp_pa_clamp1', resume_pa1, 19, 0x2F0), ('exp_pa_clamp2', resume_pa2, 20, 0x244)):
+            for value in (0x480, 0x600):
+                enter(name, until, {8: value, register: DATA})
+                assert struct.unpack('<I', cpu.mem_read(DATA + offset, 4))[0] == max(value, TV if armed and photo else 0x52D)
+        cpu.mem_write(DATA, struct.pack('<2H', 0x52E, 0x6C0))
+        for index, stock in ((0, 0x52E), (1, 0x6C0)):
+            enter('exp_lv_tv_entry', resume_lv_tv, {11: DATA, 13: index})
+            assert cpu.reg_read(X[0]) == (max(stock, TV) if c140 else stock)
+    print('with the real functions: stock values while off, 40 and 140 frames per second while on')
+    print('PASS')
 
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
-    parser.add_argument('--llvm-bin', type=Path, help='directory of clang, ld.lld, llvm-nm and llvm-objcopy')
-    check(parser.parse_args())
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('build', type=Path)
+    check(parser.parse_args().build)

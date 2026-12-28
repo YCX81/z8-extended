@@ -16,11 +16,15 @@ MAX_VALUES, MAX_ROWS, MAX_ROOT_ROWS = 16, 13, 4
 # The menu draws at most 62 characters in a row and 40 in a line of help.
 ROW_CHARS, HELP_LINE = 62, 40
 # Written on the card by other code, without the digit at the end.
-RESERVED_FILES = {'FLMSIM', 'FXLUT', 'FXPHOTO', 'SLTCARD', 'SCSEL', 'PORT', 'PORTRAI', 'SQ', 'FACECFG', 'AFOPT'}
+RESERVED_FILES = {'FLMSIM', 'FLMREC', 'FXLUT', 'FXPHOTO', 'SLTCARD', 'SCSEL', 'PORT', 'PORTRAI', 'SQ', 'FACECFG', 'AFOPT'}
 OFF_ON = [{'en': 'Off', 'sc': '关闭', 'tc': '關閉', 'ja': 'OFF'}, {'en': 'On', 'sc': '开启', 'tc': '開啟', 'ja': 'ON'}]
 STOCK_CUSTOM = [{'en': 'Stock', 'sc': '原厂', 'tc': '原廠', 'ja': '純正'}, {'en': 'Custom', 'sc': '自定义', 'tc': '自訂', 'ja': 'カスタム'}]
 KEY_RE = re.compile(r'[a-z][a-z0-9_]*')
 C_NAME_RE = re.compile(r'[A-Za-z_]\w*')
+
+
+def is_c_name(value: object) -> bool:
+    return isinstance(value, str) and bool(C_NAME_RE.fullmatch(value))
 
 
 def file_stem(mid: str) -> str:
@@ -50,7 +54,7 @@ def check(data: dict) -> list[str]:
     if config is not None:
         if not _keys(config, {'magic', 'apply', 'values'}) or not isinstance(config['values'], list) \
                 or not isinstance(config['magic'], str) or not re.fullmatch(r'[A-Z0-9]{4}', config['magic']) \
-                or not C_NAME_RE.fullmatch(str(config['apply'])):
+                or not is_c_name(config['apply']):
             return ['config needs a magic of 4 characters, the function apply and the list values']
         for v in config['values']:
             if not _keys(v, {'key', 'max'}) or not isinstance(v['key'], str) or not KEY_RE.fullmatch(v['key']) \
@@ -68,7 +72,7 @@ def check(data: dict) -> list[str]:
             problems += _row_problems(f'row {i}', row, limits)
     elif menu is not None:
         problems += _row_problems('menu', menu, limits)
-    if not isinstance(events, dict) or not set(events) <= set(EVENTS) or not all(C_NAME_RE.fullmatch(str(h)) for h in events.values()):
+    if not isinstance(events, dict) or not set(events) <= set(EVENTS) or not all(map(is_c_name, events.values())):
         problems.append(f'events are {", ".join(EVENTS)}, each with one function')
     return problems
 
@@ -85,12 +89,12 @@ def _row_problems(where: str, row: object, limits: dict[str, int], page: bool = 
     longest = 31
     if 'key' in row:
         choices = row.get('choices', OFF_ON)
-        if row['key'] not in limits:
+        if not isinstance(row['key'], str) or row['key'] not in limits:
             return [f'{where}: {row["key"]} is not a config value']
         if not isinstance(choices, list) or not all(map(_is_text, choices)) or len(choices) != limits[row['key']] + 1:
             return [f'{where}: {row["key"]} needs one text for each value from 0 to {limits[row["key"]]}']
         longest = max(len(t) for c in choices for t in text(c).values())
-    elif not C_NAME_RE.fullmatch(str(row.get('show', 'none'))):
+    elif not is_c_name(row.get('show', 'none')):
         problems.append(f'{where}: show must be a function')
     if max(map(len, text(row['title']).values())) + 2 + longest > ROW_CHARS:
         problems.append(f'{where}: the row is longer than {ROW_CHARS} characters')

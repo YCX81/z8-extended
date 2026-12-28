@@ -4,27 +4,19 @@ from __future__ import annotations
 
 import copy
 import json
-import os
-import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
-from core.pipeline import zone
+from arm64_asm import assemble, find_tool, run
+from core.pipeline import features, zone
 from core.pipeline.ownership import Area, Hook, SpanMap, WriteLedger, read_link_map
 from core.pipeline.registry import REPO_ROOT, build_plan, load_registry
 from core.pipeline.resources import audit_areas, audit_placed_sources, load_resources, named_sites, protected_addresses
 
 HOOK = {'va': '0x40400000', 'stock': '1f2003d5', 'kind': 'BL', 'handler': 'demo_hook'}
 DEMO = {'schema': zone.SCHEMA, 'id': 'demo', 'units': ['demo.c'], 'include': [], 'exports': ['demo_get'], 'hooks': [HOOK]}
-
-
-def find_tool(name: str) -> str | None:
-    for d in filter(None, (os.environ.get('Z8_LLVM_BIN'), '/opt/homebrew/opt/llvm@21/bin', '/usr/lib/llvm-21/bin')):
-        if Path(d, name).is_file():
-            return str(Path(d, name))
-    return shutil.which(name)
 
 
 class ManifestTests(unittest.TestCase):
@@ -41,13 +33,17 @@ class ManifestTests(unittest.TestCase):
     def test_good(self):
         self.assertEqual(self.problems(), [])
         self.assertEqual(self.problems(units=['demo.c', 'demo.S']), [])
+        for value in (0, 65535):
+            self.assertEqual(self.problems(absent={'demo_get': value}), [])
 
     def test_bad(self):
         for change in ({'schema': 'x'}, {'id': 'other'}, {'units': []}, {'units': ['missing.c']}, {'units': ['../outside.c']},
                        {'units': ['demo.c', 'demo.c']}, {'exports': None}, {'exports': ['a b']}, {'address': '0x41360000'},
                        {'hooks': [{**HOOK, 'va': '0x40400002'}]}, {'hooks': [{**HOOK, 'va': 0x40400000}]},
                        {'hooks': [{**HOOK, 'stock': '1f20'}]}, {'hooks': [{**HOOK, 'kind': 'PTR64'}]},
-                       {'hooks': [{k: v for k, v in HOOK.items() if k != 'stock'}]}, {'hooks': [{**HOOK, 'size': 4}]}):
+                       {'hooks': [{k: v for k, v in HOOK.items() if k != 'stock'}]}, {'hooks': [{**HOOK, 'size': 4}]},
+                       {'absent': {'other': 0}}, {'absent': {'demo_get': -1}}, {'absent': {'demo_get': 65536}}, {'absent': {'demo_get': True}},
+                       {'absent': {'demo_get': '0'}}, {'absent': ['demo_get']}):
             with self.subTest(change):
                 try:
                     self.assertTrue(self.problems(**change))
@@ -99,7 +95,7 @@ class ObjectTests(unittest.TestCase):
         directory = self.tmp / mid
         directory.mkdir(exist_ok=True)
         (directory / unit).write_text(text, encoding='utf-8')
-        out = self.tmp / (zone.unit_object(mid, unit) if mid != 'core' else 'core_a.o')
+        out = self.tmp / {'core': 'core_a.o', 'svc': f'{zone.CORE_PREFIX}_a.o'}.get(mid, zone.unit_object(mid, unit))
         subprocess.run(zone.compile_command(self.clang, directory, {'include': []}, unit, REPO_ROOT / 'core/include', out), check=True)
         return out
 
@@ -154,6 +150,54 @@ class ObjectTests(unittest.TestCase):
                 text = self.ONE.replace('void one_hook(void) {}', hook.format(body))
                 self.assertEqual(len(self.references({'one': text})), bad)
 
+    def test_generated_tables_call_the_functions_of_the_manifest(self):
+        manifests = {'one': {'exports': [], 'hooks': [], 'config': {'magic': 'ONE1', 'apply': 'one_apply', 'values': [{'key': 'mode', 'max': 1}]},
+                             'menu': {'title': 'One', 'help': 'Help', 'show': 'one_show'}, 'events': {'tick': 'one_tick'}}}
+        body = '#include <stdint.h>\nvoid one_apply(const uint8_t *v) { (void)v; } void one_show(const uint8_t *v, char *o) { (void)v; (void)o; }\n'
+        text = features.generate_c(['one'], manifests)
+
+        def check(module: str, tables_known: bool = True, table_text: str = text) -> list[str]:
+            one, tables = self.compile('one', module), self.compile('core', table_text)
+            return zone.check_references({one: 'module:one', tables: 'core'}, manifests, {}, self.nm, tables if tables_known else None)
+
+        self.assertEqual(check(body + 'void one_tick(void) {}'), [])
+        # The functions are not exports, so nobody else may call them.
+        self.assertEqual(check(body + 'void one_tick(void) {}', tables_known=False),
+                         [f'core uses {n} of module:one, which does not export it' for n in ('one_apply', 'one_show', 'one_tick')])
+        self.assertEqual(check(body + 'void one_tick(void) {} void one_inner(void) {}', table_text=text + 'void one_inner(void); void c(void) { one_inner(); }\n'),
+                         ['core uses one_inner of module:one, which does not export it'])
+        self.assertEqual(check(body), ['module:one: one_tick is not a global function of this module only'])
+        self.assertEqual(check(body + 'const int one_tick = 1;'), ['module:one: one_tick is not a global function of this module only'])
+
+    def test_next_handler_comes_from_the_linker(self):
+        hook = {**HOOK, 'handler': 'one_hook', 'before': 'old_entry', 'why': 'w'}
+        text = 'void one_hook_next(void); void one_hook(void) { one_hook_next(); }\n'
+        for hooks, problems in (([hook], []), ([{k: v for k, v in hook.items() if k != 'before'}], ['module:one uses one_hook_next, which no source file defines'])):
+            self.assertEqual(zone.check_references({self.compile('one', text): 'module:one'}, {'one': {'exports': [], 'hooks': hooks}}, {}, self.nm), problems)
+
+    def test_absent_exports(self):
+        manifests = {'one': {'exports': ['one_get', 'one_more'], 'hooks': [], 'absent': {'one_get': 0, 'one_more': 65535}},
+                     'two': {'exports': ['two_get'], 'hooks': [], 'absent': {'two_get': 7}}, 'three': {'exports': ['three_get'], 'hooks': []}}
+        for modules, values in ((['three'], {'one_get': 0, 'one_more': 65535, 'two_get': 7}), (['one'], {'two_get': 7}), (['one', 'two'], {})):
+            with self.subTest(modules):
+                source = self.tmp / 'absent.S'
+                source.write_text(zone.absent_source(modules, manifests), encoding='utf-8')
+                o = self.compile('core', source.read_text(), 'absent.S')
+                self.assertEqual(zone.object_functions(o.read_bytes()), set(values))
+                self.assertEqual(zone.check_sections('absent', zone.object_sections(o.read_bytes())), [])
+                code = assemble(source) if values else None
+                for name, value in values.items():
+                    out = run(code, name, {0: 0x1234, 30: 0x40ABC000})
+                    self.assertEqual((out.pc, out.x, out.stores), (0x40ABC000, {0: value}, {}))
+
+    def test_absent_exports_of_this_repository(self):
+        manifests = zone.load_manifests(REPO_ROOT)
+        source = zone.absent_source([], manifests)
+        for mid, m in manifests.items():
+            for name in m.get('absent', {}):
+                self.assertIn(f'\n{name}:\n', source)
+                self.assertNotIn(name, zone.absent_source([mid], manifests))
+
     def fixed(self, text: str, unit: str = 'a.c') -> list[int]:
         o = self.compile('demo', text, unit)
         o.with_suffix('.ll').unlink(missing_ok=True)
@@ -197,19 +241,21 @@ class ObjectTests(unittest.TestCase):
             self.assertEqual(len(self.references({'one': self.ONE + text})), 1)
             self.assertEqual(self.references({'one': self.ONE, 'core': text}), [])
 
-    def link(self, modules: dict[str, str], start: int = zone.ZONE[0], zoned=None) -> tuple[dict[str, int], dict, bytes]:
+    def link(self, modules: dict[str, str], start: int = zone.ZONE[0], zoned=None, service: str = '') -> tuple[dict[str, int], dict, bytes]:
         zoned = list(modules) if zoned is None else list(zoned)
         objects = {m: self.compile(m, t) for m, t in modules.items()}
-        core = self.compile('core', ''.join(f'int {m}_get(void);' for m in modules)
-                            + 'int all(void) { return ' + ' + '.join(f'{m}_get()' for m in modules) + '; }')
+        shared = [self.compile('svc', service)] if service else []
+        used = [*modules, *(['svc'] if service else [])]
+        core = self.compile('core', ''.join(f'int {m}_get(void);' for m in used)
+                            + 'int all(void) { return ' + ' + '.join(f'{m}_get()' for m in used) + '; }')
         script, elf = self.tmp / 'a.ld', self.tmp / 'a.elf'
-        script.write_text('SECTIONS {\n  .core 0x401B0000 : { *core_*.o(.text*) }\n' + ''.join(zone.linker_sections(zoned, start)) + '}\n')
+        script.write_text('SECTIONS {\n  .core 0x401B0000 : { */core_*.o(.text*) }\n' + ''.join(zone.linker_sections(zoned, start)) + '}\n')
         r = subprocess.run([self.lld, '--orphan-handling=warn', '--gc-sections', '--icf=safe', '-T', str(script), '-Map', str(self.tmp / 'a.map'), '--undefined=all',
-                            str(core), *map(str, objects.values()), '-o', str(elf)], capture_output=True, text=True)
+                            str(core), *map(str, shared), *map(str, objects.values()), '-o', str(elf)], capture_output=True, text=True)
         if r.returncode:
             raise ValueError(r.stderr)
         symbols = {n: int(a, 16) for a, _, n in (line.split() for line in subprocess.check_output([self.nm, elf], text=True).splitlines())}
-        placed = read_link_map((self.tmp / 'a.map').read_text(), {core: 'core', **{o: f'module:{m}' for m, o in objects.items()}})
+        placed = read_link_map((self.tmp / 'a.map').read_text(), {**dict.fromkeys([core, *shared], 'core'), **{o: f'module:{m}' for m, o in objects.items()}})
         manifests = {m: {'exports': [f'{m}_get'], 'hooks': []} for m in modules}
         return symbols, zone.zone_report(zoned, symbols, placed, manifests), elf.read_bytes()
 
@@ -239,14 +285,24 @@ class ObjectTests(unittest.TestCase):
 
     def test_module_without_state(self):
         symbols, report, _ = self.link({'one': 'int one_get(void) { return 1; }\n'})
-        self.assertEqual(symbols['z8_zone_state_hi'] - symbols['z8_zone_state_lo'], 64)
-        self.assertEqual(report['modules']['one']['state'], [])
+        # The free lines behind the state of the core and of the module.
+        self.assertEqual(symbols['z8_zone_state_hi'] - symbols['z8_zone_state_lo'], 2 * 64)
+        self.assertEqual((report['core'], report['modules']['one']['state']), ({'code': [], 'state': []}, []))
 
     def test_no_module(self):
         symbols, report, _ = self.link({'one': 'int one_get(void) { return 1; }\n'}, zoned=())
         self.assertEqual(symbols['z8_zone_code_lo'], symbols['z8_zone_code_hi'])
-        self.assertEqual(symbols['z8_zone_state_lo'], symbols['z8_zone_state_hi'])
+        self.assertEqual(symbols['z8_zone_state_hi'] - symbols['z8_zone_state_lo'], 64)
         self.assertEqual(report['modules'], {})
+
+    def test_service_of_the_core_stands_first(self):
+        _, report, _ = self.link({m: self.module(m) for m in ('one', 'two')}, service=self.module('svc'))
+        for kind in ('code', 'state'):
+            spans = [tuple(int(v, 16) for v in r[kind]) for r in (report['core'], *report['modules'].values())]
+            self.assertEqual(len(spans), 3)
+            self.assertTrue(all(a[1] + (64 if kind == 'state' else 0) <= b[0] for a, b in zip(spans, spans[1:])), spans)
+        # The core has code in other banks too. Only the part in the zone belongs here.
+        self.assertEqual(int(report['core']['code'][0], 16), zone.ZONE[0])
 
     def test_a_line_stays_free_behind_each_state(self):
         _, report, _ = self.link({m: self.module(m, 128) for m in ('one', 'two')})
