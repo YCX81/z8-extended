@@ -731,6 +731,14 @@ echo "Host ASan+UBSan: modules/bird-af rules, math, focus, motion & fail-closed 
   -o "$TMPDIR_TESTS/test_bird_af_host"
 "$TMPDIR_TESTS/test_bird_af_host"
 
+echo "Host ASan+UBSan: start-up copy, version check and state of the feature zone (test_boot_zone_host.c)"
+"$CC" -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror \
+  -DV71R7_HOST_TEST=1 \
+  "$ROOT/tests/test_boot_zone_host.c" \
+  "$ROOT/core/runtime/boot_zone/boot_zone.c" \
+  -o "$TMPDIR_TESTS/test_boot_zone_host"
+"$TMPDIR_TESTS/test_boot_zone_host"
+
 echo "Host ASan+UBSan: modules/hs-rate pure rules, EL1 runtime, state block, rate gate and post-release count (test_hs_rate_host.c)"
 "$CC" -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror \
   -DV71R7_HOST_TEST=1 \
@@ -766,4 +774,4 @@ echo "Host ASan+UBSan: HSRATE0/1.CFG persistence codec (ext_cfg.c)"
   -o "$TMPDIR_TESTS/test_hs_rate_cfg_host"
 "$TMPDIR_TESTS/test_hs_rate_cfg_host"
 
-echo "ALL 26 HOST C11 ASAN+UBSAN+TSAN TEST SUITES (BASE + LAYER0 + BIRD-AF + HS-RATE + J10 + SERIES 41 TRACKS 1..5 + K1 MENU + K8 B1/L4 + C64 DEL/HIDE20 + XM6 C2 RUNTIME) PASSED!"
+echo "ALL 27 HOST C11 ASAN+UBSAN+TSAN TEST SUITES (BASE + LAYER0 + BIRD-AF + BOOT ZONE + HS-RATE + J10 + SERIES 41 TRACKS 1..5 + K1 MENU + K8 B1/L4 + C64 DEL/HIDE20 + XM6 C2 RUNTIME) PASSED!"

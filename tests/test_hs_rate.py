@@ -1,19 +1,21 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """modules/hs-rate: the stock sites and the stock words that the build asserts there.
 
-The build reads the word at each site, compares it with the table, and only
-then writes the branch. The words come from the stock C 3.11 main image
+The build compares the instructions at each site with modules/hs-rate/module.json
+and only then writes the branch. The words come from the stock C 3.11 main image
 (SHA-256 2b43a31c...).
 """
 from __future__ import annotations
 
-import importlib.util
+import re
 import struct
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from core.pipeline import builder
 from core.pipeline.registry import build_plan, load_registry
+from core.pipeline.zone import load_manifests
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -61,13 +63,33 @@ POST_LIMIT_CALLS = (
 )
 
 
+HANDLERS = {
+    'C40_FRACTION': 'z8_hs_rate_c40_fraction', 'C140_FRACTION': 'z8_hs_rate_c140_fraction',
+    'SHUTTER_FLOOR': 'z8_hs_rate_shutter_floor', 'AE_DENOM': 'z8_hs_rate_ae_denom_entry',
+    'EXP_LV_FLOOR': 'z8_hs_rate_exp_lv_floor', 'EXP_HS_FLOOR': 'z8_hs_rate_exp_hs_floor',
+    'EXP_LV_TV': 'z8_hs_rate_exp_lv_tv_entry', 'EXP_PA_CLAMP1': 'z8_hs_rate_exp_pa_clamp1',
+    'EXP_PA_CLAMP2': 'z8_hs_rate_exp_pa_clamp2', 'EXP_PA_FLOOR': 'z8_hs_rate_exp_pa_floor_entry',
+}
+
+
 def load_sites():
-    spec = importlib.util.spec_from_file_location(
-        'z8ext_hs_rate_stock_sites', str(ROOT / 'modules/hs-rate/stock_sites.py'))
-    assert spec and spec.loader, 'cannot load modules/hs-rate/stock_sites.py'
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+    """The hooks of module.json and the address each trampoline jumps back to."""
+    hooks = load_manifests(ROOT)['hs-rate']['hooks']
+    asm = (ROOT / 'modules/hs-rate/src/z8_hs_rate_hooks.S').read_text(encoding='utf-8')
+    out = SimpleNamespace(STOCK={})
+    for name, handler in HANDLERS.items():
+        hook, = (h for h in hooks if h['handler'] == handler)
+        body = asm[asm.index(f'\n{handler}:'):asm.index(f'.size {handler},')]
+        lo, hi = re.search(r'movz\s+x16, #(0x\w+)\s+movk\s+x16, #(0x\w+), lsl #16.*?\n\s+br\s+x16', body, re.S).groups()
+        setattr(out, name + '_VA', int(hook['va'], 16))
+        setattr(out, name + '_STOCK', bytes.fromhex(hook['stock'])[:4])
+        setattr(out, name + '_RESUME', int(hi, 16) << 16 | int(lo, 16))
+        out.STOCK[name] = bytes.fromhex(hook['stock'])
+        assert hook['kind'] == 'B'
+    calls = [h for h in hooks if h['handler'] == 'z8_hs_rate_post_limit_entry']
+    assert len(calls) + len(HANDLERS) == len(hooks) and all(h['kind'] == 'BL' for h in calls)
+    out.POST_LIMIT_CALLS = tuple((int(h['va'], 16), struct.unpack('<I', bytes.fromhex(h['stock']))[0]) for h in calls)
+    return out
 
 
 class StockSitesTest(unittest.TestCase):
@@ -93,7 +115,6 @@ class StockSitesTest(unittest.TestCase):
 
     def test_post_limit_calls_all_call_the_stock_count(self):
         s = self.sites
-        self.assertEqual(s.STOCK_POST_LIMIT, STOCK_POST_LIMIT)
         self.assertEqual(tuple(s.POST_LIMIT_CALLS), POST_LIMIT_CALLS)
         # decode_branch and enc_branch index the image from BASE on.
         image = bytearray(0x40F993FC + 4 - builder.BASE)
@@ -173,6 +194,16 @@ class StockSitesTest(unittest.TestCase):
         self.assertEqual(s.EXP_PA_FLOOR_STOCK, struct.pack('<I', EXP_PA_FLOOR_WORD))
         self.assertEqual(s.EXP_PA_FLOOR_RESUME, EXP_PA_FLOOR_RESUME)
 
+    def test_every_displaced_instruction_is_listed(self):
+        s = self.sites
+        # The C140 handler replays its second instruction, the two clamps replace all four.
+        self.assertEqual(s.STOCK['C140_FRACTION'][4:], struct.pack('<I', C140_FRACTION_REPLAY_WORD))
+        for name, stock in s.STOCK.items():
+            end = getattr(s, name + '_VA') + len(stock)
+            # After the load at EXP_HS_FLOOR stands a stock branch over one more instruction.
+            self.assertEqual(getattr(s, name + '_RESUME'), end + (4 if name == 'EXP_HS_FLOOR' else 0), name)
+        self.assertEqual(s.STOCK['EXP_HS_FLOOR'][4:], struct.pack('<I', 0x14000002))
+
     def test_sites_are_distinct(self):
         s = self.sites
         calls = [va for va, _ in s.POST_LIMIT_CALLS]
@@ -211,7 +242,7 @@ class BuildPlanTest(unittest.TestCase):
             plan = build_plan(profile=profile)
             self.assertIn('hs-rate', plan['disabled_modules'], profile)
             self.assertNotIn('hs-rate', plan['enabled_modules'], profile)
-            self.assertFalse(plan['hs_rate_enabled'], profile)
+            self.assertEqual(plan['zone_modules'], [], profile)
             self.assertNotIn('module:hs-rate', [b['owner'] for b in plan['banks']], profile)
 
     def test_hs_rate_is_enabled_with_nfp(self):
@@ -219,15 +250,12 @@ class BuildPlanTest(unittest.TestCase):
             plan = build_plan(profile=profile, with_nfp=True)
             self.assertIn('hs-rate', plan['enabled_modules'], profile)
             self.assertNotIn('hs-rate', plan['disabled_modules'], profile)
-            self.assertTrue(plan['hs_rate_enabled'], profile)
-            hs_banks = [b for b in plan['banks'] if b['owner'] == 'module:hs-rate']
-            self.assertEqual(len(hs_banks), 1, profile)
-            self.assertEqual(hs_banks[0]['name'], 'hs_rate', profile)
-            self.assertEqual((hs_banks[0]['lo'], hs_banks[0]['hi']), ('0x40ADD000', '0x40ADE000'), profile)
+            self.assertEqual(plan['zone_modules'], ['hs-rate'], profile)
+            self.assertNotIn('module:hs-rate', [b['owner'] for b in plan['banks']], profile)
 
     def test_hs_rate_follows_an_explicit_disable(self):
         plan = build_plan(profile='full', with_nfp=True, disable=['hs-rate'])
-        self.assertFalse(plan['hs_rate_enabled'])
+        self.assertEqual(plan['zone_modules'], [])
         self.assertIn('hs-rate', plan['disabled_modules'])
         self.assertNotIn('hs-rate', plan['enabled_modules'])
         self.assertNotIn('module:hs-rate', [b['owner'] for b in plan['banks']])

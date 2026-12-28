@@ -12,9 +12,9 @@ that spoils every caller register. It then runs each trampoline and compares
 the registers with the rule that the trampoline must keep.
 """
 import argparse
-import importlib.util
 import struct
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -22,6 +22,8 @@ import unicorn.arm64_const as regs
 from unicorn import Uc, UC_ARCH_ARM64, UC_MODE_ARM, UC_HOOK_CODE
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tests.test_hs_rate import load_sites  # noqa: E402
 
 CODE = 0x40000000                 # link base of the trampolines and the test callee
 STACK = 0x50000000                # 64 KiB of stack for the stock caller
@@ -115,16 +117,8 @@ def build(args, work):
     return (work / 'trampolines.bin').read_bytes(), symbols
 
 
-def spec():
-    loader = importlib.util.spec_from_file_location(
-        'z8ext_hs_rate_stock_sites', str(ROOT / 'modules/hs-rate/stock_sites.py'))
-    mod = importlib.util.module_from_spec(loader)
-    loader.loader.exec_module(mod)
-    return mod
-
-
 def check(args):
-    sites = spec()
+    sites = load_sites()
     resume = sites.C40_FRACTION_RESUME
     resume_c140 = sites.C140_FRACTION_RESUME
     resume_floor = sites.SHUTTER_FLOOR_RESUME

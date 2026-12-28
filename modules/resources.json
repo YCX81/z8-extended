@@ -1,7 +1,8 @@
 {
   "schema": "z8-extended.resources/v1",
   "dram_regions": [
-    {"lo": "0xA10005C00", "hi": "0xA10010000", "why": "Writable view of the retired code bank 0x40A05C00..0x40A10000, which stays zero in the image"}
+    {"lo": "0xA10005C00", "hi": "0xA10010000", "why": "Writable view of the retired code bank 0x40A05C00..0x40A10000, which stays zero in the image"},
+    {"lo": "0xA10C00380", "hi": "0xA10C003C0", "why": "Zero filler inside the DRAM copy of 0x40168000..0x4018D128. A full copy clears it"}
   ],
   "dram": [
     {"name": "movie_hook_press", "lo": "0xA10005C00", "hi": "0xA10006000", "owner": "module:live-photo", "fields": ["0xA10005C80"]},
@@ -71,7 +72,8 @@
     {"name": "subject_policy", "lo": "0xA11725000", "hi": "0xA11725180", "owner": "module:ai-af", "used_by": ["core"], "type": "z8_subject_policy_state_t", "macro": "Z8_SUBJ_POLICY_STATE_VA"},
     {"name": "route_b", "lo": "0xA11725180", "hi": "0xA11725200", "owner": "module:ai-af", "type": "Z8RouteBState", "macro": "Z8_ROUTEB_STATE_VA"},
     {"name": "l2_trace", "lo": "0xA11725200", "hi": "0xA1172AF00", "owner": "module:ai-af", "type": "z8_l2_ring_trace_t", "macro": "Z8_L2_TRACE_VA"},
-    {"name": "ai_ext_slots", "lo": "0xA1172AF00", "hi": "0xA1172B000", "owner": "module:ai-af", "type": "Z8AiExtSlotsState", "macro": "Z8_AI_EXT_SLOTS_VA"}
+    {"name": "ai_ext_slots", "lo": "0xA1172AF00", "hi": "0xA1172B000", "owner": "module:ai-af", "type": "Z8AiExtSlotsState", "macro": "Z8_AI_EXT_SLOTS_VA"},
+    {"name": "boot_mark", "lo": "0xA10C00380", "hi": "0xA10C003C0", "owner": "core"}
   ],
   "unused_addresses": [
     {"source": "modules/c64-slots/tools/z8_c10_memory.py", "address": "0xA116EB000", "why": "Start of the superseded 10-slot layout"}
@@ -97,7 +99,8 @@
       {"bit": 16, "name": "Z8_NF_ACT_RELOAD_FACE", "owner": "module:face-priority"},
       {"bit": 17, "name": "Z8_NF_ACT_FACE_START", "owner": "module:face-priority"},
       {"bit": 18, "name": "Z8_NF_SAVE_FACEVAULT", "owner": "module:face-priority"},
-      {"bit": 19, "name": "Z8_NF_ACT_C64_SEL_FLUSH", "owner": "module:c64-slots"}
+      {"bit": 19, "name": "Z8_NF_ACT_C64_SEL_FLUSH", "owner": "module:c64-slots"},
+      {"bit": 20, "name": "Z8_NF_SAVE_HSRATE", "owner": "module:hs-rate"}
     ]},
     "enabled_mask": {"prefixes": ["Z8_NF_MOD_"], "groups": ["Z8_NF_MOD_ALL"], "bits": [
       {"bit": 0, "name": "Z8_NF_MOD_LIVEPHOTO", "owner": "module:live-photo"},
@@ -186,6 +189,7 @@
     {"va": "0x40D60ECC", "owner": "core", "handler": "pb_system_entry"},
     {"va": "0x40D67328", "owner": "core", "handler": "v71r7_power_sync_hook"},
     {"va": "0x40D67340", "owner": "core", "handler": "v71r7_power_sync_hook"},
+    {"va": "0x40D6950C", "owner": "core", "handler": "z8_boot_check_entry"},
     {"va": "0x40DFF990", "owner": "module:ai-af", "handler": "z8_hook_l4_copy_trampoline"},
     {"va": "0x40E11440", "owner": "module:bird-af", "handler": "z8_bird_lens"},
     {"va": "0x40E30E3C", "owner": "module:live-photo", "handler": "live_shutter_dispatch"},
@@ -257,6 +261,7 @@
     {"va": "0x410EDA58", "owner": "module:face-priority", "handler": "z8_faceprio_a0_post_sync_trampoline"},
     {"va": "0x410EDCDC", "owner": "module:ai-af", "handler": "z8_hook_b1_trampoline"},
     {"va": "0x410FA29C", "owner": "core", "handler": "pb_c2t_busyskip_tramp"},
+    {"va": "0x41184DD0", "owner": "core", "handler": "z8_boot_copy_entry"},
     {"va": "0x42AC31B8", "owner": "module:live-photo", "handler": "live_pb_arbiter_exit_wrap", "bytes": 8}
   ],
   "patches": [

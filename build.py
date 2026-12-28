@@ -15,17 +15,19 @@ from pathlib import Path
 
 from core.package import verify_stock_package
 from core.pipeline.builder import check_paths_for_plan, run_build
-from core.pipeline.registry import build_plan, load_registry
+from core.pipeline.registry import REPO_ROOT, build_plan, load_registry
+from core.pipeline.zone import load_manifests
 
 
 def cmd_list_modules() -> int:
     reg = load_registry()
+    automatic = load_manifests(REPO_ROOT)
     print('=== Core ===')
     print(f"  core (required): {reg['core']['description']}")
     print('\n=== Modules ===')
     for mid, info in reg['modules'].items():
         opt = 'optional' if info.get('optional') else 'required'
-        banks = ', '.join(f"{b['name']}({b['lo']}..{b['hi']})" for b in info.get('banks', [])) or '(linked in core ext_menu)'
+        banks = ', '.join(f"{b['name']}({b['lo']}..{b['hi']})" for b in info.get('banks', [])) or ('placed by the linker' if mid in automatic else '(linked in core ext_menu)')
         print(f"  {mid:16s} [{opt:8s}] [{info['license']:14s}]  {info['name']}")
         print(f"                   banks: {banks}")
     print('\n=== External Compatibility Adapters (Non-Fork) ===')
@@ -71,6 +73,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument('--no-xm6', action='store_true', help='Skip CEVA-XM6 DSP coexist overlay (pure ARM NEON)')
     ap.add_argument('--main-only', action='store_true', help='Emit raw main.main only (skip Z_8_NNNN.bin packaging)')
     ap.add_argument('--jobs', type=int, default=0, help='Parallel compile workers (0 = auto CPU count)')
+    ap.add_argument('--zone-start', type=lambda v: int(v, 0), default=None,
+                    help='Move the automatic placement of modules. Only for tests that need a build with other addresses')
     ap.add_argument('--no-cache', action='store_true', help='Bypass header-aware .o and CJK font build cache')
 
     args = ap.parse_args(argv)
@@ -92,6 +96,7 @@ def main(argv: list[str] | None = None) -> int:
         with_spaf=bool(args.with_spaf),
         no_xm6=args.no_xm6,
         skip_fontzh=args.skip_fontzh,
+        zone_start=args.zone_start,
     )
 
     if args.plan:

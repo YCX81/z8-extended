@@ -3,7 +3,7 @@
   "compiler": "Ubuntu clang version 21.1.8 (6ubuntu1)",
   "source_sha256": "38bccd2c3fb9537ebd419f7403c9c427c5f66f76d0ee53b8616693a1f6a46b1a",
   "cave_addr": "0x401fe300",
-  "cave_ceiling": "0x401fef00",
+  "cave_ceiling": "0x401feb00",
   "cave_bytes": 3020,
   "cave_end": "0x401feecc",
   "cave_free_before_font_overlay": 52,

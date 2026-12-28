@@ -1,0 +1,31 @@
+{
+  "schema": "z8-extended.module/v1",
+  "id": "hs-rate",
+  "units": ["src/z8_hs_rate.c", "src/z8_hs_rate_runtime.c", "src/z8_hs_rate_hooks.S"],
+  "include": ["include"],
+  "exports": [
+    "z8_hs_rate_hw_apply",
+    "z8_hs_rate_state",
+    "z8_hs_rate_engaged",
+    "z8_hs_rate_frame_engaged",
+    "z8_hs_rate_meta_engaged"
+  ],
+  "hooks": [
+    {"va": "0x41174B34", "stock": "08254029", "kind": "B", "handler": "z8_hs_rate_c40_fraction", "why": "C30 rate query: the stock pair load. Resumes at the next instruction"},
+    {"va": "0x41174A10", "stock": "691c007208294029", "kind": "B", "handler": "z8_hs_rate_c140_fraction", "why": "C120 rate query (kind 14): the handler replays both instructions and leaves NZCV for b.eq at 0x41174A1C"},
+    {"va": "0x40EF0248", "stock": "0d158052", "kind": "B", "handler": "z8_hs_rate_shutter_floor", "why": "Shutter capability table: slowest C120 shutter, 1/125 s in stock. NZCV stays intact"},
+    {"va": "0x40ED3108", "stock": "08d97cb8", "kind": "B", "handler": "z8_hs_rate_ae_denom_entry", "why": "P/A auto-exposure: denominator {60, 120, 60, 60} at 0xA02A61340"},
+    {"va": "0x40D8309C", "stock": "56018b1a", "kind": "B", "handler": "z8_hs_rate_exp_lv_floor", "why": "Live view 120 fps shutter floor in Tv * 192 (stock 0x52E, 1/120 s)"},
+    {"va": "0x40D849EC", "stock": "35d968b802000014", "kind": "B", "handler": "z8_hs_rate_exp_hs_floor", "why": "High-speed capture floor table 0xA029E6B10. The second instruction only jumps to the resume address"},
+    {"va": "0x40D83CBC", "stock": "60d96d78", "kind": "B", "handler": "z8_hs_rate_exp_lv_tv_entry", "why": "P/A live view program line: value returned by the leaf function 0x40D83A90"},
+    {"va": "0x40D77170", "stock": "1fb114716c000054a8a5805268f202b9", "kind": "B", "handler": "z8_hs_rate_exp_pa_clamp1", "why": "P/A C120 floor on [x19, #0x2f0]"},
+    {"va": "0x40D79A18", "stock": "1fb114716c000054a8a58052884602b9", "kind": "B", "handler": "z8_hs_rate_exp_pa_clamp2", "why": "P/A C120 floor on [x20, #0x244]"},
+    {"va": "0x40D78278", "stock": "37d968b8", "kind": "B", "handler": "z8_hs_rate_exp_pa_floor_entry", "why": "P/A C120 floor table 0xA029E6AE0"},
+    {"va": "0x40F850E4", "stock": "28450094", "kind": "BL", "handler": "z8_hs_rate_post_limit_entry", "why": "Call of the stock post-release count 0x40F96584"},
+    {"va": "0x40F95C4C", "stock": "4e020094", "kind": "BL", "handler": "z8_hs_rate_post_limit_entry", "why": "Call of the stock post-release count 0x40F96584"},
+    {"va": "0x40F96538", "stock": "13000094", "kind": "BL", "handler": "z8_hs_rate_post_limit_entry", "why": "Call of the stock post-release count 0x40F96584"},
+    {"va": "0x40F97EDC", "stock": "aaf9ff97", "kind": "BL", "handler": "z8_hs_rate_post_limit_entry", "why": "Call of the stock post-release count 0x40F96584"},
+    {"va": "0x40F9931C", "stock": "9af4ff97", "kind": "BL", "handler": "z8_hs_rate_post_limit_entry", "why": "Call of the stock post-release count 0x40F96584"},
+    {"va": "0x40F993FC", "stock": "62f4ff97", "kind": "BL", "handler": "z8_hs_rate_post_limit_entry", "why": "Call of the stock post-release count 0x40F96584"}
+  ]
+}

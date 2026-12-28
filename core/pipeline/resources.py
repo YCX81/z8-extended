@@ -23,6 +23,7 @@ from pathlib import Path
 
 from core.pipeline.ownership import Area, SpanMap, source_owner
 from core.pipeline.registry import NFP_V052_UNRELOCATED_BANKS, REPO_ROOT, collect_banks, load_registry
+from core.pipeline.zone import load_manifests, manifest_hooks
 
 RESOURCES_PATH = REPO_ROOT / 'modules/resources.json'
 PATCH_SITES_PATH = REPO_ROOT / 'modules/patch_sites.json'
@@ -42,9 +43,11 @@ C_SUFFIXES = {'.c', '.h', '.S', '.inc'}
 
 
 def load_resources(path: Path = RESOURCES_PATH) -> dict:
+    """The registry plus the hooks that each module.json next to it declares."""
     data = json.loads(path.read_text(encoding='utf-8'))
     if data.get('schema') != 'z8-extended.resources/v1':
         raise ValueError(f'Unsupported resource schema: {data.get("schema")}')
+    data['hooks'] += manifest_hooks(load_manifests(path.parents[1]))
     return data
 
 
@@ -164,7 +167,7 @@ WORD_RE = re.compile(r'\b[A-Za-z_]\w*')
 DEFINE_RE = re.compile(r'^[ \t]*#[ \t]*define[ \t]+(\w+)[ \t]+(.+)$', re.M)
 STATIC_ASSERT_RE = re.compile(r'\b_Static_assert\s*\(.*?\)\s*;', re.S)
 LIMIT_SUFFIXES = ('_END', '_END_VA', '_LIMIT')
-LITERAL_RE = re.compile(r'\b0[xX]0*([aAeE][0-9a-fA-F]{8})(?![0-9a-fA-F])')
+LITERAL_RE = re.compile(r'\b(0[xX][0-9a-fA-F]{8,}|[1-9][0-9]{9,11})(?![0-9a-fA-F])')
 OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.BitOr: operator.or_,
        ast.BitAnd: operator.and_, ast.LShift: operator.lshift, ast.RShift: operator.rshift}
 
@@ -291,7 +294,7 @@ def audit_sources(resources: dict, root: Path = REPO_ROOT) -> list[str]:
         windows = [RESERVED_DRAM] if rel.startswith('compat/') else ours
         plain = DEFINE_RE.sub(lambda m: '' if m[1].endswith(LIMIT_SUFFIXES) else m[0], STATIC_ASSERT_RE.sub('', text))
         for m in LITERAL_RE.finditer(plain):
-            va = int(m[1], 16)
+            va = int(m[1], 0)
             va -= CACHED_DELTA if va >= 0xE00000000 else 0
             if any(lo <= va < hi for lo, hi in windows):
                 found.setdefault((rel, va), 'literal')
@@ -339,6 +342,38 @@ def audit_sources(resources: dict, root: Path = REPO_ROOT) -> list[str]:
     return problems
 
 
+def protected_addresses(values: Iterable[int], root: Path = REPO_ROOT) -> list[int]:
+    """Which of these numbers are addresses of our ROM banks, of their writable view or of our DRAM?"""
+    resources = load_resources(root / 'modules/resources.json')
+    areas = all_areas(load_registry(root / 'modules/registry.json'), resources, load_patch_sites(root / 'modules/patch_sites.json'))
+    spans = [*((a.lo, a.hi) for a in areas if a.bank), *dram_regions(resources), RW_ALIAS]
+    return sorted(v for v in set(values) if any(lo <= (v - CACHED_DELTA if v >= 0xE00000000 else v) < hi for lo, hi in spans))
+
+
+def audit_placed_sources(root: Path, automatic: Iterable[str], banks: Iterable[tuple[int, int]]) -> list[str]:
+    """Modules with a module.json must not name an address inside our own code or memory.
+
+    Stock addresses are fine. The build repeats this on the compiled code, see check_constants in zone.py.
+    """
+    prefixes = tuple(f'modules/{mid}/' for mid in automatic)
+    spans = list(banks)
+    macros = Macros()
+    found: dict[tuple[str, int], str] = {}
+    for rel, text in source_texts(root):
+        if not rel.endswith('.py'):
+            macros.add(rel, text)
+            if rel.startswith(prefixes):
+                for m in LITERAL_RE.finditer(text):
+                    found.setdefault((rel, int(m[1], 0)), 'literal')
+    found |= {(rel, value): name for rel, name, value in macros.values() if rel.startswith(prefixes)}
+    problems = []
+    for (rel, value), name in sorted(found.items()):
+        va = value - CACHED_DELTA if value >= 0xE00000000 else value
+        if any(lo <= va < hi or lo <= va - RW_ALIAS_DELTA < hi for lo, hi in spans):
+            problems.append(f'{rel}: {value:#x} ({name}) is an address of the extension. Use a symbol or a static variable')
+    return problems
+
+
 def audit_resources(root: Path = REPO_ROOT) -> list[str]:
     """All checks that need no stock firmware."""
     registry = load_registry(root / 'modules/registry.json')
@@ -347,11 +382,15 @@ def audit_resources(root: Path = REPO_ROOT) -> list[str]:
     owners = {'core', 'compat:nfp', 'compat:spaf', *(f'module:{m}' for m in registry['modules'])}
     named = {a.owner for a in areas} | {o for a in areas for o in a.shared} | {o for d in resources['dram'] for o in (d['owner'], *d.get('used_by', ()))}
     named |= {b['owner'] for spec in resources['flags'].values() for b in spec['bits']}
+    automatic = load_manifests(root)
     problems = [f'Unknown owner {o}' for o in sorted(named - owners)]
+    problems += [f'module:{m} has a module.json, so it must not have {what}' for m in automatic for what, used in (
+        ('banks', registry['modules'].get(m, {}).get('banks')),
+        ('fixed DRAM blocks', any(f'module:{m}' in (d['owner'], *d.get('used_by', ())) for d in resources['dram']))) if used]
     problems += [f'Shared site {h["va"]} needs a reason' for kind in ('hooks', 'patches') for h in resources[kind]
                  if h.get('shared_with') and not h.get('why')]
     return problems + audit_areas(areas) + audit_dram(resources, areas) + audit_flags(resources) \
-        + audit_sources(resources, root)
+        + audit_sources(resources, root) + audit_placed_sources(root, automatic, [(a.lo, a.hi) for a in areas if a.bank])
 
 
 # ── Adding sites ──

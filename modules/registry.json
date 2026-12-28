@@ -21,7 +21,8 @@
       { "name": "z8_disp_lib", "lo": "0x401A0000", "hi": "0x401A3000" },
       { "name": "ext_menu",    "lo": "0x401B0000", "hi": "0x401E1000" },
       { "name": "cardslot_paths", "lo": "0x40A2F000", "hi": "0x40A30000" },
-      { "name": "cardslot",    "lo": "0x401FE300", "hi": "0x401FEF00" },
+      { "name": "cardslot",    "lo": "0x401FE300", "hi": "0x401FEB00" },
+      { "name": "boot_zone",   "lo": "0x401FEB00", "hi": "0x401FEF00", "purpose": "Start-up support for feature_zone" },
       { "name": "font_zh",     "lo": "0x401FEF00", "hi": "0x401FFF80" },
       { "name": "cjk_ext_1",   "lo": "0x408C6000", "hi": "0x4093E000" },
       { "name": "cjk_ext_2",   "lo": "0x40B8A000", "hi": "0x40BFB000" },
@@ -33,7 +34,10 @@
       { "name": "reserve_slot_a", "lo": "0x40B55000", "hi": "0x40B58000" },
       { "name": "reserve_slot_b", "lo": "0x40B5B000", "hi": "0x40B5C000" },
       { "name": "reserve_slot_c", "lo": "0x40B5E000", "hi": "0x40B5F000" },
-      { "name": "reserve_slot_d", "lo": "0x40B63000", "hi": "0x40B64000" }
+      { "name": "reserve_slot_d", "lo": "0x40B63000", "hi": "0x40B64000" },
+      { "name": "feature_zone_trial", "lo": "0x412C2000", "hi": "0x412D0000", "purpose": "Second start address for tests of automatic placement" },
+      { "name": "feature_tail_reserved", "lo": "0x412D0000", "hi": "0x41360000", "purpose": "Not available to modules" },
+      { "name": "feature_zone", "lo": "0x41360000", "hi": "0x41600000", "purpose": "Code and state of modules with a module.json, placed by the linker" }
     ]
   },
   "modules": {
@@ -148,14 +152,7 @@
       "stub_source": "modules/hs-rate/stub/z8_hs_rate_stub.c",
       "depends": ["core"],
       "requires_compat": ["nfp"],
-      "banks": [
-        {
-          "name": "hs_rate",
-          "lo": "0x40ADD000",
-          "hi": "0x40ADE000",
-          "purpose": "High-speed burst rate (C30 40 fps, C120 140 fps) state, gate, shutter floor, post-count logic, and stock-site trampolines (4 KiB; 3,504 bytes linked)"
-        }
-      ],
+      "banks": [],
       "summary": "Optional C30 at 40 fps and C120 at 140 fps (with 1/160 s slowest shutter floor), switched independently in Z8 Extensions and off by default. The output goes through the RAW pre-capture pipeline of NikonFirmwarePatch v0.5.2, so the module exists only in a build with the NFP adapter (requires_compat); every other build links its zero-overhead stub and keeps the stock rates."
     },
     "ai-af": {

@@ -38,7 +38,26 @@ from core.package import (
 from core.package.z8_package import eg_module_name, package_filename, sha256_bytes, sha256_file
 from core.pipeline.ownership import Hook, WriteLedger, read_link_map, source_owner, symbol_owners
 from core.pipeline.registry import REPO_ROOT, build_plan, load_registry
-from core.pipeline.resources import RW_ALIAS, RW_ALIAS_DELTA, areas_for_plan, audit_resources, dram_regions, load_resources
+from core.pipeline.resources import RW_ALIAS, RW_ALIAS_DELTA, areas_for_plan, audit_resources, dram_regions, load_resources, protected_addresses
+from core.pipeline.zone import (
+    RW_VIEW,
+    TRIAL_ZONE,
+    ZONE,
+    check_references,
+    check_sections,
+    check_targets,
+    compile_command,
+    drop_own_state_uses,
+    feature_define,
+    ir_command,
+    linker_sections,
+    load_manifests,
+    module_sizes,
+    object_sections,
+    unit_constants,
+    unit_object,
+    zone_report,
+)
 
 CS_PATHS = 0x40A2F000
 CS_LIMIT = 0x40A30000
@@ -228,7 +247,14 @@ BIRD_AF_HOOKS = (
     (0x4103C954, '5ee10194', 'z8_bird_window', True),
     (0x40E11440, '88f8ff97', 'z8_bird_lens',   True),
 )
-HS_RATE_UNITS = ('src/z8_hs_rate.c', 'src/z8_hs_rate_runtime.c', 'src/z8_hs_rate_hooks.S')
+BOOT_ZONE = (0x401FEB00, 0x401FEF00)
+BOOT_ZONE_UNITS = ('boot_zone.c', 'boot_zone_hooks.S')
+BOOT_ZONE_HOOKS = (
+    (0x40D6950C, '5319480a', 'z8_boot_check_entry', True),
+    (0x41184DD0, '3493ec97', 'z8_boot_copy_entry',  True),
+)
+# Behind the marker of core/runtime/boot_zone. Its flash bytes must stay zero.
+BOOT_MARK_FLASH = (0x40168380, 0x401683C0)
 
 
 def _verify_bird_layout(bounds: dict[str, tuple[int, int]], linked: bytes | bytearray, final: bytes) -> None:
@@ -454,13 +480,12 @@ def required_paths_for_plan(plan: dict, *, font_path: Path | None = None) -> lis
         req += [
             r / 'modules/bird-af/stub/bird_af_stub.c',
         ]
-    if plan.get('hs_rate_enabled'):
-        req += [r / 'modules/hs-rate' / name for name in (*HS_RATE_UNITS, 'include/z8_hs_rate_abi.h', 'stock_sites.py')]
-    else:
-        req += [
-            r / 'modules/hs-rate/stub/z8_hs_rate_stub.c',
-            r / 'modules/hs-rate/include/z8_hs_rate_abi.h',
-        ]
+    for mid, manifest in load_manifests(r).items():
+        if mid in plan['zone_modules']:
+            req += [r / 'modules' / mid / name for name in manifest['units']]
+        else:
+            req.append(r / load_registry()['modules'][mid]['stub_source'])
+    req += [r / 'core/runtime/boot_zone' / name for name in (*BOOT_ZONE_UNITS, 'boot_zone.h')]
     if plan['compat_nfp_enabled']:
         req += [
             r / 'compat/nfp/manifest.json',
@@ -483,7 +508,7 @@ def check_paths_for_plan(plan: dict, *, font_path: Path | None = None) -> list[s
 def _build_cardslot_cave(clang: str, out_dir: Path) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     src_path = REPO_ROOT / 'core/runtime/cardslot/cardslot.c'
-    cave_base, cave_end = 0x401FE300, 0x401FEF00
+    cave_base, cave_end = 0x401FE300, 0x401FEB00
     wrappers = {
         'open':    (0x402DD4F8, 'str x22, [sp, #-0x30]!',     'f60f1df8'),
         'remove':  (0x402DDA4C, 'str x20, [sp, #-0x20]!',     'f40f1ef8'),
@@ -1107,7 +1132,7 @@ SECTIONS {
     print(f'  [Stage 0 DONE] stage0.main SHA-256 = {sha256_bytes(img)}', flush=True)
 
     # ── Stage 1: Modular Pure-EL1 Payload (LUT enabled OR zero-overhead stub) ──
-    print(f"=== [Stage 1] Compiling modular EL1 payload (lut-3d={'ON' if plan['lut_3d_enabled'] else 'STUB'}, usb-diag={'ON' if plan.get('usb_diag_enabled') else 'OFF/STUB'}, hs-rate={'ON' if plan.get('hs_rate_enabled') else 'STUB'}) ===", flush=True)
+    print(f"=== [Stage 1] Compiling modular EL1 payload (lut-3d={'ON' if plan['lut_3d_enabled'] else 'STUB'}, usb-diag={'ON' if plan.get('usb_diag_enabled') else 'OFF/STUB'}, automatic placement={', '.join(plan['zone_modules']) or 'none'}) ===", flush=True)
     s1 = out / 'stage1'
     obj = s1 / 'objects'
     obj.mkdir(parents=True, exist_ok=True)
@@ -1234,6 +1259,11 @@ SECTIONS {
         cc_pool.add([live_clang, '-Oz', '-mno-outline', '-mgeneral-regs-only', *b1_common,
                      '-c', str(REPO_ROOT / 'modules/lut-3d/stub/lut_stub.c'), '-o', str(o_stub)], o_stub)
 
+    # Modules with a module.json. The linker places them, see core/pipeline/zone.py.
+    manifests = load_manifests(REPO_ROOT)
+    zone_modules = plan['zone_modules']
+    zone_stubs = [REPO_ROOT / load_registry()['modules'][m]['stub_source'] for m in manifests if m not in zone_modules]
+    zone_defines = [f'-D{feature_define(m)}' for m in zone_modules]
     # 1e. Ext menu + slotcard + pair_journal + optional usb-diag + sq-video + xm6_c2_probe
     ext_flags = [
         '--target=aarch64-none-elf', '-mcpu=cortex-a53', '-Oz', '-std=c11', '-ffreestanding', '-fno-builtin',
@@ -1248,7 +1278,7 @@ SECTIONS {
         '-I', str(fp_src / 'xm6_neupro'), '-I', str(fp_src / 'reid_engine'),
         '-I', str(fp_src / 'a1a'), '-I', str(fp_ui),
         '-I', str(aio_src), '-I', str(aio_inc), '-I', str(aio_m1),
-        '-I', str(REPO_ROOT / 'modules/hs-rate/include'),
+        *(a for mid, m in manifests.items() for i in m['include'] for a in ('-I', str(REPO_ROOT / 'modules' / mid / i))),
     ]
     # The optional NFP patch changes the video row order and event addresses.
     # Compile the tables from this build's Stage 0, never from another profile.
@@ -1274,14 +1304,14 @@ SECTIONS {
         sq_tables,
         fp_src / 'integration/z8_xm6_c2_probe.c',
         *([] if plan.get('bird_af_enabled') else [REPO_ROOT / 'modules/bird-af/stub/bird_af_stub.c']),
-        *([] if plan.get('hs_rate_enabled') else [REPO_ROOT / 'modules/hs-rate/stub/z8_hs_rate_stub.c']),
+        *zone_stubs,
     ]
     for src_p in ext_c_srcs:
-        o = obj / f'v71nf_ext_{src_p.name}.o'
+        o = obj / (f'zonestub_{src_p.name}.o' if src_p in zone_stubs else f'v71nf_ext_{src_p.name}.o')
         ext_objs.append(o)
         bird = ['-DZ8_BIRD_AF'] if src_p.name == 'ext_menu_ui.c' and plan.get('bird_af_enabled') else []          # the row of modules/bird-af
-        hs_rate_flag = ['-DZ8_HS_RATE'] if src_p.name in ('ext_menu_ui.c', 'ext_cfg.c') and plan.get('hs_rate_enabled') else []
-        cc_pool.add([live_clang, *ext_flags, *bird, *hs_rate_flag, '-c', str(src_p), '-o', str(o)], o)
+        zone_flags = zone_defines if src_p.name in ('ext_menu_ui.c', 'ext_cfg.c') else []
+        cc_pool.add([live_clang, *ext_flags, *bird, *zone_flags, '-c', str(src_p), '-o', str(o)], o)
     ext_asm_srcs = [sq_src_dir / 'sq_hooks.S']
     if plan.get('usb_diag_enabled'):
         ext_asm_srcs.insert(0, ptp_src_dir / 'z8_nf_ptp_trampoline.S')
@@ -1431,19 +1461,20 @@ SECTIONS {
             '-c', str(REPO_ROOT / 'modules/bird-af' / name), '-o', str(o),
         ], o)
 
-    hs_rate_inc = REPO_ROOT / 'modules/hs-rate/include'
-    hs_rate_objs: list[Path] = []
-    for name in HS_RATE_UNITS if plan.get('hs_rate_enabled') else ():
-        src_p = REPO_ROOT / 'modules/hs-rate' / name
-        o = obj / f'v71nf_hsrate_{src_p.name}.o'
-        hs_rate_objs.append(o)
-        if src_p.suffix == '.S':
-            cc_pool.add([live_clang, '--target=aarch64-none-elf', '-mcpu=cortex-a53', '-c', str(src_p), '-o', str(o)], o)
-        else:
-            cc_pool.add([
-                live_clang, '-Oz', '-mgeneral-regs-only', *aio_common,
-                '-I', str(hs_rate_inc), '-c', str(src_p), '-o', str(o),
-            ], o)
+    zone_objs: dict[str, list[Path]] = {}
+    for mid in zone_modules:
+        directory = REPO_ROOT / 'modules' / mid
+        zone_objs[mid] = [obj / unit_object(mid, unit) for unit in manifests[mid]['units']]
+        for unit, o in zip(manifests[mid]['units'], zone_objs[mid]):
+            command = compile_command(live_clang, directory, manifests[mid], unit, inc_dir, o)
+            cc_pool.add(command, o)
+            o.with_suffix('.ll').unlink(missing_ok=True)
+            if unit.endswith('.c'):
+                cc_pool.add(ir_command(command, o.with_suffix('.ll')), o.with_suffix('.ll'))
+    boot_objs = [obj / f'bootzone_{name}.o' for name in BOOT_ZONE_UNITS]
+    for name, o in zip(BOOT_ZONE_UNITS, boot_objs):
+        boot_dir = REPO_ROOT / 'core/runtime/boot_zone'
+        cc_pool.add(compile_command(live_clang, boot_dir, {'include': []}, name, inc_dir, o), o)
 
     fp_neon_common = [f for f in fp_common if f != '-moutline'] + ['-mno-outline']
     bodynp_objs: list[Path] = []
@@ -1535,7 +1566,7 @@ SECTIONS {
         '*filmsim_*.o *v71r7_b1_*.o *v71r7_b2_*.o *v71nf_ext_*.o '
         '*v71nf_fpf2_*.o *v71nf_reid_*.o *v71nf_uxgrid_*.o *v71nf_p0ux_*.o '
         '*v71nf_aicore_*.o *v71nf_aiext_*.o *v71nf_r10_*.o *v71nf_r10m_*.o '
-        '*v71nf_enrux_*.o *v71nf_fv_*.o *v71nf_c2hd_*.o *v71nf_bnp_*.o *v71nf_bird_*.o *v71nf_fc2z_*.o *v71nf_hsrate_*.o'
+        '*v71nf_enrux_*.o *v71nf_fv_*.o *v71nf_c2hd_*.o *v71nf_bnp_*.o *v71nf_bird_*.o *v71nf_fc2z_*.o *zone_*.o *zonestub_*.o *bootzone_*.o'
     )
     filmsim_inc_body = (filmsim_dir / 'filmsim_section.ld.inc').read_text(encoding='utf-8')
     filmsim_inc_body = filmsim_inc_body.replace(
@@ -1582,22 +1613,27 @@ SECTIONS {
   }
   ASSERT(. <= 0x40948000, "bird_af bank 0x4093E000..0x40948000 exhausted")
 """
-    hs_rate_section = ''
-    if plan.get('hs_rate_enabled'):
-        hs_banks = [b for b in plan['banks'] if b['owner'] == 'module:hs-rate' and b['name'] == 'hs_rate']
-        if len(hs_banks) != 1:
-            raise ValueError(f'Expected 1 hs_rate bank in plan, got {len(hs_banks)}')
-        hs_lo, hs_hi = int(hs_banks[0]['lo'], 16), int(hs_banks[0]['hi'], 16)
-        if any(stage0_bytes[hs_lo - BASE:hs_hi - BASE]):
-            raise ValueError(f'hs_rate bank {hs_lo:#x}..{hs_hi:#x} occupied before linking')
-        hs_rate_section = f"""
-  .hs_rate {hs_lo:#x} : {{
-    *v71nf_hsrate_*.o(.text*)
+    for lo, hi in (ZONE, TRIAL_ZONE, BOOT_ZONE, BOOT_MARK_FLASH):
+        if any(stage0_bytes[lo - BASE:hi - BASE]):
+            raise ValueError(f'{lo:#x}..{hi:#x} is reserved for automatic placement but not empty')
+    for owner, objects in (('core', boot_objs), *zone_objs.items()):
+        for o in objects:
+            if bad := check_sections(f'{owner} {o.name}', object_sections(o.read_bytes())):
+                raise ValueError('; '.join(bad))
+    for mid, objects in zone_objs.items():
+        for unit, o in zip(manifests[mid]['units'], objects):
+            if fixed := protected_addresses(unit_constants(o)):
+                raise ValueError(f'module:{mid}: {unit} uses the fixed addresses {", ".join(map(hex, fixed[:6]))} of the extension. '
+                                 'Use a symbol or a static variable')
+    zone_code, zone_state = linker_sections(zone_modules, plan['zone_start'])
+    zone_section = f"""
+  .boot_zone {BOOT_ZONE[0]:#x} : {{
+    *bootzone_*.o(.text*)
     . = ALIGN(16);
-    *v71nf_hsrate_*.o(.rodata*)
+    *bootzone_*.o(.rodata*)
   }}
-  ASSERT(. <= {hs_hi:#x}, "hs_rate bank {hs_lo:#x}..{hs_hi:#x} exhausted")
-"""
+  ASSERT(. <= {BOOT_ZONE[1]:#x}, "boot_zone is full")
+{zone_code}{zone_state}"""
 
     ld1_body = f"""
 ENTRY(live_ui_system_dispatch)
@@ -1617,7 +1653,7 @@ SECTIONS {{
   }}
   ASSERT(. <= 0x40195000, "core2_hd bank 0x4018E000..0x40195000 exhausted")
 {bird_af_section}
-{hs_rate_section}
+{zone_section}
   /* Series 41 + j10/k1..k5 dedicated placement in zero-collision reserve banks
    * (MUST follow .core2_hd 0x4018e000 so lowest VMA 0x4018e000 anchors ELF file offsets!) */
   .reserve_font_a 0x4094b000 : {{
@@ -1740,7 +1776,7 @@ SECTIONS {{
     *v71nf_c2hd_z8_m1_u384_arm64.c.o(.core2_hd_ext*)
     *v71nf_fc2z_z8_people_async_coord.c.o(.face_c2_zoom.text.z8_fhb1_publish_p0_body_telem)
     *v71nf_ext_ext_cfg.c.o(.text.ext_hsrate_cfg_* .text.ext_cfg_apply_hs_rate .text.ext_cfg_apply_faceprio .text.ext_cfg_apply_lut .text.ext_cfg_apply_live .text.ext_cfg_apply_filmsim .text.ext_cfg_apply_af_opt .text.ext_cfg_apply_sq_reset_all)
-    *v71nf_ext_z8_hs_rate_stub.c.o(.text*)
+    *zonestub_*.o(.text*)
     . = ALIGN(16);
     *v71nf_c2hd_z8_c2_hd.c.o(.rodata*)
   }}
@@ -2056,7 +2092,7 @@ SECTIONS {{
         live_objs + filmsim_objs + b1_objs + b2_objs + ext_objs
         + fpf2_objs + reid_p0_objs + aicore_objs + aiext_objs
         + r10_objs + r10m_objs + enrux_objs + fv_objs + core2_hd_objs
-        + bodynp_objs + face_c2_zoom_objs + uxgrid_objs + p0ux_objs + bird_objs + hs_rate_objs
+        + bodynp_objs + face_c2_zoom_objs + uxgrid_objs + p0ux_objs + bird_objs + boot_objs + [o for objects in zone_objs.values() for o in objects]
     )
     exports_s1 = {
         # Live v37 + compose + review + duplex shutter + hangfix ROM hooks
@@ -2121,25 +2157,24 @@ SECTIONS {{
         exports_s1.update({'z8_nf_ptp_lookup', 'z8_nf_ptp_session', 'z8_nf_ptp_operations'})
     if plan.get('bird_af_enabled'):
         exports_s1.update({'z8_bird_hits', 'z8_bird_window', 'z8_bird_lens'})
-    if plan.get('hs_rate_enabled'):
-        exports_s1.update({
-            'z8_hs_rate_c40_fraction', 'z8_hs_rate_c140_fraction', 'z8_hs_rate_post_limit_entry',
-            'z8_hs_rate_shutter_floor', 'z8_hs_rate_ae_denom_entry',
-            'z8_hs_rate_exp_lv_floor', 'z8_hs_rate_exp_hs_floor', 'z8_hs_rate_exp_lv_tv_entry',
-            'z8_hs_rate_exp_pa_clamp1', 'z8_hs_rate_exp_pa_clamp2', 'z8_hs_rate_exp_pa_floor_entry',
-            'z8_hs_rate_hw_apply', 'z8_hs_rate_engaged', 'z8_hs_rate_frame_engaged',
-            'z8_hs_rate_meta_engaged',
-        })
+    exports_s1.update(h['handler'] for m in zone_modules for h in manifests[m]['hooks'])
+    exports_s1.update(h[2] for h in BOOT_ZONE_HOOKS)
     defined_g = {
         r.split()[-1]
         for r in subprocess.check_output(['llvm-nm', '--defined-only', '-g', *map(str, all_s1_objs)], text=True).splitlines()
         if len(r.split()) >= 3
     }
     keep_s1 = [f'--undefined={s}' for s in sorted(exports_s1 & defined_g)]
-    subprocess.run([
+    linked = subprocess.run([
         'ld.lld', '--gc-sections', '--icf=safe', *keep_s1,
         '-T', str(ld1_path), '-Map', str(s1 / 'payload.map'), *map(str, all_s1_objs), '-o', str(elf1),
-    ], check=True)
+    ], stderr=subprocess.PIPE, text=True)
+    if linked.stderr:
+        print(linked.stderr, file=sys.stderr, end='')
+    if 'feature zone is full' in linked.stderr:
+        raise ValueError('The feature zone is full. At most: ' + ', '.join(
+            f'{m} {code} bytes of code, {state} bytes of state' for m, (code, state) in module_sizes(zone_objs).items()))
+    linked.check_returncode()
     undef = [l for l in subprocess.check_output(['llvm-nm', '-u', str(elf1)], text=True).splitlines() if l.strip()]
     assert not undef, f'Undefined symbols: {undef}'
 
@@ -2207,8 +2242,8 @@ SECTIONS {{
     }
     if plan.get('bird_af_enabled'):
         bounds.update({b['name']: (int(b['lo'], 16), int(b['hi'], 16)) for b in plan['banks'] if b['owner'] == 'module:bird-af'})
-    if plan.get('hs_rate_enabled'):
-        bounds.update({b['name']: (int(b['lo'], 16), int(b['hi'], 16)) for b in plan['banks'] if b['owner'] == 'module:hs-rate'})
+    bounds['boot_zone'] = BOOT_ZONE
+    bounds['feature_zone'] = next(z for z in (ZONE, TRIAL_ZONE) if z[0] <= plan['zone_start'] < z[1])
     symbols: dict[str, int] = {}
     regions: dict[str, list] = {k: [] for k in bounds}
     for name, h in zip(sec_names, hdrs):
@@ -2223,6 +2258,9 @@ SECTIONS {{
                     if sname:
                         symbols[sname] = value
         if not (flags & 2) or not size:
+            continue
+        if name == '.feature_state':
+            assert typ == 8, 'The state of the modules must not have initial values'
             continue
         assert not (flags & 1) and typ != 8, f'Writable alloc section forbidden: {name}'
         for rname, (lo, hi) in bounds.items():
@@ -2351,7 +2389,13 @@ SECTIONS {
     for o in [*all_s1_objs, *pb_objs]:
         src = cc_pool.sources.get(o) or script_built[o]
         object_owner[o] = source_owner(generated.get(src, src), REPO_ROOT)
+    depends = {mid: set(m.get('depends', ())) for mid, m in load_registry()['modules'].items()}
+    selected = {m: manifests[m] for m in zone_modules}
+    if bad := check_references({o: object_owner[o] for o in all_s1_objs}, selected, depends):
+        raise ValueError('; '.join(bad))
     placed = read_link_map((s1 / 'payload.map').read_text(encoding='utf-8'), object_owner)
+    if bad := check_targets(symbols, placed, selected):
+        raise ValueError('; '.join(bad))
     for lo, hi, owner in read_link_map((s1 / 'pb_payload.map').read_text(encoding='utf-8'), object_owner).items:
         placed.put(lo, hi, owner)
 
@@ -2414,11 +2458,12 @@ SECTIONS {
         ('z8_disp_lib', 0x401A0000, 0x401A3000),
         ('portrait_pb', 0x401FCD00, 0x401FCF40),
         ('cardslot_paths', CS_PATHS, CS_LIMIT),
-        ('cardslot',    0x401FE300, 0x401FEF00),
+        ('cardslot',    0x401FE300, 0x401FEB00),
         ('font_zh',     0x401FEF00, 0x401FFF80),
         *[(rname, lo, hi) for rname, (lo, hi) in bounds.items()],
     ]
     alias_audit = scan_physical_aliases_dual(bytes(s1_img), active_banks_for_alias)
+    alias_audit = drop_own_state_uses(alias_audit, placed, (symbols['z8_zone_state_lo'], symbols['z8_zone_state_hi']), BOOT_ZONE)
     assert alias_audit['total_hits'] == 0, (
         f"ROM physical-alias collision: lit={alias_audit['literal_hits'][:5]} "
         f"movz_movk={alias_audit['movz_movk_hits'][:5]}"
@@ -2506,29 +2551,13 @@ SECTIONS {
         (0x40FF033C, '327d8052', 'z8_cv_thresh_s1_trampoline', True),
         (0x40FF1194, '1f2d0094', 'z8_cv_thresh_s2_trampoline', True),
         *(BIRD_AF_HOOKS if plan.get('bird_af_enabled') else ()),
-        *(
-            (lambda hs_sites: [
-                (hs_sites.C40_FRACTION_VA, hs_sites.C40_FRACTION_STOCK.hex(), 'z8_hs_rate_c40_fraction', False),
-                (hs_sites.C140_FRACTION_VA, hs_sites.C140_FRACTION_STOCK.hex(), 'z8_hs_rate_c140_fraction', False),
-                (hs_sites.SHUTTER_FLOOR_VA, hs_sites.SHUTTER_FLOOR_STOCK.hex(), 'z8_hs_rate_shutter_floor', False),
-                (hs_sites.AE_DENOM_VA, hs_sites.AE_DENOM_STOCK.hex(), 'z8_hs_rate_ae_denom_entry', False),
-                (hs_sites.EXP_LV_FLOOR_VA, hs_sites.EXP_LV_FLOOR_STOCK.hex(), 'z8_hs_rate_exp_lv_floor', False),
-                (hs_sites.EXP_HS_FLOOR_VA, hs_sites.EXP_HS_FLOOR_STOCK.hex(), 'z8_hs_rate_exp_hs_floor', False),
-                (hs_sites.EXP_LV_TV_VA, hs_sites.EXP_LV_TV_STOCK.hex(), 'z8_hs_rate_exp_lv_tv_entry', False),
-                (hs_sites.EXP_PA_CLAMP1_VA, hs_sites.EXP_PA_CLAMP1_STOCK.hex(), 'z8_hs_rate_exp_pa_clamp1', False),
-                (hs_sites.EXP_PA_CLAMP2_VA, hs_sites.EXP_PA_CLAMP2_STOCK.hex(), 'z8_hs_rate_exp_pa_clamp2', False),
-                (hs_sites.EXP_PA_FLOOR_VA, hs_sites.EXP_PA_FLOOR_STOCK.hex(), 'z8_hs_rate_exp_pa_floor_entry', False),
-                *[
-                    (va, struct.pack('<I', word).hex(), 'z8_hs_rate_post_limit_entry', True)
-                    for va, word in hs_sites.POST_LIMIT_CALLS
-                ],
-            ])(load_mod('z8ext_hs_rate_sites', REPO_ROOT / 'modules/hs-rate/stock_sites.py'))
-            if plan.get('hs_rate_enabled') else []
-        ),
+        *BOOT_ZONE_HOOKS,
+        *((int(h['va'], 16), h['stock'], h['handler'], h['kind'] == 'BL') for m in zone_modules for h in manifests[m]['hooks']),
     ]:
         installed.append(Hook(at, sname, symbols[sname], 'BL' if is_call else 'B'))
         if sname != 'live_writer_wrap':
-            assert s1_img[at - BASE:at - BASE + 4].hex() == exp_hex, (hex(at), sname)
+            # exp_hex holds every instruction that the handler replaces.
+            assert s1_img[at - BASE:at - BASE + len(exp_hex) // 2].hex() == exp_hex, (hex(at), sname)
         s1_img[at - BASE:at - BASE + 4] = enc_branch(at, symbols[sname], link=is_call)
 
     evf_ptr_at = s0_syms['fx_native_display_profile'] + 0x100
@@ -2681,8 +2710,14 @@ SECTIONS {
     if any(main_bytes[guard_lo - BASE:guard_hi - BASE]):
         raise ValueError('NFP Log recording workspace must be zero in final MAIN')
     _verify_bird_layout(bounds, s1_img, main_bytes)
-    if 'hs_rate' in bounds and main_bytes[bounds['hs_rate'][0] - BASE:bounds['hs_rate'][1] - BASE] != s1_img[bounds['hs_rate'][0] - BASE:bounds['hs_rate'][1] - BASE]:
-        raise ValueError('hs_rate bank modified after linking')
+    for name in ('boot_zone', 'feature_zone'):
+        lo, hi = bounds[name]
+        if main_bytes[lo - BASE:hi - BASE] != s1_img[lo - BASE:hi - BASE]:
+            raise ValueError(f'{name} modified after linking')
+    for lo, hi in (BOOT_MARK_FLASH, (symbols['z8_zone_state_lo'] - RW_VIEW, symbols['z8_zone_state_hi'] - RW_VIEW)):
+        if any(main_bytes[lo - BASE:hi - BASE]):
+            raise ValueError(f'{lo:#x}..{hi:#x} is behind writable memory and must be zero')
+    (out / 'zone.json').write_text(json.dumps(zone_report(zone_modules, symbols, placed, manifests), indent=2) + '\n', encoding='utf-8')
     gen_sq.verify_video_parent(main_bytes, stage0_bytes, plan['compat_nfp_enabled'])
     core2_meta = core2.verify(main_bytes, plan['xm6_dsp_enabled'])
     start = CS_PATHS - BASE

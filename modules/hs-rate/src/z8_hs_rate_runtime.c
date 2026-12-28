@@ -9,9 +9,6 @@
 #include <stdint.h>
 
 #include "z8_hs_rate_abi.h"
-#ifndef V71R7_HOST_TEST
-#include "z8_nf_shared.h"
-#endif
 
 /* Stock words of C 3.11. */
 #define Z8_HS_RATE_PHOTO_VA       UINT64_C(0xA03D74254)   /* 1 in photo mode */
@@ -78,9 +75,11 @@ static int in_dram_range(uint64_t va, uint64_t offset, uint64_t size)
     return va >= lo && va < hi && offset <= hi - va && size <= (hi - va) - offset;
 }
 #else
+static Z8HsRateState g_state;   /* zero after every start */
+
 volatile Z8HsRateState *z8_hs_rate_state(void)
 {
-    return (volatile Z8HsRateState *)(uintptr_t)Z8_NF_HS_RATE_STATE_VA;
+    return &g_state;
 }
 
 static Z8HsRateInputs z8_hs_rate_inputs(void)

@@ -2,10 +2,11 @@
 /*
  * hs-rate: optional C30 40 fps and C120 140 fps high-speed burst rates.
  *
- * The state block is one 128-byte record at a fixed DRAM address. The menu
- * side writes the settings half atomically; the hooks, which run in stock
- * threads, count with saturating adds. The layout is an ABI: the USB probe
- * reads these offsets on the camera.
+ * The state block is one 128-byte record. The menu side writes the settings
+ * half atomically; the hooks, which run in stock threads, count with
+ * saturating adds. The layout is an ABI: the USB probe reads these offsets on
+ * the camera. The linker chooses the address. zone.json of the build has it
+ * (state of hs-rate), and z8_hs_rate_state() returns it.
  *
  * The functions of z8_hs_rate.c are pure: they read no stock address. The
  * caller passes the stock inputs in, so they also run in the host tests.

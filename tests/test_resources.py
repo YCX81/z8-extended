@@ -103,7 +103,7 @@ class RegistryTests(unittest.TestCase):
     def test_request_bit_used_twice(self):
         res = copy.deepcopy(self.resources)
         bits = res['flags']['save_dirty_mask']['bits']
-        bits += [{'bit': 20, 'name': n, 'owner': 'core'} for n in ('Z8_NF_SAVE_HSRATE', 'Z8_NF_SAVE_VDC')]
+        bits.append({'bit': 20, 'name': 'Z8_NF_SAVE_VDC', 'owner': 'core'})
         self.assertEqual(audit_flags(res), ['save_dirty_mask: bit 20 is used by Z8_NF_SAVE_HSRATE and Z8_NF_SAVE_VDC'])
 
     def test_hook_on_displaced_instruction(self):

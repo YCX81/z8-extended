@@ -10,7 +10,7 @@
 
 如果你的改动涉及以下任意一项，建议先提 **GitHub Issue** 或 **Draft PR** 沟通确认，避免撞上正在开发或保留的区域：
 
-- 新增或调整任意 **ROM Bank** 区间
+- 新增或调整任意 **ROM Bank** 区间（放在功能区的模块不需要 Bank，见第 2 节）
 - 新增或挂载任意 **ROM Hook 位点**
 - 新增固定 **DRAM 共享区 / 跨核邮箱 / NVM** 地址
 - 新增或占用原生 **菜单页、菜单行或自定义按键（`f2` / `g1` / `g2`）**
@@ -23,6 +23,7 @@
 
 - **原生纯源码模块（`modules/<name>/`）**
   - 适用于纯源码（C/ASM）编写的功能模块，直接由 `core/pipeline/builder.py` 编入固件。
+  - 新模块请放进**功能区**：在 `modules/<name>/module.json` 中写明源码、对外函数和 Hook，代码与状态的位置由构建自动安排，不需要自己选择或预留地址。可参考 `modules/hs-rate/`，规则见 [docs/architecture.md](docs/architecture.md)。
   - 若为可选模块，请提供零开销空桩（参考 `modules/lut-3d/stub/` 与 `modules/usb-diag/stub/`），并在 `modules/registry.json` 中登记。
 - **外部第三方兼容适配（`compat/<name>/`）**
   - 对接外部固件补丁或独立开源项目时，请遵循 `compat/nfp/` 的 **非 Fork 外部动态重定位器** 模式（例如 `--with-<name> /path/to/upstream`）。
@@ -39,7 +40,8 @@
      - **`0x40A06000..0x40A10000`** 为永久退役清零禁区（与 `movie_hook.c` 可写工作区 `0xA10006000` 物理别名重合）。
      - **`0x40B0E000..0x40B10000`** 为 NFP Log 录制工作区 100% 清零保护区。
    - 每个 Hook、被修改的原厂字节、固定 DRAM 块和请求位都要登记唯一归属：
-     - `modules/resources.json` 登记 Hook、共享修改点、DRAM 块和请求位，手工编辑。两方都会修改的位置必须写明 `shared_with` 和 `why`。模块用到别人 DRAM 块的地址时（包括通过宏），必须列入该块的 `used_by`。
+     - `modules/<name>/module.json` 登记功能区模块自己的 Hook，不要在 `resources.json` 中重复登记。
+     - `modules/resources.json` 登记其余 Hook、共享修改点、DRAM 块和请求位，手工编辑。两方都会修改的位置必须写明 `shared_with` 和 `why`。模块用到别人 DRAM 块的地址时（包括通过宏），必须列入该块的 `used_by`。
      - `modules/patch_sites.json` 登记其余被修改的原厂字节，不要手工编辑。
      - `verify.py --audit-source` 会拒绝重叠，以及未登记的地址和请求位。构建会拒绝任何归属方没有登记的字节改动。
      - 构建因此停止后，先核对 `<output-dir>/ownership.json`，再运行 `python3 -B -m core.pipeline.resources <output-dir>/ownership.json`。它会补上修改的字节，并打印可直接粘贴的 Hook 条目。

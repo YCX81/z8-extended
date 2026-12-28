@@ -6,6 +6,8 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from core.pipeline.zone import ZONE, load_manifests, zone_limits
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REGISTRY_PATH = REPO_ROOT / 'modules/registry.json'
 NFP_MANIFEST_PATH = REPO_ROOT / 'compat/nfp/manifest.json'
@@ -140,6 +142,7 @@ def build_plan(
     with_spaf: bool = False,
     no_xm6: bool = False,
     skip_fontzh: bool = False,
+    zone_start: int | None = None,
 ) -> dict:
     """Produce a deterministic, overlap-checked build plan dictionary."""
     registry = load_registry()
@@ -153,7 +156,8 @@ def build_plan(
     disabled = [m for m in registry['modules'] if m not in enabled]
     lut_3d_enabled = 'lut-3d' in enabled
     bird_af_enabled = 'bird-af' in enabled
-    hs_rate_enabled = 'hs-rate' in enabled
+    start, _ = zone_limits(ZONE[0] if zone_start is None else zone_start)
+    automatic = load_manifests(REPO_ROOT)
     spans = collect_banks(registry, enabled, include_nfp=with_nfp, include_spaf=with_spaf)
     overlaps = audit_bank_overlaps(spans)
     if overlaps:
@@ -178,7 +182,9 @@ def build_plan(
         'lut_3d_enabled': lut_3d_enabled,
         'usb_diag_enabled': 'usb-diag' in enabled,
         'bird_af_enabled': bird_af_enabled,
-        'hs_rate_enabled': hs_rate_enabled,
+        # Modules that the linker places, and where it starts.
+        'zone_modules': [m for m in enabled if m in automatic],
+        'zone_start': start,
         'compat_nfp_enabled': with_nfp,
         'compat_spaf_enabled': with_spaf,
         'xm6_dsp_enabled': not no_xm6,
