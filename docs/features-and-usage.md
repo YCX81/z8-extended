@@ -115,7 +115,7 @@ On boot, the firmware waits up to `3.0 s` for inserted cards to mount:
 | :---: | :---: | :---: | :---: |
 | ![Setup Menu Row 0](images/v717r25-setup-menu-en.png) | ![Z8 Extensions Root](images/v717r25-ext-root-en.png) | ![Safe Bypass No Card](images/c471-safe-bypass-nocard-en.png) | ![Safe Bypass SAFE.FLAG](images/v717r25-safe-bypass-flag-en.png) |
 
-*(Note: `C 4.71` expands the `Z8 Extensions` root menu from the baseline 8 rows shown above to **10 rows**, adding Row 6 `Face Priority & Reg` and Row 7 `AF Strategy` right above `Diagnostics & Reset`.)*
+*(Note: `C 4.71` expands the `Z8 Extensions` root menu from the baseline 8 rows shown above to **11 rows** when optional `video-dual-card` is enabled, adding Row 6 `Face Priority & Reg`, Row 7 `AF Strategy`, and Row 8 `Video Dual-Card` above `Diagnostics & Reset`.)*
 
 ### 3.1 Entry Point (Setup Menu Page `0x297`, Row 0)
 
@@ -453,6 +453,14 @@ Expands Photo & Video Custom Picture Controls from 9 stock slots (`C-1..C-9`) up
 
 - **Location**: **`Z8 Extensions` Root Row 4 (`Portrait Video: Off / On`)**. Default: **`On`** (disabled automatically in Safe Bypass / No Card).
 - **Behavior**: Pressing `OK` toggles persistent 9:16 portrait video recording immediately (`tkhd` rotation matrix + `NCTG 0x0018` upright metadata, native 90° vertical OSD & histogram alignment, upright in-camera playback & thumbnails, NFP-aware playback aspect fix) and persists across reboots in `FWEXT/PORT0.CFG` / `PORT1.CFG` (8.3 FAT32-safe, with automatic boot-time migration from legacy `PORTRAIT0.CFG` / `PORTRAIT1.CFG` on exFAT).
+
+### 11.1 Video Dual-Card Recording (Optional `modules/video-dual-card`)
+
+- **Location**: **`Z8 Extensions` Root Row 8 (`Video Dual-Card`)**, persisted across reboots in `FWEXT/FXVDC0.CFG` / `FXVDC1.CFG` (omitted when built with `--disable video-dual-card`).
+- **Always-Editable Settings** (matched automatically to the active video format at record start; primary vs secondary slot follows the stock Video Recording Menu `Destination`):
+  - **`RAW Proxy`** (N-RAW / ProRes RAW HQ): `Primary Only` (stock default), `Secondary Only`, `Dual-Card`, or `Off` (omits proxy allocation cleanly). Primary RAW always records to the primary slot only.
+  - **`Standard Video`** (H.264 / H.265 / ProRes 422 HQ): `Primary Only` (stock default) or `Dual-Card` (simultaneous single-segment recording to both slots).
+- **Safety Guarantees**: Pre-checks secondary card readiness, free space via stock remaining-time calculation, and folder/file limits before recording starts; falls back gracefully to single-card recording when only one card is inserted; aborts via stock error handling if either card fails mid-recording while preserving valid `moov` closure on the healthy card; automatically triggers a normal stop before 4 GiB when either active card is `<= 32 GB` FAT32.
 
 ---
 
