@@ -1,0 +1,47 @@
+{
+  "schema": "z8-extended.module/v1",
+  "id": "lut-dial",
+  "units": ["src/catalog.c", "src/dial.c", "src/imenu.c", "src/pages.c", "src/hooks.S"],
+  "include": [],
+  "exports": [],
+  "config": {
+    "magic": "ZLD1",
+    "apply": "lut_dial_apply",
+    "values": [
+      {"key": "tiles_a_1_to_6", "max": 63}, {"key": "tiles_a_7_to_12", "max": 63},
+      {"key": "tiles_b_1_to_6", "max": 63}, {"key": "tiles_b_7_to_12", "max": 63},
+      {"key": "tiles_c_1_to_6", "max": 63}, {"key": "tiles_c_7_to_12", "max": 63},
+      {"key": "tiles_d_1_to_6", "max": 63}, {"key": "tiles_d_7_to_12", "max": 63}
+    ]
+  },
+  "events": {"start": "lut_dial_start", "tick": "lut_dial_tick"},
+  "texts": {
+    "lut_dial_text_name": {"en": "Set Picture Control/LUT", "sc": "设定优化校准/LUT", "tc": "設定 Picture Control/LUT", "ja": "ピクチャーコントロール/LUT"},
+    "lut_dial_text_help": {
+      "en": "Hold and turn the main dial for Picture Control. Use the sub-dial for LUT or Creative Picture Control effect level.",
+      "sc": "按住此按钮，转动主拨轮选择优化校准，转动副拨轮选择 LUT。使用创意优化校准时，副拨轮调节效果级别。",
+      "tc": "按住此按鍵，主指令撥盤選擇 Picture Control，副指令撥盤選擇 LUT 或調整創意 Picture Control 的效果等級。",
+      "ja": "ボタンを押しながらメインでピクチャーコントロール、サブで LUT またはクリエイティブの効果レベルを選びます。"
+    }
+  },
+  "icons": {"lut_dial_icon_lut": "icons.py", "lut_dial_icon_both": "icons.py"},
+  "hooks": [
+    {"va": "0x4043CDD8", "stock": "aca10194", "kind": "BL", "handler": "lut_dial_install", "why": "Picture Control dial opens: bl 0x404A5488, which the handler calls"},
+    {"va": "0x4043FE50", "stock": "f2010094", "kind": "BL", "handler": "lut_dial_title", "why": "Name below the dial: bl 0x40440618, which the handler calls"},
+    {"va": "0x4043FDB8", "stock": "dd050094", "kind": "BL", "handler": "lut_dial_labels", "why": "Names of the dial: bl 0x4044152C, which the handler calls"},
+    {"va": "0x40D4A6BC", "stock": "a8230094", "kind": "BL", "handler": "lut_dial_step_entry", "why": "Front dial: bl 0x40D5355C, a jump to 0x410AB048, which the handler calls"},
+    {"va": "0x42AEB438", "stock": "2467444000000000", "kind": "PTR64", "handler": "lut_dial_change", "why": "Table entry of 0x40446724, which the handler calls"},
+    {"va": "0x403DB694", "stock": "1f180071", "kind": "B", "handler": "lut_dial_page", "before": "ext_menu_page_lookup", "why": "Exchanges the tables of four pages before their lookup"},
+    {"va": "0x4032E130", "stock": "098995d2", "kind": "B", "handler": "lut_dial_text", "before": "live_ui_menu_text", "why": "Own texts. Any other goes on to the next handler"},
+    {"va": "0x4032DC80", "stock": "6b000054", "kind": "B", "handler": "lut_dial_picture_entry", "before": "sq_bmp_desc_entry", "why": "Own pictures. Any other goes on to the next handler"},
+    {"va": "0x4032DD60", "stock": "290140f9", "kind": "B", "handler": "lut_dial_picture_data_entry", "before": "sq_bmp_ptr_entry", "why": "Own pictures. Any other goes on to the next handler"},
+    {"va": "0x41020F80", "stock": "ab220029", "kind": "B", "handler": "lut_dial_key_entry", "before": "sq_key_hook_entry", "why": "OK and the dials on the LUT tile of the photo i-menu. S&Q uses only the video one"},
+    {"va": "0x404D8CD4", "stock": "09250839", "kind": "B", "handler": "lut_dial_enable_entry", "before": "sq_imenu_enable_entry", "why": "Photo i-menu tile. S&Q changes only the video one"},
+    {"va": "0x404CC4C8", "stock": "55d94029", "kind": "B", "handler": "lut_dial_icon_entry", "before": "sq_imenu_tile0_entry", "why": "Photo i-menu tile. S&Q changes only the video one"},
+    {"va": "0x404D3128", "stock": "150940b9", "kind": "B", "handler": "lut_dial_banner_entry", "before": "sq_imenu_banner_entry", "why": "Photo i-menu tile. S&Q changes only the video one"},
+    {"va": "0x4048B2BC", "stock": "ffc300d1", "kind": "B", "handler": "lut_dial_activate_entry", "before": "sq_imenu_activate_entry", "why": "Photo i-menu tile. S&Q changes only the video one"},
+    {"va": "0x4048BCE0", "stock": "e90340b9", "kind": "B", "handler": "lut_dial_release_entry", "before": "sq_imenu_release_entry", "why": "Photo i-menu tile. S&Q changes only the video one"},
+    {"va": "0x40523ED8", "stock": "61620091", "kind": "B", "handler": "lut_dial_grid_title_entry", "before": "sq_g1_banner_text_entry", "why": "Page f1. S&Q changes only g1"},
+    {"va": "0x405352FC", "stock": "e103162a", "kind": "B", "handler": "lut_dial_key_title_entry", "before": "fp_f2_focus_text_entry", "why": "Name of Picture Control on page f2. face-priority changes other names after it"}
+  ]
+}

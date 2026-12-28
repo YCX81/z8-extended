@@ -87,6 +87,11 @@ def resolve_selection(
             for dep in all_modules[mod].get('depends', []):
                 if dep == 'core':
                     continue
+                if dep in (disable or []) and mod not in (enable or []) and all_modules[mod].get('optional', False):
+                    # --disable of a module also leaves out the optional ones of the profile that need it.
+                    selected.discard(mod)
+                    changed = True
+                    break
                 if dep not in selected:
                     raise ValueError(f'Enabled module {mod!r} requires disabled module {dep!r}')
 
