@@ -8,6 +8,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "z8_features.h"
 #include "z8_hs_rate_abi.h"
 
 /* Stock words of C 3.11. */
@@ -393,4 +394,51 @@ void z8_hs_rate_hw_apply(uint32_t c30_rate, uint32_t c120_rate)
     __atomic_thread_fence(__ATOMIC_RELEASE);
     /* 3. Publish. The magic comes last. */
     __atomic_store_n(&st->magic, Z8_HS_RATE_MAGIC, __ATOMIC_RELEASE);
+}
+
+/* ---- settings and menu, core/include/z8_features.h ---- */
+
+void z8_hs_rate_apply(const uint8_t *values)
+{
+    z8_hs_rate_hw_apply(values[0], values[1]);
+}
+
+static uint32_t put_text(char *out, uint32_t at, const char *text)
+{
+    while (*text && at < Z8_FEATURE_TEXT - 1u)
+        out[at++] = *text++;
+    out[at] = 0;
+    return at;
+}
+
+static uint32_t put_number(char *out, uint32_t at, uint32_t value)
+{
+    char digits[11];
+    uint32_t n = sizeof(digits) - 1u;
+
+    digits[n] = 0;
+    do {
+        digits[--n] = (char)('0' + value % 10u);
+        value /= 10u;
+    } while (value);
+    return put_text(out, at, &digits[n]);
+}
+
+void z8_hs_rate_show_speeds(const uint8_t *values, char out[Z8_FEATURE_TEXT])
+{
+    put_text(out, put_text(out, 0, values[0] ? "40/" : "30/"), values[1] ? "140 fps" : "120 fps");
+}
+
+/* Overrides of C30 and C120 since the start, then the queries that the checks refused. */
+void z8_hs_rate_show_status(const uint8_t *values, char out[Z8_FEATURE_TEXT])
+{
+    const volatile Z8HsRateState *st = z8_hs_rate_state();
+    int on = st->magic == Z8_HS_RATE_MAGIC && st->version == Z8_HS_RATE_VERSION;
+    uint32_t at;
+
+    (void)values;
+    at = put_number(out, 0, on ? st->c40_overrides : 0u);
+    at = put_number(out, put_text(out, at, "/"), on ? st->c140_overrides : 0u);
+    at = put_number(out, put_text(out, at, " BLK "), on ? st->c40_gate_misses : 0u);
+    put_number(out, put_text(out, at, "/"), on ? st->c140_gate_misses : 0u);
 }

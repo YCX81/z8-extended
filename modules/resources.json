@@ -99,8 +99,7 @@
       {"bit": 16, "name": "Z8_NF_ACT_RELOAD_FACE", "owner": "module:face-priority"},
       {"bit": 17, "name": "Z8_NF_ACT_FACE_START", "owner": "module:face-priority"},
       {"bit": 18, "name": "Z8_NF_SAVE_FACEVAULT", "owner": "module:face-priority"},
-      {"bit": 19, "name": "Z8_NF_ACT_C64_SEL_FLUSH", "owner": "module:c64-slots"},
-      {"bit": 20, "name": "Z8_NF_SAVE_HSRATE", "owner": "module:hs-rate"}
+      {"bit": 19, "name": "Z8_NF_ACT_C64_SEL_FLUSH", "owner": "module:c64-slots"}
     ]},
     "enabled_mask": {"prefixes": ["Z8_NF_MOD_"], "groups": ["Z8_NF_MOD_ALL"], "bits": [
       {"bit": 0, "name": "Z8_NF_MOD_LIVEPHOTO", "owner": "module:live-photo"},
@@ -185,7 +184,7 @@
     {"va": "0x40D212A4", "owner": "module:sq-video", "handler": "sq_muxer_b_fps_entry"},
     {"va": "0x40D2653C", "owner": "module:filmsim-hdf", "handler": "z8_np_mn_inject_stub"},
     {"va": "0x40D51974", "owner": "module:sq-video", "handler": "z8_enroll_s2_hook_entry"},
-    {"va": "0x40D60EC8", "owner": "module:live-photo", "handler": "live_ui_system_dispatch"},
+    {"va": "0x40D60EC8", "owner": "core", "handler": "z8_system_dispatch"},
     {"va": "0x40D60ECC", "owner": "core", "handler": "pb_system_entry"},
     {"va": "0x40D67328", "owner": "core", "handler": "v71r7_power_sync_hook"},
     {"va": "0x40D67340", "owner": "core", "handler": "v71r7_power_sync_hook"},

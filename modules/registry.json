@@ -149,11 +149,50 @@
       "license": "GPL-3.0-only",
       "optional": true,
       "default_enabled": true,
-      "stub_source": "modules/hs-rate/stub/z8_hs_rate_stub.c",
       "depends": ["core"],
       "requires_compat": ["nfp"],
       "banks": [],
-      "summary": "Optional C30 at 40 fps and C120 at 140 fps (with 1/160 s slowest shutter floor), switched independently in Z8 Extensions and off by default. The output goes through the RAW pre-capture pipeline of NikonFirmwarePatch v0.5.2, so the module exists only in a build with the NFP adapter (requires_compat); every other build links its zero-overhead stub and keeps the stock rates."
+      "summary": "Optional C30 at 40 fps and C120 at 140 fps (with 1/160 s slowest shutter floor), switched independently in Z8 Extensions and off by default. The output goes through the RAW pre-capture pipeline of NikonFirmwarePatch v0.5.2, so the module exists only in a build with the NFP adapter (requires_compat); every other build keeps the stock rates."
+    },
+    "burst-precapture": {
+      "name": "CL / CH RAW Pre-Capture (Endless Half-Press, Default OFF)",
+      "path": "modules/burst-precapture",
+      "license": "GPL-3.0-only",
+      "optional": true,
+      "default_enabled": false,
+      "depends": ["core", "live-photo"],
+      "banks": [],
+      "summary": "RAW pre-capture in CL and CH at every speed, switched by the d3 setting (0.3 / 0.5 / 1 s, 0.5 s at most at 20 frames per second); with d3 off CL and CH are stock. Photos of a half-press wait in front of the image processing and leave through the stock abort path unless a full press covers them, so the half-press has no time limit. Opt in via --enable burst-precapture."
+    },
+    "video-dual-card": {
+      "name": "Dual-Card Video Recording (Synchronous DCF Mirror & RAW Proxy Routing)",
+      "path": "modules/video-dual-card",
+      "license": "GPL-3.0-only",
+      "optional": true,
+      "default_enabled": true,
+      "depends": ["core"],
+      "banks": [],
+      "summary": "Records movies on both cards through the stock registration of files on two slots (0x40866800) and the movie file functions (0x40728294): RAW proxies on the primary card, the secondary card, both or none, and H.264 / H.265 / ProRes 422 on one or both cards. A FAT32 card stops cleanly before 4 GiB. Both settings are stock by default."
+    },
+    "dx-fx": {
+      "name": "FX Image Area with DX Lenses",
+      "path": "modules/dx-fx",
+      "license": "GPL-3.0-only",
+      "optional": true,
+      "default_enabled": true,
+      "depends": ["core"],
+      "banks": [],
+      "summary": "Menu switch that keeps the chosen image area and movie frame size when a DX lens is attached. While it is off, the nine entries replay the stock instructions."
+    },
+    "dx-fx-sim": {
+      "name": "DX-Lens Simulation for Verification Builds (Default OFF, Not Distributed)",
+      "path": "modules/dx-fx-sim",
+      "license": "GPL-3.0-only",
+      "optional": true,
+      "default_enabled": false,
+      "depends": ["core", "dx-fx"],
+      "banks": [],
+      "summary": "Verification builds only: the stock property lookup 0x4101553C answers property 0x4002D0C with the value of a menu row (1, 2 or 3), so dx-fx can be tested without a DX lens. Off by default and in every profile; opt in via --enable dx-fx-sim."
     },
     "ai-af": {
       "name": "AI AF Policy v2, Hook B1, CVT1 Thresholds, FaceNP v3 & M1 U384",
@@ -239,15 +278,15 @@
   "profiles": {
     "full": {
       "description": "All native z8-extended photography modules (Live Photo + FilmSim/HDF + 3D LUT + C64 + Portrait + Native S&Q + Bird AF + AI AF Policy/B1/CVT1/FaceNP + VIP Face Priority Re-ID; zero USB diagnostic hooks by default — opt in via --enable usb-diag)",
-      "modules": ["live-photo", "filmsim-hdf", "lut-3d", "c64-slots", "portrait-video", "sq-video", "bird-af", "ai-af", "face-priority", "hs-rate"]
+      "modules": ["live-photo", "filmsim-hdf", "lut-3d", "c64-slots", "portrait-video", "sq-video", "dx-fx", "video-dual-card", "bird-af", "ai-af", "face-priority", "hs-rate"]
     },
     "core-no-lut": {
       "description": "High-framerate 60 fps profile without 3D LUT (keeps Live Photo + FilmSim/3-Style HDF + Zf Grain + C64 + Portrait + Native S&Q + Bird AF + AI AF + VIP Face Priority; links zero-overhead LUT & USB diag stubs and frees 128 KiB ROM)",
-      "modules": ["live-photo", "filmsim-hdf", "c64-slots", "portrait-video", "sq-video", "bird-af", "ai-af", "face-priority", "hs-rate"]
+      "modules": ["live-photo", "filmsim-hdf", "c64-slots", "portrait-video", "sq-video", "dx-fx", "video-dual-card", "bird-af", "ai-af", "face-priority", "hs-rate"]
     },
     "bird-only": {
       "description": "Focused 60 fps Bird AF profile (enables bird-af + required shared EL1 runtime deps while disabling optional lut-3d and usb-diag; links zero-overhead LUT & USB diag stubs. Phase 1 retains shared face-priority/ai-af runtime hooks for l0_tap & AF telemetry; Phase 2 lifts those 4 shared hooks into core/ai-af to allow --disable face-priority)",
-      "modules": ["live-photo", "filmsim-hdf", "c64-slots", "portrait-video", "sq-video", "bird-af", "ai-af", "face-priority", "hs-rate"]
+      "modules": ["live-photo", "filmsim-hdf", "c64-slots", "portrait-video", "sq-video", "dx-fx", "bird-af", "ai-af", "face-priority", "hs-rate"]
     }
   }
 }

@@ -1,10 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Shared EL1 DRAM state ABI for Nikon Z8 C3.11 Video Dual-Card Recording
  * (modules/video-dual-card/).
- *
- * Lives strictly inside boot-cleared DRAM tail 0xA1171D400..0xA1171D5FF (512 B),
- * strictly disjoint from Z8C2VideoState (0xA1171D340..0xA1171D37F) and
- * Z8CvThreshState (0xA1171D800..0xA1171DBFF).
+ * The linker chooses the address of the state. zone.json of the build has it.
  */
 #ifndef Z8_VIDEO_DUAL_H
 #define Z8_VIDEO_DUAL_H
@@ -12,9 +9,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "z8_nf_shared.h"
-
-#define Z8_VIDEO_DUAL_STATE_VA    UINT64_C(0xA1171D400)
 #define Z8_VDC_STATE_MAX_BYTES    512u
 #define Z8_VDC_MAGIC              UINT32_C(0x31434456) /* 'VDC1' */
 #define Z8_VDC_VERSION            1u
@@ -32,9 +26,6 @@
 #define Z8_VDC_PROXY_CHUNK_BYTES  UINT32_C(262144)     /* 256 KiB */
 #define Z8_VDC_CARD_ABSENT        1u
 #define Z8_VDC_CARD_READY         5u
-
-_Static_assert(Z8_VIDEO_DUAL_STATE_VA == Z8_NF_VIDEO_DUAL_STATE_VA,
-               "Z8_VIDEO_DUAL_STATE_VA must match z8_nf_shared.h");
 
 enum Z8VdcRawProxyMode {
     Z8_VDC_PROXY_PRIMARY   = 0,
@@ -116,7 +107,7 @@ typedef struct {
     uint64_t  sec_4gb_limit;      /* active FAT32 4 GiB stop threshold for target stream */
 } Z8VdcSessionState;
 
-/* Shared DRAM block at Z8_VIDEO_DUAL_STATE_VA (0xA1171D400, 512 B budget) */
+/* The state of the module */
 typedef struct {
     /* Header and persisted config mirror (preserved across sessions) */
     uint32_t          magic;          /* +0x00: Z8_VDC_MAGIC ('VDC1') */
@@ -146,9 +137,10 @@ static inline Z8VideoDualState *z8_vdc_state(void) {
     return &z8_vdc_host_state;
 }
 #else
-static inline Z8VideoDualState *z8_vdc_state(void) {
-    return (Z8VideoDualState *)(uintptr_t)Z8_VIDEO_DUAL_STATE_VA;
-}
+Z8VideoDualState *z8_vdc_state(void);
 #endif
+
+/* Settings: { enum Z8VdcRawProxyMode, enum Z8VdcStdMode } */
+void z8_vdc_apply(const uint8_t *values);
 
 #endif /* Z8_VIDEO_DUAL_H */

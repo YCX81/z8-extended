@@ -2,7 +2,6 @@
  * Dual-Card DCF Lifecycle and MovieFileOps Mirror Engine for Nikon Z8 C3.11.
  *
  * Freestanding C11 scalar only:
- *   - Zero writable globals (.data/.bss).
  *   - Zero FP/NEON instructions (-mgeneral-regs-only safe).
  *   - Zero libc calls (explicit field resets).
  */
@@ -11,20 +10,27 @@
 #define VDC_DCF_TYPE_PROXY_MP4 UINT32_C(7)
 #define VDC_4GB_FLAG_SEC       (1u << 0) /* Target/Secondary stream limited by FAT32 */
 
+/* Zero after every start: both settings stock, no session. */
 #ifndef V71R7_HOST_TEST
-#define VDC_TEXT   __attribute__((section(".video_dual")))
-#define VDC_RODATA __attribute__((section(".video_dual.rodata")))
-#else
-#define VDC_TEXT
-#define VDC_RODATA
+static Z8VideoDualState g_state;
+
+Z8VideoDualState *z8_vdc_state(void) {
+    return &g_state;
+}
 #endif
 
-VDC_TEXT static int vdc_dcf_ok(int rc) {
+void z8_vdc_apply(const uint8_t *values) {
+    Z8VideoDualState *st = z8_vdc_state();
+    __atomic_store_n(&st->raw_proxy_mode, (uint32_t)values[0], __ATOMIC_RELEASE);
+    __atomic_store_n(&st->std_video_mode, (uint32_t)values[1], __ATOMIC_RELEASE);
+}
+
+static int vdc_dcf_ok(int rc) {
     return ((uint32_t)rc == Z8_VDC_DCF_OK) ? 1 : 0;
 }
 
 /* Map stock MovieFileType (0..6) -> DCF file type (matches stock C3.11 0x440d16f0 table) */
-VDC_TEXT static uint32_t vdc_map_dcf_type(uint32_t movie_file_type) {
+static uint32_t vdc_map_dcf_type(uint32_t movie_file_type) {
     if (movie_file_type == 1u) {
         return 7u; /* H.264 MP4 */
     }
@@ -34,19 +40,19 @@ VDC_TEXT static uint32_t vdc_map_dcf_type(uint32_t movie_file_type) {
     return 5u; /* H.265 / ProRes 422 HQ / ProRes RAW HQ / fallback MOV */
 }
 
-VDC_TEXT static void vdc_state_lock(const Z8VdcOps *ops) {
+static void vdc_state_lock(const Z8VdcOps *ops) {
     if (ops && ops->state_lock) {
         ops->state_lock();
     }
 }
 
-VDC_TEXT static void vdc_state_unlock(const Z8VdcOps *ops) {
+static void vdc_state_unlock(const Z8VdcOps *ops) {
     if (ops && ops->state_unlock) {
         ops->state_unlock();
     }
 }
 
-VDC_TEXT static void vdc_mark_primary_failed(Z8VideoDualState *st,
+static void vdc_mark_primary_failed(Z8VideoDualState *st,
                                              const Z8VdcOps *ops,
                                              int set_err,
                                              uint32_t err_code) {
@@ -58,7 +64,7 @@ VDC_TEXT static void vdc_mark_primary_failed(Z8VideoDualState *st,
     vdc_state_unlock(ops);
 }
 
-VDC_TEXT static void vdc_mark_secondary_failed(Z8VideoDualState *st,
+static void vdc_mark_secondary_failed(Z8VideoDualState *st,
                                                const Z8VdcOps *ops,
                                                uint32_t err_code) {
     vdc_state_lock(ops);
@@ -68,7 +74,7 @@ VDC_TEXT static void vdc_mark_secondary_failed(Z8VideoDualState *st,
     vdc_state_unlock(ops);
 }
 
-VDC_TEXT static void vdc_reset_session(Z8VdcSessionState *s) {
+static void vdc_reset_session(Z8VdcSessionState *s) {
     s->active             = 0u;
     s->mode               = (uint32_t)Z8_VDC_M0_PASSTHROUGH;
     s->movie_file_type    = 0u;
@@ -96,7 +102,7 @@ VDC_TEXT static void vdc_reset_session(Z8VdcSessionState *s) {
     s->sec_4gb_limit      = 0u;
 }
 
-VDC_TEXT static int vdc_is_passthrough(const Z8VideoDualState *st) {
+static int vdc_is_passthrough(const Z8VideoDualState *st) {
     if (!st || !st->session.active ||
         st->session.mode == (uint32_t)Z8_VDC_M0_PASSTHROUGH) {
         return 1;
@@ -104,7 +110,7 @@ VDC_TEXT static int vdc_is_passthrough(const Z8VideoDualState *st) {
     return 0;
 }
 
-VDC_TEXT static int vdc_is_target_fd(const Z8VideoDualState *st, int fd) {
+static int vdc_is_target_fd(const Z8VideoDualState *st, int fd) {
     if (vdc_is_passthrough(st) || fd < 0) {
         return 0;
     }
@@ -114,7 +120,7 @@ VDC_TEXT static int vdc_is_target_fd(const Z8VideoDualState *st, int fd) {
     return ((uint32_t)fd == st->session.target_fd) ? 1 : 0;
 }
 
-VDC_TEXT static uint64_t vdc_apply_seek_offset(uint64_t base, int64_t off) {
+static uint64_t vdc_apply_seek_offset(uint64_t base, int64_t off) {
     if (off >= 0) {
         return base + (uint64_t)off;
     }
@@ -122,7 +128,7 @@ VDC_TEXT static uint64_t vdc_apply_seek_offset(uint64_t base, int64_t off) {
     return (mag >= base) ? 0u : (base - mag);
 }
 
-VDC_TEXT static void vdc_maybe_trigger_4gb_stop(Z8VideoDualState *st, const Z8VdcOps *ops) {
+static void vdc_maybe_trigger_4gb_stop(Z8VideoDualState *st, const Z8VdcOps *ops) {
     uint32_t sec_need = ((st->session.fat32_stream_flags & VDC_4GB_FLAG_SEC) != 0u) ? 1u : 0u;
     uint64_t limit = st->session.sec_4gb_limit;
     uint64_t max_pos = st->session.sec_max_pos;
@@ -142,7 +148,7 @@ VDC_TEXT static void vdc_maybe_trigger_4gb_stop(Z8VideoDualState *st, const Z8Vd
     }
 }
 
-VDC_TEXT static int vdc_write_secondary(Z8VideoDualState *st,
+static int vdc_write_secondary(Z8VideoDualState *st,
                                const Z8VdcOps *ops,
                                const void *buf,
                                uint32_t len,
@@ -210,7 +216,7 @@ VDC_TEXT static int vdc_write_secondary(Z8VideoDualState *st,
     return 0;
 }
 
-VDC_TEXT static int vdc_seek_secondary(Z8VideoDualState *st,
+static int vdc_seek_secondary(Z8VideoDualState *st,
                               const Z8VdcOps *ops,
                               int64_t off,
                               uint32_t whence) {
@@ -242,7 +248,7 @@ VDC_TEXT static int vdc_seek_secondary(Z8VideoDualState *st,
     return 0;
 }
 
-VDC_TEXT int z8_vdc_prepare_impl(Z8VideoDualState *st,
+int z8_vdc_prepare_impl(Z8VideoDualState *st,
                         const Z8VdcOps *ops,
                         void *prep_arg,
                         uint32_t movie_file_type,
@@ -420,7 +426,7 @@ VDC_TEXT int z8_vdc_prepare_impl(Z8VideoDualState *st,
     return 1;
 }
 
-VDC_TEXT void z8_vdc_finalize_impl(Z8VideoDualState *st,
+void z8_vdc_finalize_impl(Z8VideoDualState *st,
                           const Z8VdcOps *ops,
                           const void *date_time_6b) {
     if (!ops) {
@@ -524,7 +530,7 @@ VDC_TEXT void z8_vdc_finalize_impl(Z8VideoDualState *st,
 
 /* Shared secondary DCF open + error rollback helper (caller has already
  * set sec_open = 1u under state_lock and released the lock). */
-VDC_TEXT static int vdc_open_secondary(Z8VideoDualState *st,
+static int vdc_open_secondary(Z8VideoDualState *st,
                                        const Z8VdcOps *ops,
                                        void *h,
                                        uint32_t mode,
@@ -556,7 +562,7 @@ VDC_TEXT static int vdc_open_secondary(Z8VideoDualState *st,
     return 0;
 }
 
-VDC_TEXT int z8_vdc_open_impl(Z8VideoDualState *st,
+int z8_vdc_open_impl(Z8VideoDualState *st,
                      const Z8VdcOps *ops,
                      const char *path,
                      uint32_t mode) {
@@ -697,7 +703,7 @@ VDC_TEXT int z8_vdc_open_impl(Z8VideoDualState *st,
     return ops->stock_open ? ops->stock_open(path, mode) : -1;
 }
 
-VDC_TEXT int z8_vdc_close_impl(Z8VideoDualState *st,
+int z8_vdc_close_impl(Z8VideoDualState *st,
                       const Z8VdcOps *ops,
                       int fd) {
     if (!ops) {
@@ -789,7 +795,7 @@ VDC_TEXT int z8_vdc_close_impl(Z8VideoDualState *st,
     return (pri_err || sec_err) ? -1 : 0;
 }
 
-VDC_TEXT int z8_vdc_read_impl(Z8VideoDualState *st,
+int z8_vdc_read_impl(Z8VideoDualState *st,
                      const Z8VdcOps *ops,
                      int fd,
                      void *buf,
@@ -861,7 +867,7 @@ VDC_TEXT int z8_vdc_read_impl(Z8VideoDualState *st,
     return 0;
 }
 
-VDC_TEXT int z8_vdc_write_impl(Z8VideoDualState *st,
+int z8_vdc_write_impl(Z8VideoDualState *st,
                       const Z8VdcOps *ops,
                       int fd,
                       const void *buf,
@@ -970,7 +976,7 @@ VDC_TEXT int z8_vdc_write_impl(Z8VideoDualState *st,
     return 0;
 }
 
-VDC_TEXT int z8_vdc_seek_impl(Z8VideoDualState *st,
+int z8_vdc_seek_impl(Z8VideoDualState *st,
                      const Z8VdcOps *ops,
                      int fd,
                      int64_t off,
@@ -1033,7 +1039,7 @@ VDC_TEXT int z8_vdc_seek_impl(Z8VideoDualState *st,
     return vdc_seek_secondary(st, ops, off, whence);
 }
 
-VDC_TEXT int z8_vdc_flush_impl(Z8VideoDualState *st,
+int z8_vdc_flush_impl(Z8VideoDualState *st,
                       const Z8VdcOps *ops,
                       int fd) {
     if (!ops) {
@@ -1161,7 +1167,7 @@ VDC_TEXT int z8_vdc_flush_impl(Z8VideoDualState *st,
 #define VDC_DCF_CREATE_MOVIE_MODE  5u
 #define VDC_STOP_EVENT_NORMAL      UINT32_C(0x4000)
 
-VDC_RODATA static const char k_vdc_m4_placeholder_path[16] = "NULL_PROXY.MP4";
+static const char k_vdc_m4_placeholder_path[16] = "NULL_PROXY.MP4";
 
 /* Stock DCF_CreateCore (0x40866800) spec layout (verified at 0x407292d4/0x40729540) */
 typedef struct {
@@ -1209,14 +1215,14 @@ _Static_assert(offsetof(VdcPlaybackDbArg, fat_dt) == 8u, "fat_dt at +0x08");
 extern void z8_vdc_stock_finalize_tramp(void);
 
 /* Scalar memory helpers using volatile stores to prevent libc memset/memcpy calls */
-VDC_TEXT static void vdc_zero_bytes(void *dst, uint32_t len) {
+static void vdc_zero_bytes(void *dst, uint32_t len) {
     volatile uint8_t *p = (volatile uint8_t *)dst;
     for (uint32_t i = 0u; i < len; i++) {
         p[i] = 0u;
     }
 }
 
-VDC_TEXT static void vdc_copy_bytes(void *dst, const void *src, uint32_t len) {
+static void vdc_copy_bytes(void *dst, const void *src, uint32_t len) {
     volatile uint8_t *d = (volatile uint8_t *)dst;
     const volatile uint8_t *s = (const volatile uint8_t *)src;
     for (uint32_t i = 0u; i < len; i++) {
@@ -1224,7 +1230,7 @@ VDC_TEXT static void vdc_copy_bytes(void *dst, const void *src, uint32_t len) {
     }
 }
 
-VDC_TEXT static void vdc_strlcpy32(char *dst, const char *src) {
+static void vdc_strlcpy32(char *dst, const char *src) {
     volatile char *d = (volatile char *)dst;
     uint32_t i = 0u;
     if (src) {
@@ -1237,77 +1243,77 @@ VDC_TEXT static void vdc_strlcpy32(char *dst, const char *src) {
     }
 }
 
-VDC_TEXT static int bm_stock_prepare(void *prep_arg) {
+static int bm_stock_prepare(void *prep_arg) {
     typedef int (*fn_t)(void *);
     return ((fn_t)(uintptr_t)VDC_ROM_PREPARE_MOVIE)(prep_arg);
 }
 
-VDC_TEXT static void bm_stock_finalize(void) {
+static void bm_stock_finalize(void) {
     z8_vdc_stock_finalize_tramp();
 }
 
-VDC_TEXT static int bm_stock_open(const char *path, uint32_t mode) {
+static int bm_stock_open(const char *path, uint32_t mode) {
     typedef int (*fn_t)(const char *, uint32_t);
     return ((fn_t)(uintptr_t)VDC_ROM_STOCK_OPEN)(path, mode);
 }
 
-VDC_TEXT static int bm_stock_close(int fd) {
+static int bm_stock_close(int fd) {
     typedef int (*fn_t)(int);
     return ((fn_t)(uintptr_t)VDC_ROM_STOCK_CLOSE)(fd);
 }
 
-VDC_TEXT static int bm_stock_read(int fd, void *buf, uint32_t len, uint32_t *out_n) {
+static int bm_stock_read(int fd, void *buf, uint32_t len, uint32_t *out_n) {
     typedef int (*fn_t)(int, void *, uint32_t, uint32_t *);
     return ((fn_t)(uintptr_t)VDC_ROM_STOCK_READ)(fd, buf, len, out_n);
 }
 
-VDC_TEXT static int bm_stock_write(int fd, const void *buf, uint32_t len, uint32_t *out_n) {
+static int bm_stock_write(int fd, const void *buf, uint32_t len, uint32_t *out_n) {
     typedef int (*fn_t)(int, const void *, uint32_t, uint32_t *);
     return ((fn_t)(uintptr_t)VDC_ROM_STOCK_WRITE)(fd, buf, len, out_n);
 }
 
-VDC_TEXT static int bm_stock_seek(int fd, int64_t off, uint32_t whence) {
+static int bm_stock_seek(int fd, int64_t off, uint32_t whence) {
     typedef int (*fn_t)(int, int64_t, uint32_t);
     return ((fn_t)(uintptr_t)VDC_ROM_STOCK_SEEK)(fd, off, whence);
 }
 
 /* Stock 0x40728a08 returns fd (>= 0) on success and -1 on error (0x40728ad8).
  * Normalize to 0 = success, -1 = error for Z8VdcOps. */
-VDC_TEXT static int bm_stock_flush(int fd) {
+static int bm_stock_flush(int fd) {
     typedef int (*fn_t)(int);
     int rc = ((fn_t)(uintptr_t)VDC_ROM_STOCK_FLUSH)(fd);
     return (rc < 0) ? -1 : 0;
 }
 
-VDC_TEXT static uint32_t bm_read_rec_mode(void) {
+static uint32_t bm_read_rec_mode(void) {
     return *(const volatile uint32_t *)(uintptr_t)VDC_DRAM_REC_MODE;
 }
 
 /* Translate MovieFileOps open mode identically to 0x40728454..0x40728470 */
-VDC_TEXT static int bm_dcf_open(void **handle_slot, uint32_t mode) {
+static int bm_dcf_open(void **handle_slot, uint32_t mode) {
     typedef int (*fn_t)(void **, uint32_t);
     uint32_t dcf_flags = (mode == 2u) ? 2u : ((mode == 1u) ? 0x101u : 0u);
     return ((fn_t)(uintptr_t)VDC_ROM_DCF_OPEN)(handle_slot, dcf_flags);
 }
 
-VDC_TEXT static int bm_dcf_close(void *handle) {
+static int bm_dcf_close(void *handle) {
     typedef int (*fn_t)(void *);
     return ((fn_t)(uintptr_t)VDC_ROM_DCF_CLOSE)(handle);
 }
 
-VDC_TEXT static int bm_dcf_read(void *handle, void *buf, uint32_t len, uint32_t *out_n) {
+static int bm_dcf_read(void *handle, void *buf, uint32_t len, uint32_t *out_n) {
     typedef int (*fn_t)(void *, void *, uint32_t, uint32_t *);
     return ((fn_t)(uintptr_t)VDC_ROM_DCF_READ)(handle, buf, len, out_n);
 }
 
-VDC_TEXT static int bm_dcf_write(void *handle, const void *buf, uint32_t len, uint32_t *out_n) {
+static int bm_dcf_write(void *handle, const void *buf, uint32_t len, uint32_t *out_n) {
     typedef int (*fn_t)(void *, const void *, uint32_t, uint32_t *);
     return ((fn_t)(uintptr_t)VDC_ROM_DCF_WRITE)(handle, buf, len, out_n);
 }
 
 /* Stock 0x4085ba00 returns bool in bit 0 (1 = success, 0 = error; verified at
  * 0x407289dc mvn+sbfx). Normalize cleanly to 0 = success, -1 = error. */
-VDC_TEXT static int bm_dcf_seek(void *handle,
+static int bm_dcf_seek(void *handle,
                                 int64_t off,
                                 uint32_t whence,
                                 int64_t *out_pos) {
@@ -1321,18 +1327,18 @@ VDC_TEXT static int bm_dcf_seek(void *handle,
     return ((rc & 1u) != 0u) ? 0 : -1;
 }
 
-VDC_TEXT static int bm_dcf_flush(void *handle) {
+static int bm_dcf_flush(void *handle) {
     typedef int (*fn_t)(void *);
     return ((fn_t)(uintptr_t)VDC_ROM_DCF_FLUSH)(handle);
 }
 
-VDC_TEXT static uint64_t bm_dcf_check_size(void *handle) {
+static uint64_t bm_dcf_check_size(void *handle) {
     typedef uint64_t (*fn_t)(void *);
     return ((fn_t)(uintptr_t)VDC_ROM_DCF_CHECK_SIZE)(handle);
 }
 
 /* Stock 0x40863c4c returns bool in bit 0 (1 = success, 0 = fail; 0x407298f8). */
-VDC_TEXT static int bm_dcf_commit(uint64_t size_res) {
+static int bm_dcf_commit(uint64_t size_res) {
     typedef uint32_t (*fn_t)(uint64_t);
     if (size_res == 0u) {
         return -1;
@@ -1341,14 +1347,14 @@ VDC_TEXT static int bm_dcf_commit(uint64_t size_res) {
     return ((ok & 1u) != 0u) ? 0 : -1;
 }
 
-VDC_TEXT static void bm_dcf_delete_cancel(uint32_t dcf_id) {
+static void bm_dcf_delete_cancel(uint32_t dcf_id) {
     typedef void (*fn_t)(uint32_t);
     if (dcf_id != 0u) {
         ((fn_t)(uintptr_t)VDC_ROM_DCF_DELETE_CANCEL)(dcf_id);
     }
 }
 
-VDC_TEXT static void bm_dcf_release_handle(void *handle) {
+static void bm_dcf_release_handle(void *handle) {
     typedef void (*fn_t)(void *);
     if (handle != NULL) {
         ((fn_t)(uintptr_t)VDC_ROM_DCF_RELEASE_HANDLE)(handle);
@@ -1358,7 +1364,7 @@ VDC_TEXT static void bm_dcf_release_handle(void *handle) {
 /* Matches 0x407299c0..0x407299f8: converts 10-byte camera datetime at
  * 0xA04616238+0x0c via 0x408747d8, passes [dcf_id, 0, fat_dt...] to 0x4070c260,
  * checks return == 0x04250080. */
-VDC_TEXT static int bm_playback_db_register(uint32_t dcf_id, const void *date_time_10b) {
+static int bm_playback_db_register(uint32_t dcf_id, const void *date_time_10b) {
     typedef int (*dt_fn_t)(void *, const void *);
     typedef uint32_t (*pb_fn_t)(void *);
     if (dcf_id == 0u || date_time_10b == NULL) {
@@ -1375,17 +1381,17 @@ VDC_TEXT static int bm_playback_db_register(uint32_t dcf_id, const void *date_ti
     return (rc == VDC_PLAYBACK_DB_OK) ? 0 : (int)rc;
 }
 
-VDC_TEXT static void bm_trigger_normal_stop(void) {
+static void bm_trigger_normal_stop(void) {
     typedef void (*fn_t)(uintptr_t, uint32_t);
     ((fn_t)(uintptr_t)VDC_ROM_POST_STOP_EVENT)(VDC_DRAM_STOP_OBJ, VDC_STOP_EVENT_NORMAL);
 }
 
-VDC_TEXT static void bm_state_lock(void) {
+static void bm_state_lock(void) {
     typedef void (*mutex_fn_t)(void *);
     ((mutex_fn_t)(uintptr_t)VDC_ROM_MUTEX_LOCK)((void *)(uintptr_t)VDC_DRAM_CTRL_MUTEX);
 }
 
-VDC_TEXT static void bm_state_unlock(void) {
+static void bm_state_unlock(void) {
     typedef void (*mutex_fn_t)(void *);
     ((mutex_fn_t)(uintptr_t)VDC_ROM_MUTEX_UNLOCK)((void *)(uintptr_t)VDC_DRAM_CTRL_MUTEX);
 }
@@ -1397,7 +1403,7 @@ VDC_TEXT static void bm_state_unlock(void) {
  *   M3: Primary RAW+Proxy + Secondary Proxy MP4 (2 files on pri, 1 on sec)
  *   M4: Primary RAW only (1 file on pri, 0 proxy created, Entry 1 kind = 0)
  */
-VDC_TEXT static int bm_dcf_dual_allocate(uint32_t primary_slot,
+static int bm_dcf_dual_allocate(uint32_t primary_slot,
                                          uint32_t secondary_slot,
                                          uint32_t mode,
                                          uint32_t movie_file_type,
@@ -1711,7 +1717,7 @@ typedef struct {
 /* Call stock 0x40729f18 remaining recordable seconds calculator on secondary
  * slot using exact stream config (movie_cfg+0x00 for M1, movie_cfg+0x34 for
  * M2/M3 proxy), matching 0x40729e34..0x40729e88 instruction for instruction. */
-VDC_TEXT static uint32_t bm_calc_remaining_sec(void *prep_arg,
+static uint32_t bm_calc_remaining_sec(void *prep_arg,
                                                uint32_t proxy_stream,
                                                uint64_t free_bytes,
                                                uint32_t cluster_size,
@@ -1744,7 +1750,7 @@ VDC_TEXT static uint32_t bm_calc_remaining_sec(void *prep_arg,
     return ((fn_t)(uintptr_t)VDC_ROM_CALC_REM_SEC)(&arg);
 }
 
-VDC_RODATA static const Z8VdcOps k_vdc_bm_ops = {
+static const Z8VdcOps k_vdc_bm_ops = {
     .stock_prepare        = bm_stock_prepare,
     .stock_finalize       = bm_stock_finalize,
     .stock_open           = bm_stock_open,
@@ -1772,7 +1778,7 @@ VDC_RODATA static const Z8VdcOps k_vdc_bm_ops = {
     .calc_remaining_sec   = bm_calc_remaining_sec,
 };
 
-VDC_TEXT int z8_vdc_bm_prepare(void *prep_arg) {
+int z8_vdc_bm_prepare(void *prep_arg) {
     if (!prep_arg) {
         return bm_stock_prepare(prep_arg);
     }
@@ -1794,33 +1800,33 @@ VDC_TEXT int z8_vdc_bm_prepare(void *prep_arg) {
     return ok;
 }
 
-VDC_TEXT void z8_vdc_bm_finalize(void) {
+void z8_vdc_bm_finalize(void) {
     const void *date_time_10b = (const void *)(uintptr_t)(VDC_DRAM_CTRL_HDR + 0x0cu);
     z8_vdc_finalize_impl(z8_vdc_state(), &k_vdc_bm_ops, date_time_10b);
 }
 
-VDC_TEXT int z8_vdc_bm_open(const char *path, uint32_t mode) {
+int z8_vdc_bm_open(const char *path, uint32_t mode) {
     return z8_vdc_open_impl(z8_vdc_state(), &k_vdc_bm_ops, path, mode);
 }
 
-VDC_TEXT int z8_vdc_bm_close(int fd) {
+int z8_vdc_bm_close(int fd) {
     return z8_vdc_close_impl(z8_vdc_state(), &k_vdc_bm_ops, fd);
 }
 
-VDC_TEXT int z8_vdc_bm_read(int fd, void *buf, uint32_t len, uint32_t *out_n) {
+int z8_vdc_bm_read(int fd, void *buf, uint32_t len, uint32_t *out_n) {
     return z8_vdc_read_impl(z8_vdc_state(), &k_vdc_bm_ops, fd, buf, len, out_n);
 }
 
-VDC_TEXT int z8_vdc_bm_write(int fd, const void *buf, uint32_t len, uint32_t *out_n) {
+int z8_vdc_bm_write(int fd, const void *buf, uint32_t len, uint32_t *out_n) {
     return z8_vdc_write_impl(z8_vdc_state(), &k_vdc_bm_ops, fd, buf, len, out_n);
 }
 
-VDC_TEXT int z8_vdc_bm_seek(int fd, int64_t off, uint32_t whence) {
+int z8_vdc_bm_seek(int fd, int64_t off, uint32_t whence) {
     return z8_vdc_seek_impl(z8_vdc_state(), &k_vdc_bm_ops, fd, off, whence);
 }
 
 /* Match stock 0x40728a08 return convention: fd (>= 0) on success, -1 on error */
-VDC_TEXT int z8_vdc_bm_flush(int fd) {
+int z8_vdc_bm_flush(int fd) {
     int rc = z8_vdc_flush_impl(z8_vdc_state(), &k_vdc_bm_ops, fd);
     return (rc == 0) ? fd : -1;
 }

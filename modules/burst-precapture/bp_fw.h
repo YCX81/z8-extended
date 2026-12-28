@@ -6,7 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "bp_window.h"
-#include "z8_nf_shared.h"
+#include "z8_features.h"
 
 #define R8(a)       (*(const volatile uint8_t *)(uintptr_t)(a))
 #define R32(a)      (*(const volatile uint32_t *)(uintptr_t)(a))
@@ -86,8 +86,7 @@ enum { CTX_ENGINE = 0x08, CTX_ABORT = 0x10, CTX_RECORD = 0x18, RECORD_PHOTO = 0x
 #define PAGE_SHOOTING   0x5D7u              /* others in the shooting view: the i menu 0x5D8, settings overlays */
 #define PLAYBACK_MEMORY 0xA03F31A6Cull      /* not 0: real playback, not the review */
 
-/* Session of one half-press.  Two free ranges of the boot-cleared block of
- * z8_nf_shared.h; a standby keeps the contents, see bp_session_ours(). */
+/* Session of one half-press. */
 typedef struct {
     uint32_t state;             /* BP_* below, anything else = idle */
     uint32_t pre_ms;
@@ -108,14 +107,11 @@ typedef struct {
     bp_presses presses;
 } bp_state;
 
-#define BP_STATE_VA    UINT64_C(0xA1171D080)
-#define BP_STATE_END   UINT64_C(0xA1171D200)
-#define BP_STAMPS_VA   UINT64_C(0xA1171D3A0)      /* behind bird-af's anchor at 0xA1171D380 */
-#define BP_STAMPS_END  UINT64_C(0xA1171D800)
-_Static_assert(BP_STATE_VA + sizeof(bp_state) <= BP_STATE_END, "burst-precapture state overlaps RG45");
-_Static_assert(BP_STAMPS_VA + sizeof(bp_stamps) <= BP_STAMPS_END, "burst-precapture stamps overlap CVT1");
-#define S       ((volatile bp_state *)(uintptr_t)BP_STATE_VA)
-#define STAMPS  ((volatile bp_stamps *)(uintptr_t)BP_STAMPS_VA)
+extern volatile bp_state bp_session_state;      /* bp_session.c, zero after every start */
+extern volatile bp_stamps bp_session_stamps;
+_Static_assert(offsetof(bp_state, t_start) == 8, "bp_picture_entry reads it");
+#define S       (&bp_session_state)
+#define STAMPS  (&bp_session_stamps)
 
 #define BP_MAGIC       0x42500000u         /* 'BP' */
 #define BP_ACTIVE      (BP_MAGIC | 1u)

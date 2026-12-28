@@ -35,7 +35,7 @@ uint32_t bp_exposure_ms(void)
  * exposure is not metered yet.  Until both are known nothing pre-captures. */
 int bp_too_early(void)
 {
-    return __atomic_load_n(&z8_nf_ctrl()->magic, __ATOMIC_ACQUIRE) != Z8_NF_CTRL_MAGIC || !bp_exposure_ms();
+    return z8_system_state() == Z8_SYSTEM_STARTING || !bp_exposure_ms();
 }
 
 /* Pre-capture time of a half-press now, 0 = none. */
@@ -44,7 +44,7 @@ uint32_t bp_pre_ms(uint32_t *exposure_ms)
     static const uint16_t d3[4] = { 0, 300, 500, 1000 };
     uint32_t pre, speed, ms;
 
-    if (z8_nf_is_safe_bypass()) return 0;              /* also before the cards have been searched */
+    if (z8_system_state() != Z8_SYSTEM_READY) return 0;   /* also before the cards have been searched */
     pre = fw_setting(SET_PRE);
     if (pre - 1u > 2u || fw_setting(SET_PHOTO) != 1u) return 0;
     if (fw_setting(SET_MODE) != 1u || fw_setting(SET_KIND) > KIND_CH) return 0;

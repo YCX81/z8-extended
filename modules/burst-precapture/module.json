@@ -1,0 +1,31 @@
+{
+  "schema": "z8-extended.module/v1",
+  "id": "burst-precapture",
+  "units": ["bp_mode.c", "bp_session.c", "bp_ui.c", "bp_hooks.S"],
+  "include": ["."],
+  "exports": [],
+  "hooks": [
+    {"va": "0x403EC2DC", "stock": "e6372f94", "kind": "BL", "handler": "bp_icon_entry", "why": "PRE icon. Call of 0x40FBA274"},
+    {"va": "0x40C00328", "stock": "83ae0494", "kind": "BL", "handler": "bp_wait_entry", "why": "Still pipeline: the engine's task waits for events. Call of 0x40D2BD34"},
+    {"va": "0x40D16CD4", "stock": "9da5fb97", "kind": "BL", "handler": "bp_repost_entry", "why": "Still pipeline: a stage was not ready. Call of 0x40C00348"},
+    {"va": "0x40D3C948", "stock": "84450094", "kind": "BL", "handler": "bp_key_entry", "why": "Button events: the other keys. Call of 0x40D4DF58"},
+    {"va": "0x40D4311C", "stock": "8f2b0094", "kind": "BL", "handler": "bp_button_entry", "why": "Button events: the shutter button's functions. Call of 0x40D4DF58"},
+    {"va": "0x40D4358C", "stock": "732a0094", "kind": "BL", "handler": "bp_key_entry", "why": "Button events: the other keys. Call of 0x40D4DF58"},
+    {"va": "0x40E9CCF4", "stock": "17e7f997", "kind": "BL", "handler": "bp_submit_entry", "why": "Still pipeline: submit. Call of 0x40D16950"},
+    {"va": "0x40EA97D0", "stock": "97f4ff97", "kind": "BL", "handler": "bp_gate_entry", "why": "Still pipeline: abort check in front of the development. Call of 0x40EA6A2C"},
+    {"va": "0x40F6CFF0", "stock": "37bf0094", "kind": "BL", "handler": "bp_shot_entry", "before": "live_shutter_prepare_entry", "why": "Sound of a photo. Live Photo also needs this call"},
+    {"va": "0x40F6D074", "stock": "c3b90094", "kind": "BL", "handler": "bp_dark_entry", "why": "Release indicator of a photo. Call of 0x40F9B780"},
+    {"va": "0x40F6E174", "stock": "f8ba0094", "kind": "BL", "handler": "bp_end_entry", "before": "live_shutter_fire_entry", "why": "Sound of the end of a burst. Live Photo also needs this call"},
+    {"va": "0x40F84448", "stock": "27d8fc97", "kind": "BL", "handler": "bp_shots_entry", "why": "Other release sequences: one more photo for the battery's count. Call of 0x40EBA4E4"},
+    {"va": "0x40F85180", "stock": "d9d4fc97", "kind": "BL", "handler": "bp_shots_entry", "why": "Other release sequences: one more photo for the battery's count. Call of 0x40EBA4E4"},
+    {"va": "0x40F8E32C", "stock": "6eb0fc97", "kind": "BL", "handler": "bp_shots_entry", "why": "Release in CL and CH: one more photo for the battery's count. Call of 0x40EBA4E4"},
+    {"va": "0x40FA8328", "stock": "940991d2848291d2541fa8f2", "kind": "ADDR", "handler": "bp_event_entry", "why": "Callback registered by address, 0x40FA884C in x20"},
+    {"va": "0x40FAC114", "stock": "800991d2401fa8f2", "kind": "ADDR", "handler": "bp_event_entry", "why": "Callback registered by address, 0x40FA884C in x0"},
+    {"va": "0x40FCCDF8", "stock": "d0c3ff97", "kind": "BL", "handler": "bp_photo_end_entry", "why": "End of a photo. Call of 0x40FBDD38"},
+    {"va": "0x40FD3A0C", "stock": "f82a0094", "kind": "BL", "handler": "bp_area_entry", "why": "AF-area hand-off. Call of 0x40FDE5EC"},
+    {"va": "0x40FD901C", "stock": "096a92d2a91fa8f2", "kind": "ADDR", "handler": "bp_line_entry", "why": "Callback registered by address, 0x40FD9350 in x9"},
+    {"va": "0x40FDB660", "stock": "89dd0094", "kind": "BL", "handler": "bp_max_shots_entry", "why": "D2, maximum shots per burst. Call of 0x41012C84"},
+    {"va": "0x4103A75C", "stock": "684a40f9", "kind": "BL", "handler": "bp_picture_entry", "why": "ldr x8, [x19, #0x90]: a picture whose photo was dropped has no data"},
+    {"va": "0x4103B2D8", "stock": "684a40f9", "kind": "BL", "handler": "bp_picture_entry", "why": "ldr x8, [x19, #0x90]: a picture whose photo was dropped has no data"}
+  ]
+}

@@ -73,23 +73,54 @@ class SpanMap:
         self.lo[i:i + len(old)] = [x[0] for x in new]
 
 
+def mov_pair(data: bytes) -> tuple[int, int] | None:
+    """Register and value of `movz xN, #lo` ... `movk xN, #hi, lsl #16`, the first and the last word of `data`."""
+    first, last = int.from_bytes(data[:4], 'little'), int.from_bytes(data[-4:], 'little')
+    if len(data) < 8 or first & 0xFFE00000 != 0xD2800000 or last & 0xFFE00000 != 0xF2A00000 or (first ^ last) & 31:
+        return None
+    return first & 31, first >> 5 & 0xFFFF | (last >> 5 & 0xFFFF) << 16
+
+
 class Hook(NamedTuple):
-    """A stock site that leads to a named handler. `kind` is B, BL or PTR64."""
+    """A stock site that leads to a named handler.
+
+    `kind` is B, BL, PTR64 (an address in a table) or ADDR (an address that code builds with a movz and
+    a movk, with `bytes` from the first to the end of the second).
+    """
     at: int
     name: str
     target: int
     kind: str
+    bytes: int = 4
 
     @property
     def size(self) -> int:
-        return 8 if self.kind == 'PTR64' else 4
+        return {'PTR64': 8, 'ADDR': self.bytes}.get(self.kind, 4)
 
     def reached_by(self, data: bytes) -> bool:
+        if self.kind == 'ADDR':
+            pair = mov_pair(data)
+            return pair is not None and pair[1] == self.target
         word = int.from_bytes(data, 'little')
         if self.kind == 'PTR64':
             return word == self.target
         delta = ((word & 0x3FFFFFF) ^ 0x2000000) - 0x2000000
         return word >> 26 == {'B': 0x05, 'BL': 0x25}[self.kind] and self.at + delta * 4 == self.target
+
+    def encode(self, stock: bytes) -> bytes:
+        """The new contents of the `size` bytes at the site."""
+        if self.kind == 'PTR64':
+            return self.target.to_bytes(8, 'little')
+        if self.kind == 'ADDR':
+            pair = mov_pair(stock[:self.size])
+            if pair is None or self.target >> 32:
+                raise ValueError(f'{self.at:#x} does not build an address')
+            movz, movk = (op | (self.target >> shift & 0xFFFF) << 5 | pair[0] for op, shift in ((0xD2800000, 0), (0xF2A00000, 16)))
+            return movz.to_bytes(4, 'little') + stock[4:self.size - 4] + movk.to_bytes(4, 'little')
+        delta = self.target - self.at
+        if delta % 4 or not -(1 << 27) <= delta < 1 << 27:
+            raise ValueError(f'{self.at:#x} cannot branch to {self.name}')
+        return ({'B': 0x05, 'BL': 0x25}[self.kind] << 26 | delta >> 2 & 0x3FFFFFF).to_bytes(4, 'little')
 
 
 @dataclass(frozen=True)

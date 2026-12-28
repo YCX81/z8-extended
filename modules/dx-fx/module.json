@@ -1,0 +1,29 @@
+{
+  "schema": "z8-extended.module/v1",
+  "id": "dx-fx",
+  "units": ["src/dx_fx.c", "src/dx_fx_hooks.S"],
+  "include": [],
+  "exports": [],
+  "config": {"magic": "ZDX1", "apply": "dx_fx_apply", "values": [{"key": "fx_with_dx_lens", "max": 1}]},
+  "menu": {
+    "key": "fx_with_dx_lens",
+    "title": {"en": "FX Area with DX Lens", "sc": "DX 镜头允许 FX 画幅", "tc": "DX 鏡頭允許 FX 畫幅", "ja": "DXレンズでFXを許可"},
+    "help": {
+      "en": "Keep the image area you\nchose when a DX lens is on\nthe camera.\nOff: stock, the camera\nforces DX.\nOn: FX and the other areas\nstay open for photos and\nmovies.\nA DX lens does not cover FX,\nso the corners may be dark.\nThe viewfinder frame may\nstill show DX.",
+      "sc": "接上 DX 镜头时，\n仍按你选的画幅拍摄。\n关闭：原厂行为，强制 DX。\n开启：照片的影像区域\n和视频的画面尺寸不再锁定，\nDX 镜头的成像圈\n盖不满 FX，四角可能发黑。\n取景边框可能仍按 DX 显示。",
+      "tc": "接上 DX 鏡頭時，\n仍按你選的畫幅拍攝。\n關閉：原廠行為，強制 DX。\n開啟：照片的影像區域\n和影片的畫面尺寸不再鎖定，\nDX 鏡頭的成像圈\n蓋不滿 FX，四角可能發黑。\n取景邊框可能仍按 DX 顯示。",
+      "ja": "DXレンズ装着時も、\n選択したイメージエリアで\n撮影します。\nOFF：純正動作、DXに固定。\nON：写真と動画で\nFXなどを選べます。\nDXレンズはFX全体を\nカバーしないため、隅が\n暗くなることがあります。\nファインダーの枠は\nDXのままの場合があります。"
+    }
+  },
+  "hooks": [
+    {"va": "0x40ED91C0", "stock": "69000035", "kind": "B", "handler": "dx_fx_area_skip_entry", "why": "Photo image area: cbnz w9, 0x40ED91CC. The entry replays it while the setting is off"},
+    {"va": "0x40ED9174", "stock": "69feff35", "kind": "B", "handler": "dx_fx_area_skip_hi_entry", "why": "Photo image area: cbnz w9, 0x40ED9140. The entry replays it while the setting is off"},
+    {"va": "0x40ED8F9C", "stock": "2801080a", "kind": "B", "handler": "dx_fx_frame_fx_entry", "why": "Movie frame size: and w8, w9, w8. The entry replays it while the setting is off"},
+    {"va": "0x405E0560", "stock": "a0000035", "kind": "B", "handler": "dx_fx_route_ok_entry", "why": "Route: cbnz w0, 0x405E0574. The entry replays it while the setting is off"},
+    {"va": "0x4067C478", "stock": "c0000034", "kind": "B", "handler": "dx_fx_route_skip_entry", "why": "Route: cbz w0, 0x4067C490. The entry replays it while the setting is off"},
+    {"va": "0x4081C728", "stock": "00020034", "kind": "B", "handler": "dx_fx_ptp_a_entry", "why": "USB: cbz w0, 0x4081C768. The entry replays it while the setting is off"},
+    {"va": "0x4081CDE4", "stock": "60010034", "kind": "B", "handler": "dx_fx_ptp_b_entry", "why": "USB: cbz w0, 0x4081CE10. The entry replays it while the setting is off"},
+    {"va": "0x4083FFD4", "stock": "20010034", "kind": "B", "handler": "dx_fx_ptp_c_entry", "why": "USB: cbz w0, 0x4083FFF8. The entry replays it while the setting is off"},
+    {"va": "0x42DEC560", "stock": "c43a3a4000000000", "kind": "PTR64", "handler": "dx_fx_pred38_entry", "why": "Table entry of the DX lens predicate 0x403A3AC4"}
+  ]
+}

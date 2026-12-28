@@ -1,0 +1,17 @@
+{
+  "schema": "z8-extended.module/v1",
+  "id": "dx-fx-sim",
+  "units": ["src/dx_fx_sim.c", "src/dx_fx_sim_hooks.S"],
+  "include": [],
+  "exports": [],
+  "config": {"magic": "ZDS1", "apply": "dx_fx_sim_apply", "values": [{"key": "lens", "max": 3}]},
+  "menu": {
+    "key": "lens",
+    "title": "DX lens test",
+    "choices": ["Off", "1", "2", "3"],
+    "help": "Test builds only.\nThe camera behaves as if a\nDX lens of this kind\nwere attached."
+  },
+  "hooks": [
+    {"va": "0x4101553C", "stock": "e803002a", "kind": "B", "handler": "dx_fx_sim_get_entry", "why": "Property lookup: mov w8, w0. The entry replays it for all other properties"}
+  ]
+}

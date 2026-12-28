@@ -27,6 +27,9 @@
  */
 #include "bp_fw.h"
 
+volatile bp_state bp_session_state;
+volatile bp_stamps bp_session_stamps;
+
 #define RELEASE_CHECK   (int64_t)BP_MS(150)    /* the contact follows a real release by 42..110 ms */
 #define TICK_MS         50u
 #define SCREEN_BACK     (int64_t)BP_MS(400)    /* the live view has to run again */

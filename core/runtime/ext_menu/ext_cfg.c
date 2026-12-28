@@ -41,7 +41,7 @@
 #include "z8_allinone_probe.h"
 #include "af_follow.h"
 #include "z8_bird_af.h"
-#include "z8_hs_rate_abi.h"
+#include "z8_features.h"
 _Static_assert(Z8_POL_V2_FEAT_ALL == 255u && Z8_B1_FEAT_ALL == 31u, "update AF packing");
 #if defined(__aarch64__)
 #define ENROLL_WIRE_SECTION __attribute__((section(".enroll_ux.wire"), noinline))
@@ -215,40 +215,6 @@ int ext_pt_cfg_valid(const ExtPortraitCfg *c) {
     for (uint32_t i = 0u; i < sizeof(c->reserved); ++i)
         if (c->reserved[i] != 0u) return 0;
     return c->crc32 == pt_cfg_crc(c);
-}
-
-static uint32_t hsrate_cfg_crc(const ExtHsRateCfg *c) {
-    uint8_t raw[EXT_HSRATE_CFG_BYTES];
-    memcpy(raw, c, sizeof(raw));
-    raw[12] = raw[13] = raw[14] = raw[15] = 0u;
-    return ext_crc32_ieee(raw, EXT_HSRATE_CFG_BYTES);
-}
-
-void ext_hsrate_cfg_finalize(ExtHsRateCfg *c, uint32_t seq) {
-    c->magic     = EXT_HSRATE_CFG_MAGIC;
-    c->version   = EXT_HSRATE_CFG_VERSION;
-    c->bytes     = EXT_HSRATE_CFG_BYTES;
-    c->seq       = seq;
-    c->c30_rate  = c->c30_rate ? 1u : 0u;
-    c->c120_rate = c->c120_rate ? 1u : 0u;
-    memset(c->reserved, 0, sizeof(c->reserved));
-    c->crc32 = 0u;
-    c->crc32 = hsrate_cfg_crc(c);
-}
-
-void ext_hsrate_cfg_default(ExtHsRateCfg *c) {
-    memset(c, 0, sizeof(*c));
-    ext_hsrate_cfg_finalize(c, 0u);
-}
-
-int ext_hsrate_cfg_valid(const ExtHsRateCfg *c) {
-    if (!c) return 0;
-    if (c->magic != EXT_HSRATE_CFG_MAGIC || c->version != EXT_HSRATE_CFG_VERSION ||
-        c->bytes != EXT_HSRATE_CFG_BYTES || c->c30_rate > 1u || c->c120_rate > 1u)
-        return 0;
-    for (uint32_t i = 0u; i < sizeof(c->reserved); ++i)
-        if (c->reserved[i] != 0u) return 0;
-    return c->crc32 == hsrate_cfg_crc(c);
 }
 
 static uint32_t fs_cfg_crc(const Z8FilmSimConfig *c) {
@@ -481,11 +447,6 @@ typedef struct {
     uint32_t af_seq;
     uint8_t  af_slot;
 
-    /* High-Speed Burst Rate cached config + dual-slot state */
-    ExtHsRateCfg hs_cfg;
-    uint32_t hs_seq;
-    uint8_t  hs_slot;
-
     /* C64 store (heap-allocated lazily ONLY when active & FENESTRA/ present!) */
     Sc      *sc;
     uint32_t sc_loaded;
@@ -568,7 +529,6 @@ static ExtCfgCtx *cfg_ctx_get(int create) {
     ext_sq_cfg_default(&ctx->sq_cfg);
     ext_fp_cfg_default(&ctx->fp_cfg);
     ext_af_cfg_default(&ctx->af_cfg);
-    ext_hsrate_cfg_default(&ctx->hs_cfg);
     __atomic_store_n(&ctx->magic, EXT_CFG_CTX_MAGIC, __ATOMIC_RELEASE);
     __atomic_store_n(&c->ext_cfg_ctx, (uintptr_t)ctx, __ATOMIC_RELEASE);
     return ctx;
@@ -777,6 +737,22 @@ static int pair_recover(char drv) {
 static char active_drv_char(void) {
     uint32_t d = __atomic_load_n(&z8_nf_ctrl()->active_drive, __ATOMIC_ACQUIRE);
     return (d == 2u) ? 'B' : 'A';
+}
+
+/* core/include/z8_features.h: the file access of the modules. */
+uint32_t z8_file_read(const char *name, void *to, uint32_t capacity) {
+    char p[64];
+    uint32_t got = 0u;
+    make_fen_path(p, active_drv_char(), name);
+    return read_small_file(p, to, capacity, &got) ? got : 0u;
+}
+
+int z8_file_write(const char *name, const void *from, uint32_t bytes) {
+    ExtCfgCtx *ctx = cfg_ctx_get(0);
+    char p[64];
+    if (!ctx) return 0;
+    make_fen_path(p, active_drv_char(), name);
+    return write_small_file(ctx, p, from, bytes);
 }
 
 /* ============================================================================
@@ -1660,31 +1636,6 @@ static void load_all_configs(ExtCfgCtx *ctx, char drv) {
         hw_set_portrait(best.portrait_on);
     }
 
-#ifdef Z8_HS_RATE
-    /* 4e. HSRATE0/1.CFG (High-Speed Burst Rate; defaults to stock 30/120 fps) */
-    {
-        ExtHsRateCfg best;
-        ext_hsrate_cfg_default(&best);
-        uint32_t best_seq = 0u, best_slot = 0u;
-        int found = 0;
-        for (uint32_t s = 0u; s < 2u; ++s) {
-            char p[64];
-            ExtHsRateCfg tmp;
-            uint32_t got = 0u;
-            make_fen_path(p, drv, s ? "HSRATE1.CFG" : "HSRATE0.CFG");
-            if (read_small_file(p, &tmp, sizeof(tmp), &got) && got == sizeof(tmp) &&
-                ext_hsrate_cfg_valid(&tmp) && (!found || tmp.seq > best_seq)) {
-                best = tmp; best_seq = tmp.seq; best_slot = s; found = 1;
-            }
-        }
-        ctx->hs_cfg  = best;
-        ctx->hs_seq  = best_seq;
-        ctx->hs_slot = (uint8_t)best_slot;
-        if (found) loaded_bits |= Z8_NF_SAVE_HSRATE;
-        z8_hs_rate_hw_apply(best.c30_rate, best.c120_rate);
-    }
-#endif
-
     /* 4b. Slow & Quick Motion (S&Q): SQ0.CFG / SQ1.CFG (v2 + seamless v1 migration) */
     {
         ExtSqCfg best;
@@ -1840,7 +1791,10 @@ static void load_all_configs(ExtCfgCtx *ctx, char drv) {
 
     __atomic_store_n(&c->boot_cfg_loaded, loaded_bits, __ATOMIC_RELEASE);
 
-    /* 5. C64 Picture Control store */
+    /* 5. Modules with a module.json */
+    z8_features_load();
+
+    /* 6. C64 Picture Control store */
     c64_boot_load(ctx, drv);
 }
 
@@ -1915,16 +1869,10 @@ static void flush_dirty_saves(ExtCfgCtx *ctx) {
         ext_cfg_apply_pref_drive(SC_DRIVE_AUTO);
         ext_cfg_apply_c64_limit(64u);
         ext_cfg_apply_c64_hide_c20(0u);
-#ifdef Z8_HS_RATE
-        ext_cfg_apply_hs_rate(0u, 0u);
-#endif
+        z8_features_reset();
         dirty |= Z8_NF_SAVE_LIVEPHOTO | Z8_NF_SAVE_FILMSIM | Z8_NF_SAVE_LUT |
                  Z8_NF_SAVE_PORTRAIT | Z8_NF_SAVE_SQ | Z8_NF_SAVE_FACEPRIO |
-                 Z8_NF_SAVE_AFOPT | Z8_NF_SAVE_SLTCARD | Z8_NF_ACT_C64_SYNC
-#ifdef Z8_HS_RATE
-                 | Z8_NF_SAVE_HSRATE
-#endif
-                 ;
+                 Z8_NF_SAVE_AFOPT | Z8_NF_SAVE_SLTCARD | Z8_NF_ACT_C64_SYNC;
     }
 
     if (dirty & Z8_NF_SAVE_LIVEPHOTO) {
@@ -2170,21 +2118,6 @@ static void flush_dirty_saves(ExtCfgCtx *ctx) {
         }
     }
 
-#ifdef Z8_HS_RATE
-    if (dirty & Z8_NF_SAVE_HSRATE) {
-        uint32_t ns = ctx->hs_slot ^ 1u;
-        ctx->hs_seq++;
-        ext_hsrate_cfg_finalize(&ctx->hs_cfg, ctx->hs_seq);
-        make_fen_path(p, drv, ns ? "HSRATE1.CFG" : "HSRATE0.CFG");
-        if (write_small_file(ctx, p, &ctx->hs_cfg, sizeof(ctx->hs_cfg))) {
-            ctx->hs_slot = (uint8_t)ns;
-            __atomic_fetch_add(&c->cfg_saves_ok, 1u, __ATOMIC_RELAXED);
-        } else {
-            __atomic_fetch_add(&c->cfg_saves_err, 1u, __ATOMIC_RELAXED);
-        }
-    }
-#endif
-
     if (dirty & Z8_NF_ACT_C64_SYNC) {
         c64_commit_dirty(ctx, drv, 1);
     }
@@ -2225,7 +2158,7 @@ static void boot_probe_step(ExtCfgCtx *ctx, uint64_t now) {
     if (file_exists_raw("A:\\SAFE.FLAG") || file_exists_raw("A:\\FWEXT\\SAFE.FLAG") ||
         file_exists_raw("B:\\SAFE.FLAG") || file_exists_raw("B:\\FWEXT\\SAFE.FLAG")) {
         hw_set_portrait(0u);
-        z8_hs_rate_hw_apply(0u, 0u);
+        z8_features_off();
         hw_set_c64_limit(9u);
         hw_set_c64_hide_c20(0u, 0);
         z8_sq_runtime_reset_dormant();
@@ -2275,7 +2208,7 @@ static void boot_probe_step(ExtCfgCtx *ctx, uint64_t now) {
         int timed_out = (now - ctx->probe_start_us >= UINT64_C(3000000));
         if (!any_phys || all_mounted || timed_out) {
             hw_set_portrait(0u);
-            z8_hs_rate_hw_apply(0u, 0u);
+            z8_features_off();
             hw_set_c64_limit(9u);
             z8_sq_runtime_reset_dormant();
             z8_faceprio_reset_dormant();
@@ -2392,6 +2325,13 @@ void v71nf_ext_cfg_worker_step(void) {
     z8_allinone_worker_step();
 
     if (z8_nf_is_safe_bypass()) return;
+
+    uint32_t saved = z8_features_save();
+    if (saved) {
+        __atomic_fetch_add(&z8_nf_ctrl()->cfg_saves_ok, saved & 0xffffu, __ATOMIC_RELAXED);
+        __atomic_fetch_add(&z8_nf_ctrl()->cfg_saves_err, saved >> 16, __ATOMIC_RELAXED);
+    }
+    z8_features_event(Z8_EVENT_TICK);
 
     af_update(ctx);
 
@@ -2568,17 +2508,6 @@ void ext_cfg_snapshot(ExtSnapshot *out) {
 
     ExtCfgCtx *af = cfg_ctx_get(0);
     out->af_bird_on = af_bird_on(af);
-    out->hs_c30_rate  = (!out->safe_bypass && af) ? af->hs_cfg.c30_rate : 0u;
-    out->hs_c120_rate = (!out->safe_bypass && af) ? af->hs_cfg.c120_rate : 0u;
-    {
-        const volatile Z8HsRateState *hs = z8_hs_rate_state();
-        if (hs && hs->magic == Z8_HS_RATE_MAGIC && hs->version == Z8_HS_RATE_VERSION) {
-            out->hs_c40_overrides    = __atomic_load_n(&hs->c40_overrides, __ATOMIC_RELAXED);
-            out->hs_c40_gate_misses  = __atomic_load_n(&hs->c40_gate_misses, __ATOMIC_RELAXED);
-            out->hs_c140_overrides   = __atomic_load_n(&hs->c140_overrides, __ATOMIC_RELAXED);
-            out->hs_c140_gate_misses = __atomic_load_n(&hs->c140_gate_misses, __ATOMIC_RELAXED);
-        }
-    }
     out->af_birds = af_birds(af, af_mode());
     uint64_t request = af ? __atomic_load_n(&af->af_request, __ATOMIC_ACQUIRE) : 0;
     if (request) {
@@ -2723,18 +2652,6 @@ void ext_cfg_apply_portrait(uint32_t on) {
     ExtCfgCtx *ctx = cfg_ctx_get(0);
     if (ctx) ctx->pt_cfg.portrait_on = (uint8_t)v;
     ext_cfg_request_action(Z8_NF_SAVE_PORTRAIT);
-}
-
-void ext_cfg_apply_hs_rate(uint32_t c30_rate, uint32_t c120_rate) {
-    uint32_t c30 = c30_rate ? 1u : 0u;
-    uint32_t c120 = c120_rate ? 1u : 0u;
-    z8_hs_rate_hw_apply(c30, c120);
-    ExtCfgCtx *ctx = cfg_ctx_get(0);
-    if (ctx) {
-        ctx->hs_cfg.c30_rate = (uint8_t)c30;
-        ctx->hs_cfg.c120_rate = (uint8_t)c120;
-    }
-    ext_cfg_request_action(Z8_NF_SAVE_HSRATE);
 }
 
 void ext_cfg_apply_sq_master(uint32_t master_on) {

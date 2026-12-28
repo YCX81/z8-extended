@@ -762,6 +762,7 @@ def compact(blob):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--text', type=Path, help='JSON file with the characters that the menus show in sc, tc and ja. They come first')
     ap.add_argument('--stock-main', type=Path, required=True)
     ap.add_argument('--ttf', type=Path, required=True)
     ap.add_argument('--out-dir', type=Path, required=True)
@@ -775,6 +776,7 @@ def main():
     blob2 = extract_stock_font(stock, 2)   # zh-CN
     blob0 = extract_stock_font(stock, 0)   # zh-TW
     blob18 = extract_stock_font(stock, 18) # full ASCII + symbols
+    cmap13, _ = parse_stock_hif_cmap_and_glyphs(extract_stock_font(stock, 13))   # ja
 
     cmap2, gaddr2 = parse_stock_hif_cmap_and_glyphs(blob2)
     cmap0, _ = parse_stock_hif_cmap_and_glyphs(blob0)
@@ -819,6 +821,10 @@ def main():
     stock18_cps = set(cmap18.keys())
 
     # Build ordered priority queue of codepoints to pack into CJK_EXT_1 (<=556 KiB) and CJK_EXT_2 (<=472 KiB)
+    # Tier 0: Characters of our own texts that the stock font of a language lacks
+    shown = json.loads(args.text.read_text(encoding='utf-8')) if args.text else {}
+    tier0 = sorted({ord(c) for name, cps in (('sc', stock2_cps), ('tc', stock0_cps), ('ja', set(cmap13)))
+                    for c in shown.get(name, '') if ord(c) not in cps and ord(c) not in stock18_cps})
     # Tier 1: CJK punctuation not in Font[2] and not in Font[18]
     tier1 = [ord(c) for c in CJK_PUNCTUATION if ord(c) not in stock2_cps and ord(c) not in stock18_cps]
     # Tier 2: Curated mandatory Traditional UI + FilmSim/Camera Han (not in Font[2], OR in Font[2] only if needed for Font[0])
@@ -835,7 +841,7 @@ def main():
     ordered_cps = []
     seen = set()
     tier_counts = {}
-    for tname, tlist in [('punct', tier1), ('priority_ui_photo', tier2), ('gb2312_l1', tier3),
+    for tname, tlist in [('own_text', tier0), ('punct', tier1), ('priority_ui_photo', tier2), ('gb2312_l1', tier3),
                          ('cross_lang_l1', tier4), ('big5_trad', tier5), ('gb2312_l2', tier6)]:
         added = 0
         for cp in tlist:

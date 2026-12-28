@@ -1,0 +1,103 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/*
+ * Settings, menu rows and system events of the modules with a module.json.
+ *
+ * The builder writes the tables from the manifests of the selected modules
+ * (core/pipeline/features.py), so shared code never names a module. See docs/modules.md.
+ */
+#ifndef Z8_FEATURES_H
+#define Z8_FEATURES_H
+
+#include <stdint.h>
+
+#define Z8_FEATURE_VALUES  16u   /* settings of one module, one byte each. 0 is always the stock behaviour */
+#define Z8_FEATURE_TEXT    32u   /* room for a text that a module writes, with its terminator */
+
+typedef struct Z8Text {
+    const uint16_t *en, *sc, *tc, *ja;
+} Z8Text;
+
+/* Writes ASCII. Called by the GUI task: no card access, no waiting. */
+typedef void (*Z8FeatureShow)(const uint8_t *values, char out[Z8_FEATURE_TEXT]);
+
+#define Z8_ROW_ANY 0xFFu         /* choice 1 when any setting differs from stock */
+
+typedef struct Z8FeatureRow {
+    Z8Text title, help;
+    const Z8Text *choices;       /* the texts of a setting, or */
+    Z8FeatureShow show;          /* a function that writes the text */
+    uint8_t value;               /* the setting, or Z8_ROW_ANY */
+    uint8_t count;               /* OK selects the next of so many values. 0: read only */
+} Z8FeatureRow;
+
+typedef struct Z8Feature {
+    void (*apply)(const uint8_t *values);   /* settings changed. Any task */
+    Z8FeatureRow root;                      /* the row in the main list */
+    const Z8FeatureRow *rows;               /* its page */
+    uint32_t row_count;                     /* 0: OK changes the setting in place */
+    uint32_t magic;                         /* of the settings file */
+    char file[8];                           /* its name without the last digit */
+    uint8_t values;
+    uint8_t max[Z8_FEATURE_VALUES];
+} Z8Feature;
+
+typedef struct Z8FeatureState {
+    uint32_t seq;                /* of the newer file */
+    uint8_t slot;
+    uint8_t changed;             /* needs saving */
+    uint8_t value[Z8_FEATURE_VALUES];
+} Z8FeatureState;
+
+enum {
+    Z8_EVENT_START = 1,          /* the system is up. GUI task */
+    Z8_EVENT_SHUTDOWN,           /* before power off and before standby, which ends in a restart. GUI task */
+    Z8_EVENT_RESUME,             /* the shutdown was cancelled. GUI task */
+    Z8_EVENT_CARD,               /* a card was inserted or removed. GUI task */
+    Z8_EVENT_TICK,               /* regularly on the background worker. The only one that may use files */
+};
+
+typedef struct Z8FeatureEvent {
+    uint32_t event;
+    void (*handler)(void);
+} Z8FeatureEvent;
+
+/* Generated. Modules with a menu come first. */
+extern const Z8Feature z8_features[];
+extern const uint32_t z8_feature_count, z8_feature_menus;
+extern Z8FeatureState z8_feature_state[];
+extern const Z8FeatureEvent z8_feature_events[];
+extern const uint32_t z8_feature_event_count;
+
+/* ---- for modules ---- */
+
+enum {
+    Z8_SYSTEM_STARTING,          /* the cards have not been searched yet */
+    Z8_SYSTEM_STOCK,             /* no card, or safe mode: a module must leave the camera stock */
+    Z8_SYSTEM_READY,
+};
+uint32_t z8_system_state(void);
+
+/* Files in the FWEXT directory of the active card. Only on the background worker. A read returns the
+ * number of bytes, 0 if there is no such file. A write takes up to 128 bytes and returns 1 if it is done. */
+uint32_t z8_file_read(const char *name, void *to, uint32_t capacity);
+int z8_file_write(const char *name, const void *from, uint32_t bytes);
+
+/* ---- for the core ---- */
+
+/* Background worker: read all settings files and apply them. */
+void z8_features_load(void);
+/* Background worker: write what changed. Files written, plus failures << 16. */
+uint32_t z8_features_save(void);
+/* Back to stock, and save that. */
+void z8_features_reset(void);
+/* No card or safe mode: stock behaviour. The settings return with z8_features_load(). */
+void z8_features_off(void);
+/* The current settings. All zero while the features are off. */
+void z8_features_get(uint32_t feature, uint8_t values[Z8_FEATURE_VALUES]);
+/* OK on a row. */
+void z8_features_press(uint32_t feature, const Z8FeatureRow *row);
+/* Which of row->choices to show. */
+uint32_t z8_features_choice(const Z8FeatureRow *row, const uint8_t *values);
+void z8_features_event(uint32_t event);
+
+#endif /* Z8_FEATURES_H */

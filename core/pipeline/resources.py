@@ -19,11 +19,12 @@ import re
 import sys
 import tokenize
 from collections.abc import Iterable, Iterator
+from dataclasses import replace
 from pathlib import Path
 
 from core.pipeline.ownership import Area, SpanMap, source_owner
 from core.pipeline.registry import NFP_V052_UNRELOCATED_BANKS, REPO_ROOT, collect_banks, load_registry
-from core.pipeline.zone import load_manifests, manifest_hooks
+from core.pipeline.zone import load_manifests, manifest_hooks, shared_hooks
 
 RESOURCES_PATH = REPO_ROOT / 'modules/resources.json'
 PATCH_SITES_PATH = REPO_ROOT / 'modules/patch_sites.json'
@@ -92,10 +93,28 @@ def owners_for_plan(plan: dict) -> set[str]:
 
 
 def areas_for_plan(plan: dict) -> list[Area]:
-    """Areas of the owners that take part in this build."""
+    """Areas of the owners that take part in this build. A shared site belongs to the first handler."""
     owners = owners_for_plan(plan)
-    return [a for a in all_areas(load_registry(), load_resources(), load_patch_sites())
-            if owners & {a.owner, *a.shared}]
+    shared = shared_hooks(plan['zone_modules'], load_manifests(REPO_ROOT))
+    areas = []
+    for a in all_areas(load_registry(), load_resources(), load_patch_sites()):
+        if owners & {a.owner, *a.shared}:
+            chain = shared.get(a.lo) if a.symbol else None
+            areas.append(replace(a, owner=f'module:{chain[0][0]}', symbol=chain[0][1]['handler'],
+                                 shared=(a.owner, *a.shared)) if chain else a)
+    return areas
+
+
+def audit_shared_hooks(manifests: dict[str, dict], areas: Iterable[Area]) -> list[str]:
+    """`before` must name the handler that is registered for the site."""
+    sites = {a.lo: a for a in areas if a.symbol}
+    problems = []
+    for va, chain in shared_hooks(list(manifests), manifests).items():
+        for mid, h in chain:
+            a = sites.get(va)
+            if a is None or a.symbol != h['before'] or a.hi - a.lo != len(h['stock']) // 2:
+                problems.append(f'module:{mid}: {h["before"]} is not the handler of all {len(h["stock"]) // 2} bytes at {va:#x}')
+    return problems
 
 
 def audit_areas(areas: Iterable[Area]) -> list[str]:
@@ -383,7 +402,8 @@ def audit_resources(root: Path = REPO_ROOT) -> list[str]:
     named = {a.owner for a in areas} | {o for a in areas for o in a.shared} | {o for d in resources['dram'] for o in (d['owner'], *d.get('used_by', ()))}
     named |= {b['owner'] for spec in resources['flags'].values() for b in spec['bits']}
     automatic = load_manifests(root)
-    problems = [f'Unknown owner {o}' for o in sorted(named - owners)]
+    problems = audit_shared_hooks(automatic, areas)
+    problems += [f'Unknown owner {o}' for o in sorted(named - owners)]
     problems += [f'module:{m} has a module.json, so it must not have {what}' for m in automatic for what, used in (
         ('banks', registry['modules'].get(m, {}).get('banks')),
         ('fixed DRAM blocks', any(f'module:{m}' in (d['owner'], *d.get('used_by', ())) for d in resources['dram']))) if used]

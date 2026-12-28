@@ -1,0 +1,58 @@
+{
+  "schema": "z8-extended.module/v1",
+  "id": "video-dual-card",
+  "units": ["vdc_policy.c", "vdc_engine.c", "vdc_hooks.S"],
+  "include": [".", "include"],
+  "exports": [],
+  "config": {
+    "magic": "ZVD1",
+    "apply": "z8_vdc_apply",
+    "values": [{"key": "raw_proxy", "max": 3}, {"key": "standard_video", "max": 1}]
+  },
+  "menu": {
+    "title": {"en": "Video Dual-Card", "sc": "视频双卡录制", "tc": "影片雙卡錄製", "ja": "動画ダブルスロット記録"},
+    "help": {
+      "en": "Dual-card movie recording.\nPrimary and Secondary follow\nMovie Destination. Missing\ncard falls back to one card.\n<=32GB FAT32 stops at 4GB.",
+      "sc": "配置视频双卡录制。\n主副卡按视频菜单拍摄目标\n决定；未插副卡自动单卡。\n32GB 及以下卡近 4GB 自动\n停录。",
+      "tc": "設定影片雙卡錄製。\n主副卡依影片選單拍攝目標\n決定，未插副卡自動單卡。\n32GB 及以下卡近 4GB 自動\n停錄。",
+      "ja": "動画の 2 枚記録を設定。\n記録先は動画メニューに従い、\n未挿入時は 1 枚で記録。\n32GB 以下のカードは 4GB\n手前で自動停止します。"
+    },
+    "rows": [
+      {
+        "key": "raw_proxy",
+        "title": {"en": "RAW Proxy", "sc": "RAW 代理存储", "tc": "RAW 代理儲存", "ja": "RAW プロキシ記録"},
+        "help": {
+          "en": "Proxy for N-RAW/ProRes RAW:\nPrimary, Secondary, Both, Off.\nMissing card uses present one.\nSecondary or Off disables\nin-camera RAW playback.",
+          "sc": "设置 RAW 代理写入位置：\n主卡、副卡、双卡或不写。\n未插卡时自动单卡。选副卡\n或不写时，主卡 RAW 无法\n在机内回放。",
+          "tc": "設定 RAW 代理寫入位置：\n主卡、副卡、雙卡或不寫。\n未插卡時自動單卡。選副卡\n或不寫時，主卡 RAW 無法\n在機內重播。",
+          "ja": "RAW プロキシの記録先を\n選択（主/副/両/記録しない）。\n未挿入時は 1 枚のみ記録。\n副カードや記録しない場合、\nRAW 再生はできません。"
+        },
+        "choices": [
+          {"en": "Primary", "sc": "主卡", "tc": "主卡", "ja": "主カード"},
+          {"en": "Secondary", "sc": "副卡", "tc": "副卡", "ja": "副カード"},
+          {"en": "Both", "sc": "双卡", "tc": "雙卡", "ja": "両カード"},
+          {"en": "Off", "sc": "不写", "tc": "不寫", "ja": "記録しない"}
+        ]
+      },
+      {
+        "key": "standard_video",
+        "title": {"en": "Standard Video", "sc": "常规视频存储", "tc": "一般影片儲存", "ja": "通常動画記録"},
+        "help": {
+          "en": "H.265/H.264/ProRes 422 HQ:\nPrimary or Both cards.\nFollows Movie Destination.\nMissing card uses one card.\n<=32GB FAT32 stops at 4GB.",
+          "sc": "常规视频（H.265/H.264/\nProRes 422）选主卡或双卡。\n按拍摄目标分主副卡，未插\n卡自动单卡。32GB 及以下\n卡近 4GB 自动停录。",
+          "tc": "一般影片（H.265/H.264/\nProRes 422）選主卡或雙卡。\n依拍攝目標分主副卡，未插\n卡自動單卡。32GB 及以下\n卡近 4GB 自動停錄。",
+          "ja": "通常動画（H.265/H.264/\nProRes 422）を主または\n両カードに記録します。\n未挿入時は 1 枚記録、32GB\n以下は 4GB 手前で停止。"
+        },
+        "choices": [
+          {"en": "Primary", "sc": "主卡", "tc": "主卡", "ja": "主カード"},
+          {"en": "Both", "sc": "双卡", "tc": "雙卡", "ja": "両カード"}
+        ]
+      }
+    ]
+  },
+  "hooks": [
+    {"va": "0x40728304", "stock": "d1e51594", "kind": "BL", "handler": "z8_vdc_hook_reg_ops", "why": "Registration of the movie file functions, 0x40CA1A48"},
+    {"va": "0x4071F7D8", "stock": "ba250094", "kind": "BL", "handler": "z8_vdc_hook_prepare", "why": "Call that prepares the files of a movie, 0x40728EC0"},
+    {"va": "0x4072986C", "stock": "ffc301d1", "kind": "B", "handler": "z8_vdc_hook_finalize", "why": "Function that finishes the files of a movie: sub sp, sp, #0x70"}
+  ]
+}

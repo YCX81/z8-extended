@@ -1,0 +1,205 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Settings, menu rows and system events of the modules with a module.json.
+
+The manifests describe them, and generate_c() writes the tables that core/runtime/features and the menu
+walk through. Shared code never names a module. See docs/modules.md.
+"""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+LANGUAGES = ('en', 'sc', 'tc', 'ja')
+EVENTS = ('start', 'shutdown', 'resume', 'card', 'tick')
+MAX_VALUES, MAX_ROWS, MAX_ROOT_ROWS = 16, 13, 4
+# The menu draws at most 62 characters in a row and 40 in a line of help.
+ROW_CHARS, HELP_LINE = 62, 40
+# Written on the card by other code, without the digit at the end.
+RESERVED_FILES = {'FLMSIM', 'FXLUT', 'FXPHOTO', 'SLTCARD', 'SCSEL', 'PORT', 'PORTRAI', 'SQ', 'FACECFG', 'AFOPT'}
+OFF_ON = [{'en': 'Off', 'sc': '关闭', 'tc': '關閉', 'ja': 'OFF'}, {'en': 'On', 'sc': '开启', 'tc': '開啟', 'ja': 'ON'}]
+STOCK_CUSTOM = [{'en': 'Stock', 'sc': '原厂', 'tc': '原廠', 'ja': '純正'}, {'en': 'Custom', 'sc': '自定义', 'tc': '自訂', 'ja': 'カスタム'}]
+KEY_RE = re.compile(r'[a-z][a-z0-9_]*')
+C_NAME_RE = re.compile(r'[A-Za-z_]\w*')
+
+
+def file_stem(mid: str) -> str:
+    """The settings files of a module are <stem>0.CFG and <stem>1.CFG, with 8.3 names."""
+    return mid.replace('-', '').upper()[:7]
+
+
+def text(value: object) -> dict[str, str]:
+    """A text is one string for all languages or an object with all four."""
+    return dict.fromkeys(LANGUAGES, value) if isinstance(value, str) else value  # type: ignore[return-value]
+
+
+def _is_text(value: object) -> bool:
+    return isinstance(value, str) and bool(value) or isinstance(value, dict) and set(value) == set(LANGUAGES) \
+        and all(isinstance(v, str) and v for v in value.values())
+
+
+def _keys(entry: object, need: set[str], may: set[str] = frozenset()) -> bool:  # type: ignore[assignment]
+    return isinstance(entry, dict) and need <= set(entry) <= need | may
+
+
+def check(data: dict) -> list[str]:
+    """Problems of the optional manifest entries config, menu and events."""
+    problems: list[str] = []
+    config, menu, events = data.get('config'), data.get('menu'), data.get('events', {})
+    limits: dict[str, int] = {}
+    if config is not None:
+        if not _keys(config, {'magic', 'apply', 'values'}) or not isinstance(config['values'], list) \
+                or not isinstance(config['magic'], str) or not re.fullmatch(r'[A-Z0-9]{4}', config['magic']) \
+                or not C_NAME_RE.fullmatch(str(config['apply'])):
+            return ['config needs a magic of 4 characters, the function apply and the list values']
+        for v in config['values']:
+            if not _keys(v, {'key', 'max'}) or not isinstance(v['key'], str) or not KEY_RE.fullmatch(v['key']) \
+                    or type(v['max']) is not int or not 1 <= v['max'] <= 254:
+                return ['a config value needs a key and max from 1 to 254']
+            limits[v['key']] = v['max']
+        if len(limits) != len(config['values']) or not 1 <= len(limits) <= MAX_VALUES:
+            problems.append(f'config needs 1 to {MAX_VALUES} values with different keys')
+    if isinstance(menu, dict) and 'rows' in menu:
+        rows = menu['rows']
+        if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_ROWS:
+            return [*problems, f'a menu page has 1 to {MAX_ROWS} rows']
+        problems += _row_problems('menu', {k: v for k, v in menu.items() if k != 'rows'}, limits, page=True)
+        for i, row in enumerate(rows, 1):
+            problems += _row_problems(f'row {i}', row, limits)
+    elif menu is not None:
+        problems += _row_problems('menu', menu, limits)
+    if not isinstance(events, dict) or not set(events) <= set(EVENTS) or not all(C_NAME_RE.fullmatch(str(h)) for h in events.values()):
+        problems.append(f'events are {", ".join(EVENTS)}, each with one function')
+    return problems
+
+
+def _row_problems(where: str, row: object, limits: dict[str, int], page: bool = False) -> list[str]:
+    """`page`: the row opens a page. Without show it tells whether anything differs from stock."""
+    if not (_keys(row, {'title', 'help'}, {'show'}) if page
+            else _keys(row, {'title', 'help', 'key'}, {'choices'}) or _keys(row, {'title', 'help', 'show'})):
+        return [f'{where} needs title, help and {"at most show" if page else "either key with choices or show"}']
+    assert isinstance(row, dict)
+    if not _is_text(row['title']) or not _is_text(row['help']):
+        return [f'{where}: a text is a string or an object with {", ".join(LANGUAGES)}']
+    problems = []
+    longest = 31
+    if 'key' in row:
+        choices = row.get('choices', OFF_ON)
+        if row['key'] not in limits:
+            return [f'{where}: {row["key"]} is not a config value']
+        if not isinstance(choices, list) or not all(map(_is_text, choices)) or len(choices) != limits[row['key']] + 1:
+            return [f'{where}: {row["key"]} needs one text for each value from 0 to {limits[row["key"]]}']
+        longest = max(len(t) for c in choices for t in text(c).values())
+    elif not C_NAME_RE.fullmatch(str(row.get('show', 'none'))):
+        problems.append(f'{where}: show must be a function')
+    if max(map(len, text(row['title']).values())) + 2 + longest > ROW_CHARS:
+        problems.append(f'{where}: the row is longer than {ROW_CHARS} characters')
+    if any(len(line) > HELP_LINE for t in text(row['help']).values() for line in t.split('\n')):
+        problems.append(f'{where}: a line of the help is longer than {HELP_LINE} characters')
+    return problems
+
+
+def check_all(manifests: dict[str, dict]) -> list[str]:
+    """File names and identities must differ between all modules, not only between the selected ones."""
+    problems, stems, magics = [], {n: 'the core' for n in RESERVED_FILES}, {}
+    for mid, m in manifests.items():
+        if 'config' not in m:
+            continue
+        for table, name in ((stems, file_stem(mid)), (magics, m['config']['magic'])):
+            if name in table:
+                problems.append(f'{mid} and {table[name]} both use the settings file {name}')
+            table[name] = mid
+    return problems
+
+
+def functions(manifest: dict) -> list[str]:
+    """The functions of a module that the generated tables call."""
+    menu = manifest.get('menu', {})
+    names = [manifest['config']['apply']] if 'config' in manifest else []
+    names += [r['show'] for r in (menu, *menu.get('rows', ())) if 'show' in r]
+    return sorted({*names, *manifest.get('events', {}).values()})
+
+
+def texts(manifest: dict) -> list[dict[str, str]]:
+    menu = manifest.get('menu')
+    rows = [menu, *menu.get('rows', ())] if menu else []
+    return [text(t) for r in rows for t in (r['title'], r['help'], *r.get('choices', ()))]
+
+
+def label_source(manifests: dict[str, dict]) -> str:
+    """All texts in the form that the glyph audit of the menu reads."""
+    rows = [*OFF_ON, *STOCK_CUSTOM, *(t for m in manifests.values() for t in texts(m))]
+    return ''.join('LABEL4(' + ', '.join(json.dumps(t[n], ensure_ascii=False) for n in LANGUAGES) + ')\n' for t in rows)
+
+
+def shown_characters(root: Path, manifests: dict[str, dict]) -> dict[str, str]:
+    """The characters outside ASCII that the menus use in each language. The font needs all of them.
+
+    In C, a text is four string literals in the order of LANGUAGES.
+    """
+    literal = r'u?"((?:[^"\\\n]|\\.)*)"'
+    rows = [tuple(t[n] for n in LANGUAGES) for m in manifests.values() for t in texts(m)]
+    for path in (p for top in ('core', 'modules') for p in (root / top).rglob('*') if p.suffix in ('.c', '.h', '.inc')):
+        code = re.sub(r'/\*.*?\*/|//[^\n]*', '', path.read_text(encoding='utf-8'), flags=re.DOTALL)
+        rows += re.findall(r'\s*,\s*'.join([literal] * 4), code)
+    return {n: ''.join(sorted({c for row in rows for c in row[i] if ord(c) > 127})) for i, n in enumerate(LANGUAGES)}
+
+
+def generate_c(modules: list[str], manifests: dict[str, dict]) -> str:
+    """The tables of the selected modules, in their order. Modules with a menu come first."""
+    chosen = [m for m in modules if 'menu' in manifests[m]] + [m for m in modules if 'config' in manifests[m] and 'menu' not in manifests[m]]
+    menus = sum('menu' in manifests[m] for m in chosen)
+    if menus > MAX_ROOT_ROWS:
+        raise ValueError(f'The main list has room for {MAX_ROOT_ROWS} modules, but {menus} are selected: {", ".join(chosen[:menus])}')
+    strings: dict[str, str] = {}
+    out: list[str] = []
+
+    def label(value: object) -> str:
+        names = [strings.setdefault(t, f't{len(strings)}') for t in (text(value)[n] for n in LANGUAGES)]
+        return '{' + ', '.join(names) + '}'
+
+    def row(entry: dict, keys: list[str], page: bool = False) -> str:
+        count, value, choices = 0, 0, 'NULL'
+        if 'key' in entry or (page and 'show' not in entry):
+            table = entry.get('choices', OFF_ON) if 'key' in entry else STOCK_CUSTOM
+            choices = f'c{len(out)}'
+            out.append(f'static const Z8Text {choices}[] = {{{", ".join(map(label, table))}}};')
+            value, count = (keys.index(entry['key']), len(table)) if 'key' in entry else (255, 0)
+        return f'{{{label(entry["title"])}, {label(entry["help"])}, {choices}, {entry.get("show", "NULL")}, {value}, {count}}}'
+
+    features, declared = [], []
+    for mid in chosen:
+        m = manifests[mid]
+        config, menu = m.get('config'), m.get('menu')
+        keys = [v['key'] for v in config['values']] if config else []
+        shows = {r['show'] for r in ((menu, *menu.get('rows', ())) if menu else ()) if 'show' in r}
+        declared += [f'void {n}(const uint8_t *values, char out[Z8_FEATURE_TEXT]);' for n in sorted(shows)]
+        rows, root = 'NULL', '{{NULL, NULL, NULL, NULL}, {NULL, NULL, NULL, NULL}, NULL, NULL, 0, 0}'
+        page = menu.get('rows', []) if menu else []
+        if page:
+            entries = [row(r, keys) for r in page]
+            rows = f'r{len(out)}'
+            out.append(f'static const Z8FeatureRow {rows}[] = {{\n    ' + ',\n    '.join(entries) + '\n};')
+        if menu:
+            root = row(menu, keys, bool(page))
+        apply, magic, stem, limits = 'NULL', 0, '', '0'
+        if config:
+            apply, stem, limits = config['apply'], file_stem(mid), ', '.join(str(v['max']) for v in config['values'])
+            magic = int.from_bytes(config['magic'].encode(), 'little')
+            declared.append(f'void {apply}(const uint8_t *values);')
+        features.append(f'    /* {mid} */ {{{apply}, {root}, {rows}, {len(page)}, {magic:#x}u, "{stem}", {len(keys)}, {{{limits}}}}},\n')
+    events = [(e, manifests[m]['events'][e]) for m in modules for e in EVENTS if e in manifests[m].get('events', {})]
+    declared += [f'void {h}(void);' for h in sorted({h for _, h in events})]
+    return '\n'.join([
+        '/* SPDX-License-Identifier: GPL-3.0-only */',
+        '/* Generated by core/pipeline/features.py from the manifests of the selected modules. */',
+        '#include "z8_features.h"', '#include <stddef.h>', '',
+        *declared,
+        *(f'static const uint16_t {name}[] = u{json.dumps(t, ensure_ascii=False)};' for t, name in strings.items()),
+        *out,
+        'const Z8Feature z8_features[] = {', ''.join(features) + '    {0}\n};',
+        f'const uint32_t z8_feature_count = {len(chosen)}, z8_feature_menus = {menus};',
+        f'Z8FeatureState z8_feature_state[{len(chosen) + 1}];',
+        'const Z8FeatureEvent z8_feature_events[] = {',
+        *(f'    {{Z8_EVENT_{e.upper()}, {h}}},' for e, h in events), '    {0}\n};',
+        f'const uint32_t z8_feature_event_count = {len(events)};', ''])

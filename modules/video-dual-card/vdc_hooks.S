@@ -2,8 +2,7 @@
  * Pure-scalar AArch64 EL1 ROM Hook Trampolines for Video Dual-Card Recording
  * (Nikon Z8 C3.11).
  *
- * Linked strictly inside section .video_dual (bank 0x40BFB000..0x40C00000).
- * ZERO FP/NEON instructions, ZERO Split LL/SC, ZERO writable globals.
+ * ZERO FP/NEON instructions, ZERO Split LL/SC.
  *
  * Verified Stock C3.11 Hook Sites (from z8-c311-main.bin, BASE = 0x40160000):
  *   1. 0x40728304 (d1e51594: bl 0x40ca1a48)   -> BL z8_vdc_hook_reg_ops
@@ -16,7 +15,7 @@
  *      z8_vdc_stock_finalize_tramp executes the displaced prologue and
  *      resumes stock FinalizeMovieFiles at 0x40729870.
  */
-    .section .video_dual, "ax", %progbits
+    .section .text.z8_vdc_hooks, "ax", %progbits
     .align 2
 
 /* ============================================================================

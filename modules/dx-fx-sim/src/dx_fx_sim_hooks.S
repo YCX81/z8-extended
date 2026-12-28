@@ -12,10 +12,9 @@
  *  - 0x4002D13 (FX-area exemption flag, stock default 1 on an FX lens): when the simulation word
  *    is not 0, store 0 through x1 and return 1, so the stock guards behave as with a real DX lens
  *    whose exemption flag is 0.
- *  - Any other id, or simulation word 0: replay mov w8, w0 and branch to 0x41015540 (dx_fx_sim_next).
+ *  - Any other id, or simulation word 0: replay mov w8, w0 and branch to 0x41015540.
  * Bit 0 distinguishes the two matched ids (0x4002D0C is even, 0x4002D13 is odd).
- * The simulation word at dx_fx_sim_va (0xA116D348C) holds 0 or 1, 2, 3 from FWEXT/DXLENS.SIM.
- * ext_cfg.c writes it through dxfx_sim_set() and dxfx_sim_refresh().
+ * The simulation word dx_fx_sim_lens is the menu setting of the module: 0 to 3.
  *
  * Register and flag audit of the stock image.
  *  - Ten stock call sites enter 0x4101553C, all with bl. No literal in the image holds its address.
@@ -39,7 +38,7 @@ dx_fx_sim_get_entry:
     cbz  w16, 2f
     cmp  w16, #7
     b.ne 1f
-2:  ldr  x16, =dx_fx_sim_va
+2:  ldr  x16, =dx_fx_sim_lens
     ldr  w17, [x16]
     cbz  w17, 1f
     tbz  w0, #0, 3f
@@ -48,6 +47,8 @@ dx_fx_sim_get_entry:
     mov  w0, #1
     ret
 1:  mov  w8, w0
-    b    dx_fx_sim_next
+    movz x16, #0x5540
+    movk x16, #0x4101, lsl #16
+    br   x16
 
     .ltorg

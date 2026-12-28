@@ -142,7 +142,7 @@ def audit_stage3_cjk_glyphs(main_bytes: bytes, ui_source: str,
 
     sc_set = f2 | f18 | cjk1 | cjk2
     tc_set = f0 | f18 | cjk1 | cjk2
-    ja_set = f13 | f18
+    ja_set = f13 | f18 | cjk1 | cjk2
 
     code = re.sub(r"/\*.*?\*/", "", ui_source, flags=re.DOTALL)
     code = re.sub(r"//[^\n]*", "", code)
@@ -161,9 +161,9 @@ def audit_stage3_cjk_glyphs(main_bytes: bytes, ui_source: str,
     stray = sorted({ch for q in re.findall(lit, code_no_l4) for ch in json.loads(q) if ord(ch) > 127})
     require(not stray, "Non-ASCII outside LABEL4: " + ", ".join(f"{c} U+{ord(c):04X}" for c in stray))
 
-    sc_used = {ch for _, sc, _, _ in quads for ch in json.loads(sc)}
-    tc_used = {ch for _, _, tc, _ in quads for ch in json.loads(tc)}
-    ja_used = {ch for _, _, _, ja in quads for ch in json.loads(ja)}
+    sc_used = {ch for _, sc, _, _ in quads for ch in json.loads(sc)} - {"\n"}
+    tc_used = {ch for _, _, tc, _ in quads for ch in json.loads(tc)} - {"\n"}
+    ja_used = {ch for _, _, _, ja in quads for ch in json.loads(ja)} - {"\n"}
 
     sc_miss = sorted(ch for ch in sc_used if ord(ch) not in sc_set)
     tc_miss = sorted(ch for ch in tc_used if ord(ch) not in tc_set)
@@ -444,13 +444,16 @@ def generate_c(main_bytes: bytes) -> str:
     return "\n".join(L)
 
 
+def menu_texts(ui_c: Path) -> str:
+    """Source of the menu with its help rows as labels, for the glyph audit."""
+    help_rows = ui_c.with_name("ext_help.inc").read_text(encoding="utf-8")
+    return ui_c.read_text(encoding="utf-8") + "\n" + re.sub(r"HELP\(\w+, ", "LABEL4(", help_rows)
+
+
 def generate(stage0: Path, ui_c: Path, cjk1: Path, cjk2: Path, out_c: Path, out_json: Path) -> Dict:
     mb = stage0.read_bytes()
     pre = verify_preimages(mb)
-    source = ui_c.read_text(encoding="utf-8")
-    help_rows = ui_c.with_name("ext_help.inc").read_text(encoding="utf-8")
-    source += "\n" + re.sub(r"HELP\(\w+, ", "LABEL4(", help_rows)
-    glyphs = audit_stage3_cjk_glyphs(mb, source, cjk1, cjk2)
+    glyphs = audit_stage3_cjk_glyphs(mb, menu_texts(ui_c), cjk1, cjk2)
     c_src = generate_c(mb)
     out_c.write_text(c_src, encoding="utf-8")
     receipt = {

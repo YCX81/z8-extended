@@ -12,6 +12,7 @@
  *     marks a deferred save bit for CPU2 prio-30 worker ext_cfg.c.
  */
 #include "ext_menu.h"
+#include "z8_features.h"
 #ifndef V71R7_HOST_TEST
 #include "z8_display_menu.h"
 _Static_assert(sizeof(FxNativePage) == 96u, "C3.11 page stride");
@@ -111,29 +112,19 @@ enum ExtViewId {
     VIEW_PHOTO_SOURCE = 12u,
     VIEW_C64_DEL     = 13u,
     VIEW_LIVE_FORMAT = 14u,
-    VIEW_HS_RATE     = 15u
+    VIEW_FEATURE     = 15u     /* the page of a module with a module.json */
 };
 
-#ifdef Z8_HS_RATE
-#define EXT_ROOT_HS_RATE_ROW 8u
-#define EXT_ROOT_DIAG_ROW    9u
-#define EXT_ROOT_BACK_ROW    10u
-#define EXT_ROOT_ROW_COUNT   11u
-#else
-#define EXT_ROOT_DIAG_ROW    8u
-#define EXT_ROOT_BACK_ROW    9u
-#define EXT_ROOT_ROW_COUNT   10u
-#endif
+/* Rows of modules with a module.json follow the fixed rows of the main list. */
+#define EXT_ROOT_FEATURES    8u
+#define EXT_ROOT_DIAG_ROW    (EXT_ROOT_FEATURES + z8_feature_menus)
+#define EXT_ROOT_BACK_ROW    (EXT_ROOT_DIAG_ROW + 1u)
+#define EXT_ROOT_ROW_COUNT   (EXT_ROOT_BACK_ROW + 1u)
 
 /* ============================================================================
  * 1. Multilingual UTF-16LE String Table (100% pure .rodata, Stage 3 audited)
  * ============================================================================ */
-typedef struct {
-    const uint16_t *en;
-    const uint16_t *sc;
-    const uint16_t *tc;
-    const uint16_t *ja;
-} ExtLabel4;
+typedef Z8Text ExtLabel4;
 
 #define W(s) ((const uint16_t *)u##s)
 #define LABEL4(en_s, sc_s, tc_s, ja_s) { W(en_s), W(sc_s), W(tc_s), W(ja_s) }
@@ -179,12 +170,6 @@ static const ExtLabel4 k_r_portrait  = LABEL4("Portrait Video", "竖屏录像", 
 static const ExtLabel4 k_r_sq        = LABEL4("Slow & Quick (S&Q)", "慢与快动作 (S&Q)", "慢與快動作 (S&Q)", "スロー&クイック (S&Q)");
 static const ExtLabel4 k_r_face      = LABEL4("Face Priority & Reg", "人脸优先与注册", "人臉優先與註冊", "顔優先・登録");
 static const ExtLabel4 k_r_afopt     = LABEL4("AF Strategy", "对焦策略", "對焦策略", "AF 方式");
-#ifdef Z8_HS_RATE
-static const ExtLabel4 k_r_hsrate    = LABEL4("Burst speed", "连拍速度", "連拍速度", "連写速度");
-static const ExtLabel4 k_hs_c30      = LABEL4("C30 speed", "C30 速度", "C30 速度", "C30 速度");
-static const ExtLabel4 k_hs_c120     = LABEL4("C120 speed", "C120 速度", "C120 速度", "C120 速度");
-static const ExtLabel4 k_hs_status   = LABEL4("Status", "状态", "狀態", "状態");
-#endif
 static const ExtLabel4 k_r_diag      = LABEL4("Diagnostics & Reset", "诊断与恢复默认", "系統與恢復預設", "情報と初期化");
 
 /* Safe bypass rows */
@@ -430,7 +415,7 @@ static uint32_t c64_del_layout(uint32_t total, uint32_t page,
     return 1u + items + has_prev + has_next;
 }
 
-static uint32_t view_row_count(uint32_t view, const ExtSnapshot *s) {
+static uint32_t view_row_count(uint32_t view, uint32_t feature, const ExtSnapshot *s) {
     if (s->safe_bypass && view == VIEW_ROOT) return 4u;
     switch (view) {
     case VIEW_ROOT:        return EXT_ROOT_ROW_COUNT;
@@ -451,9 +436,7 @@ static uint32_t view_row_count(uint32_t view, const ExtSnapshot *s) {
     case VIEW_PHOTO_SOURCE: return 3u;
     case VIEW_AF_OPT:      return sizeof(af_main_rows);
     case VIEW_AF_MORE:     return sizeof(af_more_rows);
-#ifdef Z8_HS_RATE
-    case VIEW_HS_RATE:     return 4u;
-#endif
+    case VIEW_FEATURE:     return 1u + z8_features[feature].row_count;
     case VIEW_DIAG:        return 6u;
     default:               return 1u;
     }
@@ -525,6 +508,7 @@ typedef struct {
     uint32_t epoch;
     uint32_t timer_epoch;
     uint32_t view;
+    uint32_t feature; /* of VIEW_FEATURE */
     uint32_t language;
     uint32_t bound;
     uint32_t root_focus;
@@ -680,10 +664,10 @@ static const ExtLabel4 *current_help(void) {
     if (u->active && same_ext_page(u->page)) {
         uint32_t row = abs_row(u->page);
         if (row >= u->row_count) return &k_help;
-        return help_for_row(u->view, row, u->help_safe, u->help_empty);
+        return help_for_row(u->view, u->feature, row, u->help_safe, u->help_empty);
     }
     if (u->help_pending) {
-        return help_for_row(u->help_saved_view, u->help_saved_row, u->help_safe, u->help_empty);
+        return help_for_row(u->help_saved_view, u->feature, u->help_saved_row, u->help_safe, u->help_empty);
     }
     return &k_help;
 }
@@ -890,6 +874,19 @@ static void apply_layout(ExtUiCtx *u, uint8_t *page, uint32_t count, int restore
     ext_menu_relayout_end_bar(page);
 }
 
+static void format_feature(uint32_t feature, const Z8FeatureRow *r, uint32_t lang, WBuf *b) {
+    uint8_t values[Z8_FEATURE_VALUES];
+    z8_features_get(feature, values);
+    if (r->choices) {
+        wb_kv_lbl(b, &r->title, &r->choices[z8_features_choice(r, values)], lang);
+    } else {
+        char text[Z8_FEATURE_TEXT] = {0};
+        r->show(values, text);
+        text[sizeof(text) - 1u] = 0;
+        wb_kv_a(b, &r->title, text, lang);
+    }
+}
+
 static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, uint32_t lang, WBuf *b) {
     wb_init(b);
     if (s->safe_bypass && u->view == VIEW_ROOT) {
@@ -935,14 +932,10 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
             wb_kv_lbl(b, &k_r_afopt, s->af_master_on ?
                       &k_af_strategy[s->af_b1_feat_mask >> Z8_AF_STRATEGY_SHIFT] : &k_off, lang);
         }
-#ifdef Z8_HS_RATE
-        else if (row == EXT_ROOT_HS_RATE_ROW) {
-            const char *hs_val = s->hs_c30_rate
-                ? (s->hs_c120_rate ? "40/140 fps" : "40/120 fps")
-                : (s->hs_c120_rate ? "30/140 fps" : "30/120 fps");
-            wb_kv_a(b, &k_r_hsrate, hs_val, lang);
+        else if (row < EXT_ROOT_DIAG_ROW) {
+            uint32_t n = row - EXT_ROOT_FEATURES;
+            format_feature(n, &z8_features[n].root, lang, b);
         }
-#endif
         else if (row == EXT_ROOT_DIAG_ROW) wb_cat_w(b, pick4(&k_r_diag, lang));
         else wb_cat_w(b, pick4(&k_back, lang));
         break;
@@ -1325,20 +1318,10 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
         }
         break;
 
-#ifdef Z8_HS_RATE
-    case VIEW_HS_RATE:
+    case VIEW_FEATURE:
         if (row == 0u) wb_cat_w(b, pick4(&k_back_up, lang));
-        else if (row == 1u) wb_kv_a(b, &k_hs_c30, s->hs_c30_rate ? "40 fps" : "30 fps", lang);
-        else if (row == 2u) wb_kv_a(b, &k_hs_c120, s->hs_c120_rate ? "140 fps" : "120 fps", lang);
-        else {
-            wb_cat_w(b, pick4(&k_hs_status, lang));
-            wb_cat_a(b, ": "); wb_cat_u32(b, s->hs_c40_overrides);
-            wb_cat_a(b, "/"); wb_cat_u32(b, s->hs_c140_overrides);
-            wb_cat_a(b, " BLK "); wb_cat_u32(b, s->hs_c40_gate_misses);
-            wb_cat_a(b, "/"); wb_cat_u32(b, s->hs_c140_gate_misses);
-        }
+        else format_feature(u->feature, &z8_features[u->feature].rows[row - 1u], lang, b);
         break;
-#endif
 
     case VIEW_DIAG:
         if (row == 0u) wb_cat_w(b, pick4(&k_back_up, lang));
@@ -1397,7 +1380,7 @@ static void render_view(ExtUiCtx *u, uint8_t *page, int relayout, int restore_ro
     uint32_t lang = ROM_LANGUAGE();
     u->help_safe = !snap.safe_bypass ? 0u : (snap.bypass_reason == Z8_NF_BYPASS_SAFE_FLAG ? 2u : 1u);
     u->help_empty = !snap.fp_person_count;
-    uint32_t cnt = view_row_count(u->view, &snap);
+    uint32_t cnt = view_row_count(u->view, u->feature, &snap);
     if (u->view == VIEW_C64_DEL) {
         u->c64_del_count = ext_cfg_list_c64_slots(u->c64_del_items, 110u);
         if (u->c64_del_count > 110u) u->c64_del_count = 110u;
@@ -1672,11 +1655,12 @@ int ext_menu_activate(void *action_arg) {
     }
 
     if (u->view == VIEW_ROOT) {
-        if (row <= 3u || row == 5u || row == 6u || row == 7u ||
-#ifdef Z8_HS_RATE
-            row == EXT_ROOT_HS_RATE_ROW ||
-#endif
-            row == EXT_ROOT_DIAG_ROW) {
+        uint32_t feature = row - EXT_ROOT_FEATURES;
+        int is_feature = row >= EXT_ROOT_FEATURES && feature < z8_feature_menus;
+        if (is_feature && !z8_features[feature].row_count) {
+            z8_features_press(feature, &z8_features[feature].root);
+            render_view(u, u->page, first_post_entry, 0);
+        } else if (row <= 3u || row == 5u || row == 6u || row == 7u || is_feature || row == EXT_ROOT_DIAG_ROW) {
             u->root_row = (uint16_t)ld_u16(u->page + 0x32u);
             u->root_scroll = (uint16_t)ld_u16(u->page + 0x58u);
             u->root_focus = row;
@@ -1688,10 +1672,9 @@ int ext_menu_activate(void *action_arg) {
                       (row == 5u) ? VIEW_SQ :
                       (row == 6u) ? VIEW_FACEPRIO :
                       (row == 7u) ? VIEW_AF_OPT :
-#ifdef Z8_HS_RATE
-                      (row == EXT_ROOT_HS_RATE_ROW) ? VIEW_HS_RATE :
-#endif
+                      is_feature ? VIEW_FEATURE :
                       VIEW_DIAG;
+            u->feature = is_feature ? feature : 0u;
             u->reset_armed = 0u;
             u->reset_done = 0u;
             u->face_del_armed = 0u;
@@ -2035,15 +2018,9 @@ int ext_menu_activate(void *action_arg) {
         }
         break;
 
-#ifdef Z8_HS_RATE
-    case VIEW_HS_RATE:
-        if (row == 1u && !s.safe_bypass) {
-            ext_cfg_apply_hs_rate(s.hs_c30_rate ? 0u : 1u, s.hs_c120_rate);
-        } else if (row == 2u && !s.safe_bypass) {
-            ext_cfg_apply_hs_rate(s.hs_c30_rate, s.hs_c120_rate ? 0u : 1u);
-        }
+    case VIEW_FEATURE:
+        z8_features_press(u->feature, &z8_features[u->feature].rows[row - 1u]);
         break;
-#endif
 
     case VIEW_DIAG:
         if (row == 5u && !s.safe_bypass) {

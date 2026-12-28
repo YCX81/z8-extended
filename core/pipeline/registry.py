@@ -148,8 +148,7 @@ def build_plan(
     registry = load_registry()
     enabled = resolve_selection(registry, profile=profile, enable=enable, disable=disable)
     # A module with requires_compat exists only when each adapter it names is
-    # active in this build. It moves from enabled to disabled, where it is
-    # represented by its stub.
+    # active in this build. It moves from enabled to disabled.
     active_compat = ({'nfp'} if with_nfp else set()) | ({'spaf'} if with_spaf else set())
     enabled = [m for m in enabled
                if set(registry['modules'][m].get('requires_compat', ())) <= active_compat]

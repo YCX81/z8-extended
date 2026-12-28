@@ -3,8 +3,8 @@
  * Entries of the CL / CH pre-capture hooks.  Each one stands for a stock call (or
  * its address), keeps what that call keeps, and x18.
  *
- * live_shutter_prepare_entry / live_shutter_fire_entry are the live-photo
- * module's hooks on the same two calls: they run behind ours.
+ * bp_shot_entry and bp_end_entry share their calls with another module. The
+ * build defines <entry>_next as the handler that runs behind ours.
  */
         .macro ENTRY name
         .section .text.\name, "ax", %progbits
@@ -109,7 +109,7 @@
         b.eq 3f
         ret                             /* nothing */
 2:      strb wzr, [x0, #8]              /* silent */
-1:      b live_shutter_prepare_entry
+1:      b bp_shot_entry_next
 3:      mov w0, wzr                     /* the end of the burst instead */
         GOTO 0x40F9CD54
 
@@ -119,7 +119,7 @@
         mov w16, w0
         RESTORE
         mov w0, w16
-        b live_shutter_fire_entry
+        b bp_end_entry_next
 
         ENTRY bp_dark_entry
         SAVE
@@ -165,9 +165,7 @@ bp_button_entry:                       /* w21 = the button's function */
         ENTRY bp_picture_entry
         ldr x8, [x19, #0x90]
         cbz x8, 1f
-        movz x9, #0xD088
-        movk x9, #0x1171, lsl #16
-        movk x9, #0xA, lsl #32
+        ldr x9, =bp_session_state + 8
         ldr x9, [x9]
         cbz x9, 1f
         ldr x9, [x8, #8]

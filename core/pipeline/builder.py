@@ -36,24 +36,28 @@ from core.package import (
     stamp_identity,
 )
 from core.package.z8_package import eg_module_name, package_filename, sha256_bytes, sha256_file
+from core.pipeline import features
 from core.pipeline.ownership import Hook, WriteLedger, read_link_map, source_owner, symbol_owners
 from core.pipeline.registry import REPO_ROOT, build_plan, load_registry
 from core.pipeline.resources import RW_ALIAS, RW_ALIAS_DELTA, areas_for_plan, audit_resources, dram_regions, load_resources, protected_addresses
 from core.pipeline.zone import (
+    CORE_PREFIX,
     RW_VIEW,
     TRIAL_ZONE,
     ZONE,
+    absent_source,
     check_references,
     check_sections,
     check_targets,
     compile_command,
     drop_own_state_uses,
-    feature_define,
     ir_command,
     linker_sections,
     load_manifests,
     module_sizes,
+    next_symbols,
     object_sections,
+    shared_hooks,
     unit_constants,
     unit_object,
     zone_report,
@@ -249,6 +253,7 @@ BIRD_AF_HOOKS = (
 )
 BOOT_ZONE = (0x401FEB00, 0x401FEF00)
 BOOT_ZONE_UNITS = ('boot_zone.c', 'boot_zone_hooks.S')
+FEATURE_UNITS = ('z8_features.c', 'z8_system.c')
 BOOT_ZONE_HOOKS = (
     (0x40D6950C, '5319480a', 'z8_boot_check_entry', True),
     (0x41184DD0, '3493ec97', 'z8_boot_copy_entry',  True),
@@ -483,8 +488,7 @@ def required_paths_for_plan(plan: dict, *, font_path: Path | None = None) -> lis
     for mid, manifest in load_manifests(r).items():
         if mid in plan['zone_modules']:
             req += [r / 'modules' / mid / name for name in manifest['units']]
-        else:
-            req.append(r / load_registry()['modules'][mid]['stub_source'])
+    req += [r / 'core/runtime/features' / name for name in FEATURE_UNITS]
     req += [r / 'core/runtime/boot_zone' / name for name in (*BOOT_ZONE_UNITS, 'boot_zone.h')]
     if plan['compat_nfp_enabled']:
         req += [
@@ -1262,8 +1266,11 @@ SECTIONS {
     # Modules with a module.json. The linker places them, see core/pipeline/zone.py.
     manifests = load_manifests(REPO_ROOT)
     zone_modules = plan['zone_modules']
-    zone_stubs = [REPO_ROOT / load_registry()['modules'][m]['stub_source'] for m in manifests if m not in zone_modules]
-    zone_defines = [f'-D{feature_define(m)}' for m in zone_modules]
+    selected = {m: manifests[m] for m in zone_modules}
+    feature_tables = obj / 'z8_feature_tables.c'
+    feature_tables.write_text(features.generate_c(zone_modules, manifests), encoding='utf-8')
+    absent_exports = obj / 'z8_absent_exports.S'
+    absent_exports.write_text(absent_source(zone_modules, manifests), encoding='utf-8')
     # 1e. Ext menu + slotcard + pair_journal + optional usb-diag + sq-video + xm6_c2_probe
     ext_flags = [
         '--target=aarch64-none-elf', '-mcpu=cortex-a53', '-Oz', '-std=c11', '-ffreestanding', '-fno-builtin',
@@ -1304,14 +1311,12 @@ SECTIONS {
         sq_tables,
         fp_src / 'integration/z8_xm6_c2_probe.c',
         *([] if plan.get('bird_af_enabled') else [REPO_ROOT / 'modules/bird-af/stub/bird_af_stub.c']),
-        *zone_stubs,
     ]
     for src_p in ext_c_srcs:
-        o = obj / (f'zonestub_{src_p.name}.o' if src_p in zone_stubs else f'v71nf_ext_{src_p.name}.o')
+        o = obj / f'v71nf_ext_{src_p.name}.o'
         ext_objs.append(o)
         bird = ['-DZ8_BIRD_AF'] if src_p.name == 'ext_menu_ui.c' and plan.get('bird_af_enabled') else []          # the row of modules/bird-af
-        zone_flags = zone_defines if src_p.name in ('ext_menu_ui.c', 'ext_cfg.c') else []
-        cc_pool.add([live_clang, *ext_flags, *bird, *zone_flags, '-c', str(src_p), '-o', str(o)], o)
+        cc_pool.add([live_clang, *ext_flags, *bird, '-c', str(src_p), '-o', str(o)], o)
     ext_asm_srcs = [sq_src_dir / 'sq_hooks.S']
     if plan.get('usb_diag_enabled'):
         ext_asm_srcs.insert(0, ptp_src_dir / 'z8_nf_ptp_trampoline.S')
@@ -1409,8 +1414,9 @@ SECTIONS {
         s3_fonts = s3 / 'fonts'
         s3_fonts.mkdir(parents=True, exist_ok=True)
         font_zh = REPO_ROOT / 'core/font-cjk'
+        shown = json.dumps(features.shown_characters(REPO_ROOT, manifests), ensure_ascii=False)
         font_key = hashlib.sha256(
-            (font_sha + sha256_file(font_zh / 'build_cjk_hif.py') + STOCK_MAIN_SHA256).encode()
+            (font_sha + sha256_file(font_zh / 'build_cjk_hif.py') + STOCK_MAIN_SHA256 + shown).encode()
         ).hexdigest()[:24]
         font_stamp = s3_fonts / '.cjk_cache_key'
         if (
@@ -1420,8 +1426,9 @@ SECTIONS {
             or not font_stamp.is_file()
             or font_stamp.read_text(encoding='utf-8').strip() != font_key
         ):
+            (s3_fonts / 'shown.json').write_text(shown, encoding='utf-8')
             subprocess.run([
-                sys.executable, '-B', str(font_zh / 'build_cjk_hif.py'),
+                sys.executable, '-B', str(font_zh / 'build_cjk_hif.py'), '--text', str(s3_fonts / 'shown.json'),
                 '--stock-main', str(stock_main_path), '--ttf', str(fp), '--out-dir', str(s3_fonts),
             ], check=True)
             font_stamp.write_text(font_key + '\n', encoding='utf-8')
@@ -1471,6 +1478,11 @@ SECTIONS {
             o.with_suffix('.ll').unlink(missing_ok=True)
             if unit.endswith('.c'):
                 cc_pool.add(ir_command(command, o.with_suffix('.ll')), o.with_suffix('.ll'))
+    # The shared service of these modules and the tables for this selection are in the zone as well.
+    feature_sources = [*(REPO_ROOT / 'core/runtime/features' / name for name in FEATURE_UNITS), feature_tables, absent_exports]
+    feature_objs = [obj / f'{CORE_PREFIX}_{src.name}.o' for src in feature_sources]
+    for src, o in zip(feature_sources, feature_objs):
+        cc_pool.add(compile_command(live_clang, src.parent, {'include': []}, src.name, inc_dir, o), o)
     boot_objs = [obj / f'bootzone_{name}.o' for name in BOOT_ZONE_UNITS]
     for name, o in zip(BOOT_ZONE_UNITS, boot_objs):
         boot_dir = REPO_ROOT / 'core/runtime/boot_zone'
@@ -1566,7 +1578,7 @@ SECTIONS {
         '*filmsim_*.o *v71r7_b1_*.o *v71r7_b2_*.o *v71nf_ext_*.o '
         '*v71nf_fpf2_*.o *v71nf_reid_*.o *v71nf_uxgrid_*.o *v71nf_p0ux_*.o '
         '*v71nf_aicore_*.o *v71nf_aiext_*.o *v71nf_r10_*.o *v71nf_r10m_*.o '
-        '*v71nf_enrux_*.o *v71nf_fv_*.o *v71nf_c2hd_*.o *v71nf_bnp_*.o *v71nf_bird_*.o *v71nf_fc2z_*.o *zone_*.o *zonestub_*.o *bootzone_*.o'
+        '*v71nf_enrux_*.o *v71nf_fv_*.o *v71nf_c2hd_*.o *v71nf_bnp_*.o *v71nf_bird_*.o *v71nf_fc2z_*.o *zone_*.o *zonecore_*.o *bootzone_*.o'
     )
     filmsim_inc_body = (filmsim_dir / 'filmsim_section.ld.inc').read_text(encoding='utf-8')
     filmsim_inc_body = filmsim_inc_body.replace(
@@ -1616,7 +1628,7 @@ SECTIONS {
     for lo, hi in (ZONE, TRIAL_ZONE, BOOT_ZONE, BOOT_MARK_FLASH):
         if any(stage0_bytes[lo - BASE:hi - BASE]):
             raise ValueError(f'{lo:#x}..{hi:#x} is reserved for automatic placement but not empty')
-    for owner, objects in (('core', boot_objs), *zone_objs.items()):
+    for owner, objects in (('core', [*boot_objs, *feature_objs]), *zone_objs.items()):
         for o in objects:
             if bad := check_sections(f'{owner} {o.name}', object_sections(o.read_bytes())):
                 raise ValueError('; '.join(bad))
@@ -1636,7 +1648,7 @@ SECTIONS {
 {zone_code}{zone_state}"""
 
     ld1_body = f"""
-ENTRY(live_ui_system_dispatch)
+ENTRY(z8_system_dispatch)
 SECTIONS {{
   .core2_hd 0x4018e000 : {{
     *v71nf_c2hd_z8_c2_hd.c.o(.core2_hd.text.bhaf_b1 .core2_hd.text.bhaf_ext .core2_hd.text.bhaf_p3 .core2_hd.text.bhaf_grid .core2_hd.text.bhaf_req .text*)
@@ -1775,8 +1787,7 @@ SECTIONS {{
     *v71nf_c2hd_z8_c2_hd.c.o(.core2_hd.text.bhaf_ppl .core2_hd*)
     *v71nf_c2hd_z8_m1_u384_arm64.c.o(.core2_hd_ext*)
     *v71nf_fc2z_z8_people_async_coord.c.o(.face_c2_zoom.text.z8_fhb1_publish_p0_body_telem)
-    *v71nf_ext_ext_cfg.c.o(.text.ext_hsrate_cfg_* .text.ext_cfg_apply_hs_rate .text.ext_cfg_apply_faceprio .text.ext_cfg_apply_lut .text.ext_cfg_apply_live .text.ext_cfg_apply_filmsim .text.ext_cfg_apply_af_opt .text.ext_cfg_apply_sq_reset_all)
-    *zonestub_*.o(.text*)
+    *v71nf_ext_ext_cfg.c.o(.text.ext_cfg_apply_faceprio .text.ext_cfg_apply_lut .text.ext_cfg_apply_live .text.ext_cfg_apply_filmsim .text.ext_cfg_apply_af_opt .text.ext_cfg_apply_sq_reset_all)
     . = ALIGN(16);
     *v71nf_c2hd_z8_c2_hd.c.o(.rodata*)
   }}
@@ -2084,7 +2095,8 @@ SECTIONS {{
         else 'PROVIDE(sq_imenu_tile0_chain = sq_imenu_tile0_default);\n'
     )
     ld1_path.write_text(
-        '\n'.join(f'{k} = {v:#x};' for k, v in defs.items()) + '\n' + tile0_chain_def + ld1_body,
+        '\n'.join(f'{k} = {v:#x};' for k, v in defs.items()) + '\n'
+        + ''.join(f'{k} = {v};\n' for k, v in next_symbols(zone_modules, manifests).items()) + tile0_chain_def + ld1_body,
         encoding='utf-8',
     )
     elf1 = s1 / 'payload.elf'
@@ -2092,11 +2104,11 @@ SECTIONS {{
         live_objs + filmsim_objs + b1_objs + b2_objs + ext_objs
         + fpf2_objs + reid_p0_objs + aicore_objs + aiext_objs
         + r10_objs + r10m_objs + enrux_objs + fv_objs + core2_hd_objs
-        + bodynp_objs + face_c2_zoom_objs + uxgrid_objs + p0ux_objs + bird_objs + boot_objs + [o for objects in zone_objs.values() for o in objects]
+        + bodynp_objs + face_c2_zoom_objs + uxgrid_objs + p0ux_objs + bird_objs + boot_objs + feature_objs + [o for objects in zone_objs.values() for o in objects]
     )
     exports_s1 = {
         # Live v37 + compose + review + duplex shutter + hangfix ROM hooks
-        'live_ui_menu_text', 'live_ui_system_dispatch', 'live_press_entry', 'live_irq_entry',
+        'live_ui_menu_text', 'z8_system_dispatch', 'live_press_entry', 'live_irq_entry',
         'live_start_entry', 'live_stop_entry', 'live_hold_entry', 'live_pool_wrap',
         'live_closed_entry', 'live_finalize_wrap', 'live_event_wrap', 'live_writer_wrap',
         'live_open_wrap', 'live_w5_bringup_entry', 'live_pb_dec_res_wrap', 'live_shutter_entry', 'live_dcf_dir_filter',
@@ -2383,15 +2395,15 @@ SECTIONS {
     symbols.update({k: v for k, v in pb_syms.items() if k.startswith('pb_')})
 
     # Every linked section belongs to the module of its source file, whichever bank holds it.
-    generated = {sq_tables: sq_src_dir}
+    generated = {sq_tables: sq_src_dir, feature_tables: REPO_ROOT / 'core', absent_exports: REPO_ROOT / 'core'}
     script_built = {o: filmsim_dir for o in filmsim_objs}
     object_owner = {}
     for o in [*all_s1_objs, *pb_objs]:
         src = cc_pool.sources.get(o) or script_built[o]
         object_owner[o] = source_owner(generated.get(src, src), REPO_ROOT)
     depends = {mid: set(m.get('depends', ())) for mid, m in load_registry()['modules'].items()}
-    selected = {m: manifests[m] for m in zone_modules}
-    if bad := check_references({o: object_owner[o] for o in all_s1_objs}, selected, depends):
+    if bad := check_references({o: object_owner[o] for o in all_s1_objs}, selected, depends,
+                               tables=feature_objs[feature_sources.index(feature_tables)]):
         raise ValueError('; '.join(bad))
     placed = read_link_map((s1 / 'payload.map').read_text(encoding='utf-8'), object_owner)
     if bad := check_targets(symbols, placed, selected):
@@ -2472,11 +2484,14 @@ SECTIONS {
     symbol_owner = symbol_owners(object_owner)
     installed: list[Hook] = []
 
+    # A module with `before` takes the place of the handler that the table names. That one runs after it.
+    first = {at: chain[0][1]['handler'] for at, chain in shared_hooks(zone_modules, manifests).items()}
+
     # Install hooks (zero lab HIL / zero AFY1 / zero C2 timing / zero usb_unblock; usb-diag optional default OFF)
     for at, exp_hex, sname, is_call in [
         (0x403DB694, '1f180071', 'ext_menu_page_lookup',    False),
         (0x4032E130, '098995d2', 'live_ui_menu_text',       False),
-        (0x40D60EC8, 'f963bca9', 'live_ui_system_dispatch', False),
+        (0x40D60EC8, 'f963bca9', 'z8_system_dispatch',      False),
         (0x40FDC9C8, 'bf95e817', 'live_press_entry',        False),
         (0x40E90838, 'f37bbfa9', 'live_irq_entry',          False),
         (0x40C26804, '080440b9', 'live_start_entry',        False),
@@ -2552,13 +2567,25 @@ SECTIONS {
         (0x40FF1194, '1f2d0094', 'z8_cv_thresh_s2_trampoline', True),
         *(BIRD_AF_HOOKS if plan.get('bird_af_enabled') else ()),
         *BOOT_ZONE_HOOKS,
-        *((int(h['va'], 16), h['stock'], h['handler'], h['kind'] == 'BL') for m in zone_modules for h in manifests[m]['hooks']),
     ]:
+        sname = first.pop(at, sname)
         installed.append(Hook(at, sname, symbols[sname], 'BL' if is_call else 'B'))
         if sname != 'live_writer_wrap':
             # exp_hex holds every instruction that the handler replaces.
             assert s1_img[at - BASE:at - BASE + len(exp_hex) // 2].hex() == exp_hex, (hex(at), sname)
         s1_img[at - BASE:at - BASE + 4] = enc_branch(at, symbols[sname], link=is_call)
+    if first:
+        raise ValueError(f'No hook to share at {", ".join(map(hex, first))}')
+    for mid, m in selected.items():
+        for h in m['hooks']:
+            if 'before' in h:
+                continue
+            at, old = int(h['va'], 16) - BASE, bytes.fromhex(h['stock'])
+            if s1_img[at:at + len(old)] != old:
+                raise ValueError(f'module:{mid}: {h["va"]} is not stock')
+            hook = Hook(at + BASE, h['handler'], symbols[h['handler']], h['kind'], len(old))
+            s1_img[at:at + hook.size] = hook.encode(old)
+            installed.append(hook)
 
     evf_ptr_at = s0_syms['fx_native_display_profile'] + 0x100
     s1_img[evf_ptr_at - BASE:evf_ptr_at - BASE + 8] = struct.pack('<Q', symbols['live_ui_evf_submit'])
@@ -2593,6 +2620,9 @@ SECTIONS {
 
     # RAM init patches: Setup Ext (2) + Native S&Q (8) + Native Photo f2 (3) + optional Photo LUT Row 47 (2)
     gen_ext = load_mod('z8ext_gen_ext', ext_menu_dir / 'gen_ext_menu_tables.py')
+    if plan['font_cjk_enabled']:
+        gen_ext.audit_stage3_cjk_glyphs(stage0_bytes, gen_ext.menu_texts(ext_menu_dir / 'ext_menu_ui.c') + features.label_source(selected),
+                                        s3_fonts / 'cjk_ext_1.hif', s3_fonts / 'cjk_ext_2.hif')
     gen_fpf2 = load_mod('z8ext_gen_fpf2', fp_ui / 'gen_fp_f2_tables.py')
     ram_patches = [
         ('core', gen_ext.build_ram_init_patches(
