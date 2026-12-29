@@ -126,9 +126,9 @@ void lut_dial_keys(uint32_t *words)
     int32_t delta = (int32_t)(words[4] + words[5]);
 
     g_pressed = 0;
-    if (!photo_service_enabled() || !imenu_open() || !is_bound(__atomic_load_n(&g_bank, __ATOMIC_ACQUIRE), IMENU_TILE) ||
-        !dial_catalog_count())
+    if (!photo_service_enabled() || !imenu_open() || !is_bound(__atomic_load_n(&g_bank, __ATOMIC_ACQUIRE), IMENU_TILE))
         return;
+    /* Also without a list: the stock code would give OK and the dials to the first tile. */
     g_pressed = ok;
     if (delta)
         cycle(delta);

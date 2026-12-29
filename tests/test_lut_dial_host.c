@@ -185,7 +185,7 @@ static uint32_t get(uint32_t id)
     assert(id >= 0x1739 && id < 0x1739 + 12);
     return g_function[g_bank][id - 0x1739];
 }
-static uint32_t *top_page(void) { return &g_top_page; }
+static const volatile uint32_t *top_page(void) { return &g_top_page; }
 static void clear_touch(uintptr_t w) { assert(w == 8); g_cleared++; }
 static void *find_widget(uint32_t id, void *parent) { (void)parent; return &g_widget_icon[id - 0xA70]; }
 static void set_tile_icon(void *widget, uint32_t icon) { *(uint32_t *)widget = icon; }
@@ -479,6 +479,15 @@ static void test_imenu(void)
     assert(lut_dial_release(0, 3) == 1 && !strcmp(g_selected, dial_catalog_path(1)) && g_cleared == 2);
     assert(!lut_dial_release(1, 3) && !lut_dial_release(0, 4) && !lut_dial_release(0, 0xFFFF));
     loaded();
+
+    g_epoch++;                                   /* no list: nothing is selected, and the keys stay on this tile */
+    assert(!dial_catalog_count());
+    g_selects = 0;
+    words[0] = 0x8000; words[1] = 1; words[4] = 1; words[5] = 1;
+    lut_dial_keys(words);
+    assert(!words[0] && !words[1] && !words[4] && !words[5] && !g_selects);
+    g_epoch--;
+    assert(dial_catalog_count());
 
     words[0] = 0x8000;
     g_top_page = 0x1230000;                      /* other page, other menu, other tile */
