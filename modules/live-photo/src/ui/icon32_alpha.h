@@ -145,7 +145,7 @@ static uint32_t icon32_paint_scene(FxNativeDisplay *d,const FxNativeDisplayProfi
     uint32_t keys[]={0x1131u,0x1130u,0x1170u,0x1102u,0x1104u,0x1105u,0x1100u};
     const int32_t values[]={0,0,0,1,0x2000,0x1f00,0x1401};
     int32_t old[7];uint32_t changed=0;
-    for(uint32_t i=0;i<7u;i++)old[i]=ICON32_VG(p,vgGeti,int32_t (*)(uint32_t))(keys[i]);
+    for(uint32_t i=0;i<7u;i++)old[i]=(int32_t)ICON32_VG(p,vgGeti,uint32_t (*)(uint32_t))(keys[i]);
     uint32_t error=ICON32_VG(p,vgGetError,uint32_t (*)(void))();
     if(error)goto restore;
     for(;changed<7u;changed++)ICON32_VG(p,vgSeti,void (*)(uint32_t,int32_t))(keys[changed],values[changed]);
