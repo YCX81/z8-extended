@@ -140,6 +140,10 @@ class GyroflowModuleTests(unittest.TestCase):
             self.assertEqual(p1['header']['width'], 3840)
             self.assertEqual(p1['header']['height'], 2160)
             self.assertEqual(p1['header']['readout_us'], 14300.0)
+            self.assertEqual(p1['header']['firmware'], 'Ver.03.11-EL1')
+            self.assertEqual(p1['header']['imu_orientation'], 'XYZ')
+            self.assertEqual(p1['header']['pixel_pitch_nm'], [4350, 4350])
+            self.assertEqual(p1['header']['sensor_size'], [8256, 4644])
             self.assertAlmostEqual(p1['first_frame']['focal_mm'], 54.0, places=2)
             self.assertAlmostEqual(p1['first_frame']['exposure_us'], 8000.0, places=1)
 

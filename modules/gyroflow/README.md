@@ -55,6 +55,14 @@ All code is integer code for EL1. Buffers come from the General pool, about 72 K
   to four clips over a restart.
 - A movie that the camera did not close properly is not changed.
 
+## Opening the files in Gyroflow
+
+- The numbers of the header fields must be those of `gyroflow.proto` in telemetry-parser. `z8_gyro_tool.py verify-mov`
+  checks them. With a wrong one, Gyroflow drops the whole first message and does not know the size of the sensor.
+- Gyroflow 1.7.1 does not find the data in a MOV or MP4 by itself. Its Nikon parser takes every file from a Nikon
+  camera first, and that parser does not look at this track. Until this changes in telemetry-parser, make a `.gcsv`
+  from the `~GY` file on the card with `z8_gyro_tool.py gcsv`, and load it as motion data.
+
 ## Tools and tests
 
 - `host/z8_gyro_tool.py`: `inspect`, `verify-mov`, `gcsv`, `embed` and `calibrate-ibis` on a computer. `embed` adds the

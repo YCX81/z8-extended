@@ -732,35 +732,40 @@ static uint32_t build_gyroflow_header_pb(uint8_t *out, uint32_t cap,
                                          uint32_t readout_f0_us)
 {
     PbBuf pb = { out, 0u, cap, 0 };
-    uint8_t cam_buf[128], vid_buf[64];
+    uint8_t cam_buf[160], vid_buf[64];
+    uint32_t fps = z8_gf_ratio_to_f32_bits(1000000u, mov->t_us, 0);
     PbBuf cam = { cam_buf, 0u, (uint32_t)sizeof(cam_buf), 0 };
     PbBuf vid = { vid_buf, 0u, (uint32_t)sizeof(vid_buf), 0 };
 
-    /* Camera/Sensor info (Header sub-message field 1..10) */
+    /* The numbers are those of gyroflow.proto in telemetry-parser. A wrong one makes Gyroflow reject the
+     * whole first message, and with it the sensor size that it needs for the focal length in pixels. */
+
+    /* Header.CameraMetadata */
     pb_str(&cam, 1u, "Nikon");
     pb_str(&cam, 2u, "NIKON Z 8");
-    pb_str(&cam, 3u, "Ver.03.11-EL1");
-    pb_str(&cam, 4u, "NIKON");
-    pb_str(&cam, 5u, mov->lens_name[0] ? mov->lens_name : "NIKKOR Z");
-    pb_u64(&cam, 6u, 4350u); /* pixel_pitch_x nm */
-    pb_u64(&cam, 7u, 4350u); /* pixel_pitch_y nm */
-    pb_u64(&cam, 8u, 8256u); /* sensor full width  */
-    pb_u64(&cam, 9u, 4644u); /* sensor 16:9 height */
-    pb_f32(&cam, 10u, UINT32_C(0x3F800000)); /* pixel_scale = 1.0f */
+    pb_str(&cam, 4u, "Ver.03.11-EL1");
+    pb_str(&cam, 5u, "NIKON");
+    pb_str(&cam, 6u, mov->lens_name[0] ? mov->lens_name : "NIKKOR Z");
+    pb_u64(&cam, 7u, 4350u);  /* pixel_pitch_x_nm */
+    pb_u64(&cam, 8u, 4350u);  /* pixel_pitch_y_nm */
+    pb_u64(&cam, 9u, 8256u);  /* sensor_pixel_width */
+    pb_u64(&cam, 10u, 4644u); /* sensor_pixel_height, of the 16:9 area */
+    pb_str(&cam, 13u, "XYZ"); /* imu_orientation */
 
-    /* Video stream info */
+    /* Header.ClipMetadata */
     pb_u64(&vid, 1u, mov->vw);
     pb_u64(&vid, 2u, mov->vh);
     pb_f64(&vid, 3u, z8_gf_u64_to_f64_bits((uint64_t)mov->nframes * (uint64_t)mov->t_us));
-    pb_f32(&vid, 4u, z8_gf_ratio_to_f32_bits(1000000u, mov->t_us, 0));
+    pb_f32(&vid, 4u, fps);    /* record_frame_rate */
+    pb_f32(&vid, 5u, fps);    /* sensor_frame_rate */
+    pb_f32(&vid, 6u, fps);    /* file_frame_rate */
+    pb_u64(&vid, 8u, 201u);   /* imu_sample_rate */
+    pb_f64(&vid, 11u, z8_gf_u64_to_f64_bits((uint64_t)readout_f0_us));
+    pb_u64(&vid, 12u, 0u);    /* TopToBottom */
 
     pb_bytes(&pb, 1u, cam.buf, cam.pos);
     pb_bytes(&pb, 2u, vid.buf, vid.pos);
-    pb_str(&pb, 3u, "XYZ");
-    pb_u64(&pb, 8u, 201u);
-    pb_f64(&pb, 11u, z8_gf_u64_to_f64_bits((uint64_t)readout_f0_us));
-    pb_u64(&pb, 12u, 0u);
-    return pb.overflow ? 0u : pb.pos;
+    return (pb.overflow || cam.overflow || vid.overflow) ? 0u : pb.pos;
 }
 
 /* ============================================================================

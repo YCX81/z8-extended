@@ -204,6 +204,30 @@ def decode_pb_fields(buf: bytes) -> list[tuple[int, int, object]]:
     return out
 
 
+# Wire types of gyroflow.proto (telemetry-parser): 0 varint, 1 double, 2 string or message, 5 float
+HEADER_WIRE = {1: 2, 2: 2}
+CAMERA_WIRE = {1: 2, 2: 2, 3: 2, 4: 2, 5: 2, 6: 2, 7: 0, 8: 0, 9: 0, 10: 0, 11: 5, 12: 2, 13: 2, 14: 2, 15: 2, 16: 2}
+CLIP_WIRE = {1: 0, 2: 0, 3: 1, 4: 5, 5: 5, 6: 5, 7: 0, 8: 0, 9: 2, 10: 5, 11: 1, 12: 0}
+
+
+def check_header(buf: bytes) -> None:
+    """Gyroflow drops the first message when one field of the header has a type other than in gyroflow.proto."""
+    def check(data: bytes, wire: dict[int, int], name: str) -> dict[int, object]:
+        out = {}
+        for field, wt, value in decode_pb_fields(data):
+            if wire.get(field) != wt:
+                raise ValueError(f'{name} field {field} has wire type {wt}, gyroflow.proto has {wire.get(field)}')
+            out[field] = value
+        return out
+    header = check(buf, HEADER_WIRE, 'Header')
+    camera = check(header.get(1, b''), CAMERA_WIRE, 'CameraMetadata')
+    clip = check(header.get(2, b''), CLIP_WIRE, 'ClipMetadata')
+    missing = [f'CameraMetadata {f}' for f in (1, 2, 5, 6, 7, 8, 9, 10) if f not in camera]
+    missing += [f'ClipMetadata {f}' for f in (1, 2, 3, 4, 5, 6, 8, 11) if f not in clip]
+    if missing:
+        raise ValueError('header without ' + ', '.join(missing))
+
+
 def verify_mov_file(path: Path) -> dict:
     raw = path.read_bytes()
     pos = 0
@@ -273,18 +297,22 @@ def verify_mov_file(path: Path) -> dict:
             if fdict.get(1, [b''])[0] != b'GyroflowProtobuf':
                 raise ValueError(f'Frame {k} bad magic')
             if k == 0 and 3 in fdict:
+                check_header(fdict[3][0])
                 hdr_f = dict((fn, fv) for fn, _, fv in decode_pb_fields(fdict[3][0]))
                 cam_f = dict((fn, fv) for fn, _, fv in decode_pb_fields(hdr_f[1]))
                 vid_f = dict((fn, fv) for fn, _, fv in decode_pb_fields(hdr_f[2]))
                 result['header'] = {
                     'brand': cam_f.get(1, b'').decode('ascii', 'replace'),
                     'model': cam_f.get(2, b'').decode('ascii', 'replace'),
-                    'firmware': cam_f.get(3, b'').decode('ascii', 'replace'),
-                    'lens': cam_f.get(5, b'').decode('ascii', 'replace'),
+                    'firmware': cam_f.get(4, b'').decode('ascii', 'replace'),
+                    'lens': cam_f.get(6, b'').decode('ascii', 'replace'),
                     'width': vid_f.get(1),
                     'height': vid_f.get(2),
                     'fps': round(float(vid_f.get(4, 0.0)), 3),
-                    'readout_us': hdr_f.get(11),
+                    'readout_us': vid_f.get(11),
+                    'imu_orientation': cam_f.get(13, b'').decode('ascii', 'replace'),
+                    'pixel_pitch_nm': [cam_f.get(7), cam_f.get(8)],
+                    'sensor_size': [cam_f.get(9), cam_f.get(10)],
                 }
             fmeta_raw = fdict[4][0]
             fm_fields = decode_pb_fields(fmeta_raw)
@@ -819,20 +847,18 @@ def embed_mov_offline(
         hdr_pb = b''
         if k == 0:
             cam_pb = (
-                _pb_str(1, 'Nikon') + _pb_str(2, 'NIKON Z 8') + _pb_str(3, 'Ver.03.11-EL1')
-                + _pb_str(4, 'NIKON') + _pb_str(5, info['lens_name'])
-                + _pb_u64(6, 4350) + _pb_u64(7, 4350) + _pb_u64(8, 8256) + _pb_u64(9, 4644)
-                + _pb_f32(10, 1.0)
+                _pb_str(1, 'Nikon') + _pb_str(2, 'NIKON Z 8') + _pb_str(4, 'Ver.03.11-EL1')
+                + _pb_str(5, 'NIKON') + _pb_str(6, info['lens_name'])
+                + _pb_u64(7, 4350) + _pb_u64(8, 4350) + _pb_u64(9, 8256) + _pb_u64(10, 4644)
+                + _pb_str(13, 'XYZ')
             )
             vid_pb = (
                 _pb_u64(1, info['vw']) + _pb_u64(2, info['vh'])
                 + _pb_f64(3, float(info['nframes'] * t_us))
-                + _pb_f32(4, 1_000_000.0 / t_us)
+                + _pb_f32(4, 1_000_000.0 / t_us) + _pb_f32(5, 1_000_000.0 / t_us) + _pb_f32(6, 1_000_000.0 / t_us)
+                + _pb_u64(8, 201) + _pb_f64(11, float(r_us)) + _pb_u64(12, 0)
             )
-            hdr_pb = (
-                _pb_bytes(1, cam_pb) + _pb_bytes(2, vid_pb)
-                + _pb_str(3, 'XYZ') + _pb_u64(8, 201) + _pb_f64(11, float(r_us)) + _pb_u64(12, 0)
-            )
+            hdr_pb = _pb_bytes(1, cam_pb) + _pb_bytes(2, vid_pb)
 
         fixed_outer = 20 + (len(hdr_pb) + 3 if k == 0 else 0) + 3 + 4
         fmeta_budget = 512 - fixed_outer
