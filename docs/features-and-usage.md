@@ -480,7 +480,7 @@ Expands Photo & Video Custom Picture Controls from 9 stock slots (`C-1..C-9`) up
 ### 11.2 Gyroflow Data (`--enable gyroflow`)
 
 - **Location**: **`Z8 Extensions` → `Gyroflow data`**: `Off` (default), `On` or `Raw gyro`. Saved in `FWEXT/GYROFLO0.CFG` / `GYROFLO1.CFG`.
-- **What it does**: shortly after a recording (about a minute for a long one) the movie file contains the data that Gyroflow needs. Open the movie in Gyroflow; no other file and no synchronization is needed. For N-RAW, load the `.gcsv` file with the same name as motion data.
+- **What it does**: shortly after a recording (later for a long one) the movie file contains the data that Gyroflow needs. Open the movie in Gyroflow; no other file and no synchronization is needed. For N-RAW, load the `.gcsv` file with the same name as motion data.
 - **`On` or `Raw gyro`**: with in-body stabilization, `On` subtracts the movement of the image sensor from the gyro data. `Raw gyro` keeps the data as measured. Without in-body stabilization both are the same. With a stabilized lens nothing is subtracted, so switch the lens stabilization off.
 - **While the data is written** you can record, take photos and switch the camera off. The camera continues later, also after a restart or when you insert the card again. The movie can be played at any time.
 - **Files**: a `.~GY` file stays next to each movie. You can delete it once the movie has its data. If something fails, a small `.z8a` file tells why, and the movie stays as the camera recorded it.

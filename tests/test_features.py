@@ -184,8 +184,8 @@ class GenerateTests(unittest.TestCase):
         show_only = {'menu': {**STATUS, 'show': 'show_status', 'title': 'a "b" \\ c'}}
         events_only = {'events': {'tick': 'ev_tick', 'start': 'ev_start'}}
         extra = {'demo': GOOD, 'settings': settings_only, 'show': show_only, 'events': events_only, 'nothing': {}}
-        shipped = list(MANIFESTS)
-        cases = [([], MANIFESTS, (0, 0, 0)), (['burst-precapture'], MANIFESTS, (0, 0, 0)), (['dx-fx'], MANIFESTS, (1, 1, 0)), (shipped, MANIFESTS, (5, 4, 2)),
+        shipped = [m for m in MANIFESTS if m != 'dx-fx-sim']      # a test module; the list has no row left for it
+        cases = [([], MANIFESTS, (0, 0, 0)), (['burst-precapture'], MANIFESTS, (0, 0, 0)), (['dx-fx'], MANIFESTS, (1, 1, 0)), (shipped, MANIFESTS, (5, 4, 6)),
                  (['demo'], extra, (1, 1, 2)), (['settings'], extra, (1, 0, 0)), (['events'], extra, (0, 0, 2)), (list(extra), extra, (3, 2, 4))]
         texts = [self.tables(modules, manifests) for modules, manifests, _ in cases]
         self.assertEqual([self.numbers(t) for t in texts], [n for _, _, n in cases])
@@ -396,11 +396,11 @@ class SharedSiteTests(unittest.TestCase):
 class SelectionTests(unittest.TestCase):
     """Every choice of the modules with a manifest is a build without a clash."""
 
-    CHOICE = ('hs-rate', 'burst-precapture', 'video-dual-card', 'dx-fx', 'lut-dial')
+    CHOICE = ('hs-rate', 'burst-precapture', 'video-dual-card', 'dx-fx', 'lut-dial', 'gyroflow')
 
     def test_all_selections(self):
         for nfp in (False, True):
-            for chosen in itertools.chain.from_iterable(itertools.combinations(self.CHOICE, n) for n in range(6)):
+            for chosen in itertools.chain.from_iterable(itertools.combinations(self.CHOICE, n) for n in range(len(self.CHOICE) + 1)):
                 with self.subTest(nfp=nfp, chosen=chosen):
                     plan = build_plan(with_nfp=nfp, enable=list(chosen), disable=[m for m in self.CHOICE if m not in chosen])
                     modules = [m for m in chosen if m != 'hs-rate' or nfp]       # needs the pre-capture of NFP
@@ -417,7 +417,7 @@ class SelectionTests(unittest.TestCase):
                     self.assertEqual(features.generate_c(modules, MANIFESTS, ICONS).count('*/ {'), len(set(modules) - {'burst-precapture'}))
 
     def test_every_hook_is_written_and_guarded(self):
-        plan = build_plan(with_nfp=True, enable=['burst-precapture', 'dx-fx-sim'])
+        plan = build_plan(with_nfp=True, enable=['burst-precapture', 'dx-fx-sim', 'gyroflow'])
         self.assertEqual(set(plan['zone_modules']), set(MANIFESTS))
         listed = [(m, h) for m in MANIFESTS for h in MANIFESTS[m]['hooks']]
         image = bytearray(max(int(h['va'], 16) for _, h in listed) + 8 - BASE)
