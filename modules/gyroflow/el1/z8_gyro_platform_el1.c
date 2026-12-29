@@ -27,6 +27,10 @@ typedef void *(*c311_dcf_get_fn)(uint32_t id);
 typedef const char *(*c311_dcf_path_fn)(void *file);
 typedef void (*c311_dcf_size_fn)(void *file, uint64_t size);
 typedef void (*c311_dcf_release_fn)(void *file);
+typedef uint32_t (*c311_dcf_lock_fn)(void *lock, int32_t ms, int32_t tries);
+typedef uint32_t (*c311_dcf_unlock_fn)(void *lock);
+typedef void *(*c311_dcf_folder_fn)(void *index, uint32_t folder);
+typedef void *(*c311_dcf_record_fn)(void *folder, uint32_t id, void *copy);
 typedef uint32_t (*c311_vfs_read_fn)(int32_t fd, void *buf, uint32_t len, uint32_t *got);
 typedef uint32_t (*c311_vfs_write_fn)(int32_t fd, const void *buf, uint32_t len, uint32_t *done, void *aux);
 typedef uint32_t (*c311_vfs_lseek64_fn)(int32_t fd, int64_t off, uint32_t whence, uint64_t *new_pos);
@@ -260,6 +264,24 @@ static char path_char(char c)
     return c == '/' ? '\\' : c;
 }
 
+/* The record of a file that the camera has finished. 0 if there is none */
+static int set_record_size(uint32_t id, uint64_t size)
+{
+    uint8_t *index = ((uint8_t *volatile *)(uintptr_t)Z8_C311_DCF_INDEXES)[(id >> 29) & 1u];
+    uint8_t *rec = (uint8_t *)0;
+    void *folder;
+
+    if (!index) return 0;
+    if (C311_FN(Z8_C311_FN_DCF_LOCK, c311_dcf_lock_fn)(index + Z8_C311_DCF_INDEX_LOCK, 100, 100) != Z8_C311_DCF_LOCK_OK) return 0;
+    folder = C311_FN(Z8_C311_FN_DCF_FOLDER, c311_dcf_folder_fn)(index, (id >> 19) & 0x3FFu);
+    if (folder) rec = (uint8_t *)C311_FN(Z8_C311_FN_DCF_RECORD, c311_dcf_record_fn)(folder, id, (void *)0);
+    /* Files with the same number share a record. It has the size of the one with this id */
+    if (rec && *(uint32_t *)(void *)(rec + Z8_C311_DCF_RECORD_ID) != id) rec = (uint8_t *)0;
+    if (rec) *(volatile uint64_t *)(void *)(rec + Z8_C311_DCF_RECORD_SIZE) = size;
+    (void)C311_FN(Z8_C311_FN_DCF_UNLOCK, c311_dcf_unlock_fn)(index + Z8_C311_DCF_INDEX_LOCK);
+    return rec != (uint8_t *)0;
+}
+
 static void el1_file_resized(void *ctx, uint32_t id, const char *path, uint64_t size)
 {
     void *file = C311_FN(Z8_C311_FN_DCF_GET_FILE, c311_dcf_get_fn)(id);
@@ -271,7 +293,7 @@ static void el1_file_resized(void *ctx, uint32_t id, const char *path, uint64_t 
     p = C311_FN(Z8_C311_FN_DCF_FILE_PATH, c311_dcf_path_fn)(file);
     if (p) {
         while (path[i] != '\0' && path_char(path[i]) == path_char(p[i])) i++;
-        if (path[i] == '\0' && p[i] == '\0') {
+        if (path[i] == '\0' && p[i] == '\0' && !set_record_size(id, size)) {
             C311_FN(Z8_C311_FN_DCF_SET_SIZE, c311_dcf_size_fn)(file, size);
         }
     }

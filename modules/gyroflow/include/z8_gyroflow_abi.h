@@ -75,8 +75,18 @@ extern "C" {
 /* The camera's file index. Movie playback and USB take the size of a file from it */
 #define Z8_C311_FN_DCF_GET_FILE     UINT64_C(0x4085A8E0) /* void *(uint32_t id), 0 if not there */
 #define Z8_C311_FN_DCF_FILE_PATH    UINT64_C(0x4085BFE0) /* const char *(void *file) */
-#define Z8_C311_FN_DCF_SET_SIZE     UINT64_C(0x4085C4BC) /* void (void *file, uint64_t size) */
+#define Z8_C311_FN_DCF_SET_SIZE     UINT64_C(0x4085C4BC) /* void (void *file, uint64_t size). Only while the camera still writes the file */
 #define Z8_C311_FN_DCF_RELEASE      UINT64_C(0x4085AA7C) /* void (void *file) */
+/* A finished file: one index per card, folders in it, a record per file number. As stock 0x4085E8BC does it */
+#define Z8_C311_DCF_INDEXES         UINT64_C(0xA04822AF8) /* void *[2] */
+#define Z8_C311_DCF_INDEX_LOCK      0x222138u
+#define Z8_C311_FN_DCF_LOCK         UINT64_C(0x40875834) /* uint32_t (void *lock, int ms, int tries) */
+#define Z8_C311_DCF_LOCK_OK         0x04320080u
+#define Z8_C311_FN_DCF_UNLOCK       UINT64_C(0x408758B4) /* uint32_t (void *lock) */
+#define Z8_C311_FN_DCF_FOLDER       UINT64_C(0x4085E91C) /* void *(void *index, uint32_t folder), 0 if not there */
+#define Z8_C311_FN_DCF_RECORD       UINT64_C(0x4086C378) /* void *(void *folder, uint32_t id, void *copy) */
+#define Z8_C311_DCF_RECORD_ID       0x00u /* uint32_t */
+#define Z8_C311_DCF_RECORD_SIZE     0x18u /* uint64_t */
 
 /* Stock C3.11 DRAM hardware globals */
 #define Z8_C311_DRAM_ICM_HANDLE     UINT64_C(0x0A02E55FB0) /* uint32_t I2C handle          */
