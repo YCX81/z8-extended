@@ -38,7 +38,7 @@ extern "C" {
 #define Z8_GF_I2C_TMP_CAP           2048u /* 2 KiB ICM FIFO drain scratch         */
 #define Z8_GF_I2C_CHUNK             16u   /* Max 16 B (2 pkts) per Z8 I2C burst   */
 
-/* Hardware TM - HDMAC0_5 rolling-shutter readout tracker state */
+/* Rolling-shutter readout tracker: from HDMAC0_5 to the first TM, or to RDMA_1 while there is no TM */
 typedef struct {
     uint64_t last_hdmac_ticks;
     uint64_t last_tm_ticks;
@@ -48,6 +48,7 @@ typedef struct {
     uint32_t n_tm;
     uint32_t n_echo_ignored;      /* Second TM echo within 3 ms suppressed */
     uint32_t n_rejected;
+    uint64_t last_rdma_ticks;
 } Z8GfReadoutTracker;
 
 /* A recorded clip whose data is not in the movie yet */
@@ -97,7 +98,7 @@ typedef struct {
     int16_t                last_accel[3];
     Z8GfOlsState           ols;
 
-    /* Readout tracker (updated in IRQ context for INTID 186 / 311 only) */
+    /* Readout tracker (updated in IRQ context for INTID 186 / 311 / 115 only) */
     Z8GfReadoutTracker     readout;
 
     /* BodyVR real inter-packet period tracking (avoids stale 5 ms dt_ms reg) */

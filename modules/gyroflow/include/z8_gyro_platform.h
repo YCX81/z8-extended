@@ -73,6 +73,9 @@ typedef struct Z8GfPlatformOps {
     /* The list of unfinished clips on the active card, 128 bytes */
     int (*list_read)(void *ctx, uint8_t list[128]);
     int (*list_write)(void *ctx, const uint8_t list[128]);
+
+    /* The movie now has this many bytes. Updates the camera's file index. id: z8_gf_index_id() */
+    void (*file_resized)(void *ctx, uint32_t id, const char *path, uint64_t size);
 } Z8GfPlatformOps;
 
 /* Default bare-metal EL1 platform ops (implemented in z8_gyro_platform_el1.c) */

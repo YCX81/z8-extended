@@ -36,6 +36,11 @@ switched on in the settings:
   file, and writes 512 bytes of `GyroflowProtobuf` per frame.
 - `z8_gyro_jobs.c`: the queue. A job does about 15 ms of work in each turn of the worker and closes all
   files after it. It pauses while the camera records.
+  After a movie is done the job gives its new size to the camera's file index. Without that, USB
+  would send the movie without the new part until the next start.
+- `z8_gyro_stream.c` measures the readout time of the sensor from two interrupts of each frame. The end is the
+  interrupt of the tone mapper, or that of an image DMA channel in the settings that do not use the tone mapper.
+  If there is no measured value, a job uses a table. The table does not know whether oversampling is on.
 
 All code is integer code for EL1. Buffers come from the General pool, about 72 KiB for a job.
 

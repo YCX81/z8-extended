@@ -6,7 +6,7 @@
  *
  * Strict EL1 discipline:
  *   - Zero FP/NEON register access (all C callees compiled -mgeneral-regs-only)
- *   - IRQ hook (0x40C00A54) pre-filters INTID == 186 / 311 with ZERO stack
+ *   - IRQ hook (0x40C00A54) pre-filters INTID == 186 / 311 / 115 with ZERO stack
  *     spills on all other hardware interrupts
  *   - Every trampoline replays the exact displaced stock C3.11 instruction
  */
@@ -69,7 +69,7 @@ z8_gf_tramp_imu_tick:
  *    Displaced insn: mov x19, x0 (0xAA0003F3)
  *    Continuation:   0x40C00A58
  *    Fast path: reads intid = [x0 + 0x10] into w19 (overwritten by replay);
- *    if intid != 186 (HDMAC0_5) and intid != 311 (TM), returns immediately
+ *    if intid is not 186 (HDMAC0_5), 311 (TM) or 115 (RDMA_1), returns immediately
  *    with ZERO stack spills!
  * ============================================================================ */
 .global z8_gf_tramp_irq
@@ -79,6 +79,8 @@ z8_gf_tramp_irq:
     cmp w19, #186
     b.eq 1f
     cmp w19, #311
+    b.eq 1f
+    cmp w19, #115
     b.eq 1f
     mov x19, x0
     JUMP_ABS64 0x40C00A58

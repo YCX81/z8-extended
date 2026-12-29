@@ -15,6 +15,7 @@
 #define GF_READOUT_MIN_US       2000u
 #define GF_READOUT_MAX_US       18000u
 #define GF_TM_ECHO_GUARD_US     3000u   /* Suppress 2nd TM echo in non-oversampled modes */
+#define GF_TM_GONE_US           250000u /* Without a TM for so long, use RDMA_1 */
 #define GF_SETUP_CHECK_TICKS    50u     /* Verify ICM registers every ~0.5 s */
 #define GF_I2C_BACKOFF_US       250000u /* 250 ms retry backoff on I2C fault */
 #define GF_CNTPCT_MHZ           24u     /* Nikon Z8 generic timer = 24 MHz */
@@ -169,32 +170,13 @@ void z8_gf_stream_set_flags(Z8GfStreamCtx *ctx, uint32_t config_flags)
 }
 
 /* ============================================================================
- * 1. Hardware TM (311) - HDMAC0_5 (186) Rolling-Shutter Readout Tracker
+ * 1. Hardware Rolling-Shutter Readout Tracker
+ *    From HDMAC0_5 (186) to the first tone mapper interrupt (TM, 311). Without tone mapping TM
+ *    never comes. Then the readout ends at RDMA_1 (115), a little earlier than TM would.
  *    Invoked from pre-filtered IRQ trampoline (zero work for other IRQs).
  * ============================================================================ */
-void z8_gf_on_irq(Z8GfStreamCtx *ctx, uint32_t intid, uint64_t cntpct_ticks)
+static void readout_span(Z8GfReadoutTracker *rt, uint64_t cntpct_ticks)
 {
-    Z8GfReadoutTracker *rt;
-    if (!ctx || ctx->magic != Z8_GF_STATE_MAGIC) return;
-    if ((__atomic_load_n(&ctx->config_flags, __ATOMIC_RELAXED) & Z8_GF_FLAG_ENABLE) == 0u) return;
-
-    rt = &ctx->readout;
-    if (intid == Z8_C311_INTID_HDMAC0_5) {
-        rt->last_hdmac_ticks = cntpct_ticks;
-        return;
-    }
-    if (intid != Z8_C311_INTID_TM) return;
-
-    /* Ignore second TM echo firing within 3 ms of the first TM in non-oversampled modes */
-    if (rt->last_tm_ticks != 0u && cntpct_ticks > rt->last_tm_ticks) {
-        uint64_t tm_gap_us = (cntpct_ticks - rt->last_tm_ticks) / GF_CNTPCT_MHZ;
-        if (tm_gap_us < GF_TM_ECHO_GUARD_US) {
-            rt->n_echo_ignored++;
-            return;
-        }
-    }
-    rt->last_tm_ticks = cntpct_ticks;
-
     if (rt->last_hdmac_ticks == 0u || cntpct_ticks <= rt->last_hdmac_ticks) return;
 
     {
@@ -231,6 +213,39 @@ void z8_gf_on_irq(Z8GfStreamCtx *ctx, uint32_t intid, uint64_t cntpct_ticks)
             }
         }
     }
+}
+
+void z8_gf_on_irq(Z8GfStreamCtx *ctx, uint32_t intid, uint64_t cntpct_ticks)
+{
+    Z8GfReadoutTracker *rt;
+    if (!ctx || ctx->magic != Z8_GF_STATE_MAGIC) return;
+    if ((__atomic_load_n(&ctx->config_flags, __ATOMIC_RELAXED) & Z8_GF_FLAG_ENABLE) == 0u) return;
+
+    rt = &ctx->readout;
+    if (intid == Z8_C311_INTID_HDMAC0_5) {
+        rt->last_hdmac_ticks = cntpct_ticks;
+        return;
+    }
+    if (intid == Z8_C311_INTID_RDMA_1) {
+        if (rt->last_tm_ticks != 0u && cntpct_ticks - rt->last_tm_ticks < GF_TM_GONE_US * GF_CNTPCT_MHZ) return;
+        /* Only the first one after HDMAC0_5 */
+        if (rt->last_rdma_ticks > rt->last_hdmac_ticks) return;
+        rt->last_rdma_ticks = cntpct_ticks;
+        readout_span(rt, cntpct_ticks);
+        return;
+    }
+    if (intid != Z8_C311_INTID_TM) return;
+
+    /* Ignore second TM echo firing within 3 ms of the first TM in non-oversampled modes */
+    if (rt->last_tm_ticks != 0u && cntpct_ticks > rt->last_tm_ticks) {
+        uint64_t tm_gap_us = (cntpct_ticks - rt->last_tm_ticks) / GF_CNTPCT_MHZ;
+        if (tm_gap_us < GF_TM_ECHO_GUARD_US) {
+            rt->n_echo_ignored++;
+            return;
+        }
+    }
+    rt->last_tm_ticks = cntpct_ticks;
+    readout_span(rt, cntpct_ticks);
 }
 
 /* ============================================================================

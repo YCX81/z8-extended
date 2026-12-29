@@ -409,6 +409,27 @@ static int mock_list_write(void *ctx, const uint8_t list[128])
     return 1;
 }
 
+/* The size of each movie in the camera's index */
+static struct { uint32_t id; char path[64]; uint64_t size; } g_index[8];
+
+static void mock_file_resized(void *ctx, uint32_t id, const char *path, uint64_t size)
+{
+    int i = 0;
+    (void)ctx;
+    while (g_index[i].id != 0u && g_index[i].id != id) assert(++i < 8);
+    g_index[i].id = id;
+    g_index[i].size = size;
+    snprintf(g_index[i].path, sizeof(g_index[i].path), "%s", path);
+}
+
+static uint64_t indexed_size(const char *path)
+{
+    for (int i = 0; i < 8; ++i) {
+        if (g_index[i].id == z8_gf_index_id(path) && strcmp(g_index[i].path, path) == 0) return g_index[i].size;
+    }
+    return 0u;
+}
+
 static int mock_open_fds(const MockEnv *e)
 {
     int n = 0;
@@ -462,7 +483,7 @@ static Z8GfPlatformOps mock_ops(MockEnv *e)
         mock_vfs_open, mock_vfs_close, mock_vfs_read, mock_vfs_write,
         mock_vfs_seek64,
         mock_read_focal, mock_read_clip_path, mock_read_rec_flags, mock_set_period,
-        mock_list_read, mock_list_write,
+        mock_list_read, mock_list_write, mock_file_resized,
     };
     return ops;
 }
@@ -718,6 +739,24 @@ static void test_suite2_readout_tracker(void)
     /* Must converge cleanly to ~5200 us, NOT 7300 us, after 2 consecutive frames! */
     assert(ctx.readout.readout_us >= 5150u && ctx.readout.readout_us <= 5250u);
     assert(ctx.readout.n_echo_ignored == 6u);
+
+    /* Phase C: RDMA_1 does not count while TM is there */
+    for (int f = 0; f < 6; ++f) {
+        z8_gf_on_irq(&ctx, Z8_C311_INTID_HDMAC0_5, t * 24ULL);
+        z8_gf_on_irq(&ctx, Z8_C311_INTID_RDMA_1, (t + 3300ULL) * 24ULL);
+        z8_gf_on_irq(&ctx, Z8_C311_INTID_TM, (t + 5200ULL) * 24ULL);
+        t += 8333ULL;
+    }
+    assert(ctx.readout.readout_us >= 5150u && ctx.readout.readout_us <= 5250u);
+
+    /* Phase D: no tone mapping any more. A second RDMA_1 in a frame does not count */
+    for (int f = 0; f < 40; ++f) {
+        z8_gf_on_irq(&ctx, Z8_C311_INTID_HDMAC0_5, t * 24ULL);
+        z8_gf_on_irq(&ctx, Z8_C311_INTID_RDMA_1, (t + 13600ULL) * 24ULL);
+        z8_gf_on_irq(&ctx, Z8_C311_INTID_RDMA_1, (t + 15900ULL) * 24ULL);
+        t += 16667ULL;
+    }
+    assert(ctx.readout.readout_us >= 13550u && ctx.readout.readout_us <= 13650u);
 
     mock_destroy(&env);
     printf("[PASS] Suite 2: TM/HDMAC0_5 readout tracker (14350 -> %u us, echo_ignored=%u)\n",
@@ -1698,7 +1737,7 @@ static void run_until_writing(MockEnv *e, Z8GfStreamCtx *ctx, Z8GfJobs *jobs)
 static int complete(MockEnv *e, const char *path)
 {
     MockFile *f = mock_find_file(e, path);
-    return f != NULL && check_boxes(f) == 2;
+    return f != NULL && check_boxes(f) == 2 && indexed_size(path) == f->len;
 }
 
 static void test_suite9_queue(void)
@@ -1707,6 +1746,13 @@ static void test_suite9_queue(void)
     Z8GfPlatformOps ops;
     static Z8GfStreamCtx ctx;
     static Z8GfJobs jobs;
+
+    assert(z8_gf_index_id("A:\\DCIM\\110NCZ_8\\DSC_1932.MOV") == ((110u << 19) | (1932u << 5) | 5u));
+    assert(z8_gf_index_id("B:/DCIM/999NCZ_8/ABC_9999.MP4") == ((1u << 29) | (999u << 19) | (9999u << 5) | 7u));
+    assert(z8_gf_index_id("A:/DCIM/110NCZ_8/DSC_1932.NEV") == 0u);
+    assert(z8_gf_index_id("A:/DCIM/11XNCZ_8/DSC_1932.MOV") == 0u);
+    assert(z8_gf_index_id("A:/DCIM/110NCZ_8/DSC_19X2.MOV") == 0u);
+    assert(z8_gf_index_id("A:/X.MOV") == 0u && z8_gf_index_id("") == 0u);
 
     mock_init(&e);
     e.op_us = 2000u;  /* A slow card */

@@ -23,6 +23,10 @@ typedef void *   (*c311_pool_alloc_fn)(uint32_t size, uint32_t pool);
 typedef void     (*c311_pool_free_fn)(void *ptr);
 typedef int32_t  (*c311_vfs_open_fn)(const char *path, uint32_t flags, uint32_t mode);
 typedef uint32_t (*c311_vfs_close_fn)(int32_t fd);
+typedef void *(*c311_dcf_get_fn)(uint32_t id);
+typedef const char *(*c311_dcf_path_fn)(void *file);
+typedef void (*c311_dcf_size_fn)(void *file, uint64_t size);
+typedef void (*c311_dcf_release_fn)(void *file);
 typedef uint32_t (*c311_vfs_read_fn)(int32_t fd, void *buf, uint32_t len, uint32_t *got);
 typedef uint32_t (*c311_vfs_write_fn)(int32_t fd, const void *buf, uint32_t len, uint32_t *done, void *aux);
 typedef uint32_t (*c311_vfs_lseek64_fn)(int32_t fd, int64_t off, uint32_t whence, uint64_t *new_pos);
@@ -250,6 +254,30 @@ static int el1_list_write(void *ctx, const uint8_t list[128])
     return z8_file_write(LIST_NAME, list, 128u);
 }
 
+static char path_char(char c)
+{
+    if (c >= 'a' && c <= 'z') return (char)(c - 'a' + 'A');
+    return c == '/' ? '\\' : c;
+}
+
+static void el1_file_resized(void *ctx, uint32_t id, const char *path, uint64_t size)
+{
+    void *file = C311_FN(Z8_C311_FN_DCF_GET_FILE, c311_dcf_get_fn)(id);
+    const char *p;
+    uint32_t i = 0u;
+    (void)ctx;
+    if (!file) return;
+    /* Change nothing if the index means another file */
+    p = C311_FN(Z8_C311_FN_DCF_FILE_PATH, c311_dcf_path_fn)(file);
+    if (p) {
+        while (path[i] != '\0' && path_char(path[i]) == path_char(p[i])) i++;
+        if (path[i] == '\0' && p[i] == '\0') {
+            C311_FN(Z8_C311_FN_DCF_SET_SIZE, c311_dcf_size_fn)(file, size);
+        }
+    }
+    C311_FN(Z8_C311_FN_DCF_RELEASE, c311_dcf_release_fn)(file);
+}
+
 static const Z8GfPlatformOps k_el1_ops = {
     (void *)0,
     el1_now_us,
@@ -269,6 +297,7 @@ static const Z8GfPlatformOps k_el1_ops = {
     el1_set_imu_period_ms,
     el1_list_read,
     el1_list_write,
+    el1_file_resized,
 };
 
 const Z8GfPlatformOps *z8_gf_el1_platform_ops(void)

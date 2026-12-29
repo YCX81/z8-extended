@@ -129,6 +129,51 @@ static int gy_exists(const Z8GfStreamCtx *ctx, const char *base)
     return 1;
 }
 
+static uint32_t digits(const char *s, uint32_t n)
+{
+    uint32_t v = 0u, i;
+    for (i = 0u; i < n; ++i) {
+        if (s[i] < '0' || s[i] > '9') return 0u;
+        v = v * 10u + (uint32_t)(s[i] - '0');
+    }
+    return v;
+}
+
+uint32_t z8_gf_index_id(const char *path)
+{
+    uint32_t n = length(path), dir, num, type;
+    if (n < 20u || (path[0] != 'A' && path[0] != 'B') || path[n - 4u] != '.') return 0u;
+    if (same(path + n - 3u, "MOV")) type = 5u;
+    else if (same(path + n - 3u, "MP4")) type = 7u;
+    else return 0u;
+    dir = digits(path + 8u, 3u);            /* After "A:/DCIM/" */
+    num = digits(path + n - 8u, 4u);
+    if (dir < 100u || num == 0u) return 0u;
+    return ((uint32_t)(path[0] - 'A') << 29) | (dir << 19) | (num << 5) | type;
+}
+
+/* The camera noted the size of the movie when it closed the file. Playback and USB use that
+ * number, so tell it the new one. */
+static void update_index(const Z8GfStreamCtx *ctx, const Z8GfClip *c)
+{
+    const Z8GfPlatformOps *ops = ctx->ops;
+    char path[80];
+    uint32_t nb = length(c->base), ne = length(c->ext), i, id;
+    uint64_t size = 0u;
+    int32_t fd;
+
+    if (nb + ne >= (uint32_t)sizeof(path)) return;
+    for (i = 0u; i < nb; ++i) path[i] = c->base[i];
+    for (i = 0u; i <= ne; ++i) path[nb + i] = c->ext[i];
+    id = z8_gf_index_id(path);
+    if (id == 0u) return;
+    fd = ops->vfs_open(ops->ctx, path, Z8_GF_VFS_O_RDONLY);
+    if (fd < 0) return;
+    if (ops->vfs_seek64(ops->ctx, fd, 0, Z8_GF_SEEK_END, &size) != 0) size = 0u;
+    (void)ops->vfs_close(ops->ctx, fd);
+    if (size != 0u) ops->file_resized(ops->ctx, id, path, size);
+}
+
 int z8_gf_jobs_empty(const Z8GfJobs *jobs, const Z8GfStreamCtx *ctx)
 {
     uint32_t i;
@@ -208,6 +253,8 @@ void z8_gf_jobs_turn(Z8GfJobs *jobs, Z8GfStreamCtx *ctx, int may_work)
         ctx->last_err = rc;
         jobs->failed++;
     }
+    z8_gf_job_end(&jobs->job);
+    update_index(ctx, &ctx->queue[0]);
     remove_first(jobs, ctx);
     list_save(jobs, ctx);
 }

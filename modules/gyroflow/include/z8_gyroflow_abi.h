@@ -72,6 +72,11 @@ extern "C" {
 #define Z8_C311_FN_VFS_READ         UINT64_C(0x402DD6C8)
 #define Z8_C311_FN_VFS_WRITE        UINT64_C(0x402DD78C)
 #define Z8_C311_FN_VFS_LSEEK64      UINT64_C(0x402DD8E8)
+/* The camera's file index. Movie playback and USB take the size of a file from it */
+#define Z8_C311_FN_DCF_GET_FILE     UINT64_C(0x4085A8E0) /* void *(uint32_t id), 0 if not there */
+#define Z8_C311_FN_DCF_FILE_PATH    UINT64_C(0x4085BFE0) /* const char *(void *file) */
+#define Z8_C311_FN_DCF_SET_SIZE     UINT64_C(0x4085C4BC) /* void (void *file, uint64_t size) */
+#define Z8_C311_FN_DCF_RELEASE      UINT64_C(0x4085AA7C) /* void (void *file) */
 
 /* Stock C3.11 DRAM hardware globals */
 #define Z8_C311_DRAM_ICM_HANDLE     UINT64_C(0x0A02E55FB0) /* uint32_t I2C handle          */
@@ -89,7 +94,8 @@ extern "C" {
 
 /* Hardware interrupt IDs for sensor rolling-shutter readout tracking */
 #define Z8_C311_INTID_HDMAC0_5      186u
-#define Z8_C311_INTID_TM            311u
+#define Z8_C311_INTID_TM            311u /* Tone mapper. Only some tone settings use it */
+#define Z8_C311_INTID_RDMA_1        115u /* Once a frame in every movie format measured */
 
 /* ============================================================================
  * ~GY Streaming Record Format (32 B fixed little-endian records, v2)

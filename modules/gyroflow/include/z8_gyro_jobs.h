@@ -31,4 +31,7 @@ int  z8_gf_jobs_empty(const Z8GfJobs *jobs, const Z8GfStreamCtx *ctx);
 /* Read the list of the card at the next turn. */
 void z8_gf_jobs_reload(Z8GfJobs *jobs);
 
+/* Number of a movie in the camera's file index, from "A:\DCIM\100NCZ_8\DSC_0001.MOV". 0: no movie */
+uint32_t z8_gf_index_id(const char *path);
+
 #endif /* Z8_GYRO_JOBS_H */
