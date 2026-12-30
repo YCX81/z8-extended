@@ -473,16 +473,21 @@ CONC_SRCS=(
 "$TMPDIR_TESTS/test_conc_prod_tsan"
 
 echo "Host ASan+UBSan: clean-room core/display (memory, scene, glyph, OpenVG lifecycle)"
-"$CC" "${ASAN_FLAGS[@]}" \
-  -I"$ROOT/core/display/include" \
-  -I"$ROOT/core/include" \
-  "$ROOT/tests/test_display_cleanroom_host.c" \
-  "$ROOT/core/display/memory.c" \
-  "$ROOT/core/display/scene.c" \
-  "$ROOT/core/display/fx_glyph_export.c" \
-  "$ROOT/core/display/native_display.c" \
-  -o "$TMPDIR_TESTS/test_display_cleanroom_host"
-"$TMPDIR_TESTS/test_display_cleanroom_host"
+# Both copies use the same OpenVG callbacks. Catch ABI drift in either one.
+test_display() {
+  "$CC" "$@" -fno-sanitize-recover=undefined "${ASAN_FLAGS[@]}" \
+    -I"$ROOT/core/display/include" \
+    -I"$ROOT/core/include" \
+    "$ROOT/tests/test_display_cleanroom_host.c" \
+    "$ROOT/core/display/memory.c" \
+    "$ROOT/core/display/scene.c" \
+    "$ROOT/core/display/fx_glyph_export.c" \
+    "$ROOT/core/display/native_display.c" \
+    -o "$TMPDIR_TESTS/test_display_cleanroom_host"
+  "$TMPDIR_TESTS/test_display_cleanroom_host"
+}
+test_display
+test_display -DTEST_PB_ICON32
 
 echo "Host ASan+UBSan: clean-room pb-fix37 native_ui detach contract"
 cat > "$TMPDIR_TESTS/pb_ui_stubs.c" <<'EOF'

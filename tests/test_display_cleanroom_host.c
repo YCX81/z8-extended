@@ -320,7 +320,11 @@ static void test_native_display_lifecycle(void)
 #define ICON32_VG_RPC_UNLOCK()  mock_rpc_unlock()
 #define ICON32_VG_FINISH()      mock_vg_finish()
 #define ICON32_ACTIVE_BACKING() mock_icon32_active_backing()
+#ifdef TEST_PB_ICON32
+#include "../core/runtime/pb-fix37/icon32_alpha.h"
+#else
 #include "../modules/live-photo/src/ui/icon32_alpha.h"
+#endif
 
 static void test_icon32_ovg_rpc_lock_and_finish_contract(void)
 {
