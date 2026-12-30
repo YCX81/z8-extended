@@ -99,6 +99,18 @@ typedef struct {
     uint32_t bytes;
     uint32_t generation;
 } MockLutStream;
+#ifdef Z8_NEGATIVE_AUTO
+#include "native.h"
+#include "panel.h"
+static uint32_t mock_time = 1000;
+uint32_t na_clock(void) { return mock_time; }
+int na_stream(void *handle, const char *name) {
+    static JpegCube cube;
+    if(!na_output(name,&cube) || !jpeg_cube_finish(&cube)) return 0;
+    ((MockLutStream *)handle)->bytes=sizeof(cube.rgb);
+    return 1;
+}
+#endif
 
 static uint32_t mock_crc32_update(uint32_t crc, const uint8_t *data, size_t bytes) {
     for (size_t i = 0; i < bytes; ++i) {
@@ -690,6 +702,7 @@ typedef struct {
     VfsNode   nodes[VFS_MAX_FILES];
     VfsHandle fds[VFS_MAX_FDS];
     int       open_fd_count;
+    int       short_write;
     int       open_dir_count;
     uint32_t  open_calls;
     uint32_t  dir_open_calls;
@@ -840,6 +853,7 @@ static uint32_t m_write(void *u, int32_t fd, const void *src, uint32_t bytes, ui
     MockEnv *e = (MockEnv *)u;
     assert(fd >= 0 && fd < VFS_MAX_FDS && e->fds[fd].open && !e->fds[fd].is_dir);
     VfsNode *n = &e->nodes[e->fds[fd].node_idx];
+    if(e->short_write && bytes>128){ *done=0;return 0; }
     uint8_t *nb = (uint8_t *)realloc(n->data, e->fds[fd].offset + bytes);
     assert(nb != NULL);
     n->data = nb;
@@ -1584,6 +1598,210 @@ static void test_suite4_worker_lifecycle(void) {
     assert(photo_choice_read(env.nodes[s1].data, env.nodes[s1].len, &saved) == FX_OK);
     assert(saved.generation == 8u && !strcmp(saved.path, "exact2m.cube"));
 
+#ifdef Z8_NEGATIVE_AUTO
+    const unsigned ready=NA_ENABLED|NA_PREVIEW;
+    Negative film;
+    const char *current = g_b1.last_prep_path;
+    int live_allocations=env.alloc_count-env.free_count;
+    int before_prepares = g_b1.lut_prepares;
+    assert(!photo_lut_select("!N",photo_gui_epoch()));
+    assert(!photo_lut_select("!R.cube",photo_gui_epoch()));
+    for (unsigned f=0;f<16;++f) {
+        if ((f & (NA_ENABLED|NA_SAFE|NA_VIDEO))==NA_ENABLED) continue;
+        assert(na_action(NA_HOME,1,current,f)==NA_STAY);
+        pump_slices(2);
+        assert(g_b1.lut_prepares==before_prepares);
+    }
+    assert(na_action(NA_HOME,1,current,ready)==NA_STAY);
+    pump_slices(8);
+    assert(photo_lut_status().phase==PHOTO_READY);
+    assert(na_decode(&film,current) && film.mode==NEG_COLOR && film.base[0]==232);
+    assert(!photo_lut_select(current,0) && !fx_z8_lut_path(current));
+    NaSession *session=&photo_menu_ctx()->negative;
+    assert(session->range==1 && !session->pick);
+    assert(film.stage==1);
+    na_action(NA_HOME,10,current,ready);
+    assert(session->notice==NA_NO_BASE);
+    na_action(NA_HOME,4,current,ready);
+    assert(session->notice==NA_NO_BASE);
+    assert(na_action(NA_HOME,8,current,NA_ENABLED)==NA_STAY); // preview OFF
+    before_prepares=g_b1.lut_prepares;
+    pump_slices(2);
+    assert(na_phase(atomic_load(&session->request))==NA_NO_MEMORY);
+    assert(g_b1.lut_prepares==before_prepares && !session->scan);
+    env.max_alloc_limit=0;
+    na_action(NA_HOME,8,current,NA_ENABLED); pump_slices(8);
+    assert(na_phase(atomic_load(&session->request))==NA_NO_PHOTO);
+    vfs_add_dir(&env,"A:\\DCIM");
+    vfs_add_dir(&env,"A:\\DCIM\\110NZ8__");
+    vfs_add_dir(&env,"A:\\DCIM\\111NZ8__");
+    const char *names[]={"frame","base","mono","other"};
+    uint8_t *raw=malloc(69632);
+    for(unsigned i=0;i<4;i++){
+        char path[1024];
+        snprintf(path,sizeof path,"%s/%s.jpg",getenv("NEG_FIXTURES"),names[i]);
+        FILE *f=fopen(path,"rb"); assert(f);
+        size_t n=fread(raw,1,69632,f); fclose(f);
+        assert(n>65536);
+        snprintf(path,sizeof path,"A:\\DCIM\\110NZ8__\\DSC_%04u.JPG",9999-i);
+        vfs_put_file(&env,path,raw,(uint32_t)n);
+    }
+    free(raw);
+    vfs_put_file(&env,"A:\\DCIM\\111NZ8__\\DSC_0001.JPG",(const uint8_t *)"bad",3);
+    vfs_put_file(&env,"A:\\DCIM\\111NZ8__\\DSC_0002.NEF",(const uint8_t *)"nef",3);
+    na_action(NA_HOME,8,current,ready); pump_slices(1);
+    assert(session->scan);
+    na_action(NA_HOME,3,current,ready); pump_slices(3);
+    assert(na_phase(atomic_load(&session->request))==NA_CANCELLED);
+    assert(!session->scan && !env.open_dir_count && !env.open_fd_count);
+    na_action(NA_HOME,8,current,ready); pump_slices(1);
+    mock_time+=NA_WINDOW_MS; pump_slices(2);
+    assert(na_phase(atomic_load(&session->request))==NA_TIMED_OUT && !session->scan);
+    // Reject a bad newest file in explicit mode. Auto can use the prior directory.
+    na_action(NA_HOME,7,current,ready);
+    na_action(NA_HOME,8,current,ready); pump_slices(30);
+    assert(na_phase(atomic_load(&session->request))==NA_BAD_PHOTO);
+    assert(g_b1.lut_prepares==before_prepares);
+    for(unsigned i=0;i<3;i++) na_action(NA_HOME,7,current,ready);
+    assert(!session->pick);
+    na_action(NA_HOME,8,current,NA_ENABLED); pump_slices(30);
+    assert(na_phase(atomic_load(&session->request))==NA_APPLIED);
+    assert(atomic_load(&session->result)==1109999);
+    assert(na_decode(&film,current) && film.source==NA_EDGE && film.meter.texture);
+    // Five files include two different usable film bases. No majority.
+    na_action(NA_HOME,6,current,ready);
+    na_action(NA_HOME,8,current,ready); pump_slices(32);
+    assert(na_phase(atomic_load(&session->request))==NA_SHAKE);
+    assert(na_decode(&film,current) && film.source==NA_EDGE);
+    for(unsigned i=0;i<3;i++) na_action(NA_HOME,6,current,ready);
+    assert(session->range==5);
+    for(unsigned i=0;i<48;i++) na_action(NA_HOME,7,current,ready);
+    na_action(NA_HOME,8,current,ready); pump_slices(32);
+    assert(na_phase(atomic_load(&session->request))==NA_NO_PHOTO);
+    na_action(NA_HOME,6,current,ready);
+    assert(!session->pick && !session->range);
+    na_action(NA_HOME,8,current,ready); pump_slices(32);
+    assert(na_phase(atomic_load(&session->request))==NA_BAD_PHOTO);
+    na_action(NA_HOME,6,current,ready);
+    assert(session->range==1);
+    na_action(NA_HOME,10,current,NA_ENABLED); pump_slices(30);
+    assert(na_decode(&film,current) && film.source==NA_REUSE);
+    for(unsigned round=1;round<=2;round++){
+        na_action(NA_HOME,2,current,ready); pump_slices(42);
+        assert(na_phase(atomic_load(&session->request))==NA_SAVED);
+        assert(atomic_load(&session->result)==round);
+        assert(na_decode(&film,current)&&film.stage==1&&film.source==NA_EDGE);
+    }
+    puts("PASS: automatic measurement + export twice, no apply");
+    for(unsigned i=0;i<3;i++) na_action(NA_HOME,7,current,ready);
+    na_action(NA_HOME,9,current,NA_ENABLED); pump_slices(30);
+    assert(na_decode(&film,current) && film.source==NA_CENTER && !film.meter.texture);
+    assert(atomic_load(&session->result)==1109998);
+    assert(film.stage==1);
+    static JpegCube staged, exported;
+    assert(na_output(current,&staged) && jpeg_cube_finish(&staged));
+    uint8_t pixel[3];
+    jpeg_cube_rgb(&staged,17,98,215,pixel);
+    assert(pixel[0]==17 && pixel[1]==98 && pixel[2]==215);
+    vfs_put_file(&env,"A:\\FWEXT\\NEG01.cube",(const uint8_t *)"keep",4);
+    na_action(NA_HOME,5,current,ready);pump_slices(10);
+    assert(na_phase(atomic_load(&session->request))==NA_SAVED);
+    assert(atomic_load(&session->result)==3);
+    int ix=vfs_find(&env,"A:\\FWEXT\\NEG03.cube");
+    assert(ix>=0 && env.nodes[ix].len>970000 && !env.open_fd_count);
+    assert(vfs_find(&env,"A:\\FWEXT\\NEG03.TMP")<0);
+    assert(env.nodes[vfs_find(&env,"A:\\FWEXT\\NEG01.cube")].len==4);
+    jpeg_cube_init(&exported);
+    unsigned begin=0;
+    for(unsigned j=0;j<env.nodes[ix].len;j++) if(env.nodes[ix].data[j]=='\n'){
+        char line[128];assert(j-begin<sizeof line);
+        memcpy(line,env.nodes[ix].data+begin,j-begin);line[j-begin]=0;
+        assert(jpeg_cube_line(&exported,line));begin=j+1;
+    }
+    assert(jpeg_cube_finish(&exported));
+    na_action(NA_HOME,4,current,ready);pump_slices(10);
+    assert(na_phase(atomic_load(&session->request))==NA_IDLE);
+    assert(na_decode(&film,current)&&!film.stage);
+    assert(na_output(current,&staged) && jpeg_cube_finish(&staged));
+    assert(!memcmp(exported.rgb,staged.rgb,sizeof staged.rgb));
+    assert(!memcmp(exported.axis,staged.axis,sizeof staged.axis));
+    env.short_write=1;
+    na_action(NA_HOME,5,current,ready);pump_slices(10);
+    assert(na_phase(atomic_load(&session->request))==NA_WRITE_ERROR);
+    assert(!session->scan && !env.open_fd_count);
+    assert(vfs_find(&env,"A:\\FWEXT\\NEG04.cube")<0 && vfs_find(&env,"A:\\FWEXT\\NEG04.TMP")<0);
+    env.short_write=0;
+    for(int i=4;i<=99;i++){
+        char slot[48];
+        snprintf(slot,sizeof slot,"A:\\FWEXT\\NEG%02d.cube",i);
+        vfs_put_file(&env,slot,(const uint8_t *)"live",4);
+    }
+    na_action(NA_HOME,5,current,ready);pump_slices(10);
+    assert(na_phase(atomic_load(&session->request))==NA_FULL);
+    assert(!session->scan&&!env.open_fd_count);
+    puts("PASS: short write cleanup and occupied slots 01..99");
+    puts("PASS: neutral draft, apply gate, no overwrite, lossless 33^3 card export");
+    int sampled_r=film.base[0];
+    assert(abs(sampled_r-222)<=2 && abs(film.base[1]-151)<=2 && abs(film.base[2]-73)<=2);
+    assert(na_action(NA_HOME,11,current,ready)==NA_SHOW_MORE);
+    assert(na_action(NA_MORE,5,current,ready)==NA_SHOW_TUNE);
+    int initial_tint=film.tint,initial_cast=film.cast;
+    for (unsigned i=1;i<=10;++i) {
+        na_action(NA_TUNE,i,current,ready); pump_slices(5);
+        assert(na_decode(&film,current));
+    }
+    assert(film.source==NA_MANUAL && film.saturation==1 && film.warmth==1 && film.tint== (initial_tint==4?-4:initial_tint+1));
+    assert(film.highlights==1 && film.shadows==1 && film.cast==(initial_cast+1)%3 && film.base[0]==sampled_r+1);
+    for (unsigned i=0;i<4;i++) { na_action(NA_MORE,2,current,ready); pump_slices(5); }
+    assert(na_decode(&film,current) && film.roll==0 && film.base[0]==sampled_r+1);
+    na_action(NA_MORE,6,current,ready); pump_slices(5);
+    assert(na_decode(&film,current) && !film.warmth && film.base[0]==sampled_r+1);
+    na_action(NA_MORE,7,current,ready); pump_slices(5);
+    assert(na_decode(&film,current) && film.warmth==1 && film.base[0]==sampled_r+1);
+    na_action(NA_HOME,1,current,ready); pump_slices(5);
+    assert(na_decode(&film,current) && film.mode==NEG_MONO && film.base[0]==234);
+    before_prepares=g_b1.lut_prepares;
+    na_action(NA_TUNE,1,current,ready); pump_slices(3);
+    assert(g_b1.lut_prepares==before_prepares);
+    na_action(NA_HOME,6,current,ready);
+    assert(session->range==2 && session->pick==0);
+    for(unsigned i=0;i<4;i++) na_action(NA_HOME,7,current,ready);
+    na_action(NA_HOME,9,current,ready); pump_slices(30);
+    assert(na_decode(&film,current) && film.base[0]==182 && film.mode==NEG_MONO);
+    assert(!session->scan && !env.open_fd_count && !env.open_dir_count);
+    uint16_t label[65];
+    for (unsigned panel=0;panel<=NA_ENTRY;panel++) for(unsigned row=0;row<NA_MAIN_ROWS;row++)
+        for(int lang=0;lang<11;lang++) for (unsigned cap=1;cap<=64;cap++) {
+            label[cap]=65535;
+            unsigned len=na_label(label,cap,panel,row,lang,current,ready);
+            assert(len<cap && !label[len] && label[cap]==65535);
+        }
+    assert(!na_label(NULL,0,NA_HOME,1,1,current,ready));
+    // An outside selection can replace a running measurement. It must drop
+    // the pending write, retain the last picture during the load and unlock the UI.
+    assert(photo_film_session()==session);
+    na_action(NA_HOME,2,current,ready);
+    pump_slices(1);
+    assert(na_waiting(atomic_load(&session->request)) && session->scan);
+    assert(photo_lut_select("!R",photo_gui_epoch()));
+    pump_slices(1);
+    assert(!session->scan && !env.open_dir_count);
+    assert(na_phase(atomic_load(&session->request))==NA_IDLE);
+    assert(g_b1.lut_active);
+    pump_slices(155);
+    assert(!strcmp(current,"exact2m.cube") && photo_lut_status().phase==PHOTO_READY);
+    na_action(NA_HOME,1,current,ready);
+    pump_slices(8);
+    assert(na_decode(&film,current) && film.mode==NEG_COLOR);
+    puts("PASS: replace a running film job, keep LUT live, restore saved choice, re-enter");
+    // Existing menu journal must survive the virtual session byte-for-byte.
+    na_action(NA_HOME,12,current,ready); pump_slices(155);
+    assert(!strcmp(current,"exact2m.cube") && photo_lut_status().phase==PHOTO_READY);
+    assert(photo_choice_read(env.nodes[s1].data,env.nodes[s1].len,&saved)==FX_OK);
+    assert(saved.generation==8u && !strcmp(saved.path,"exact2m.cube"));
+    assert(env.alloc_count-env.free_count==live_allocations);
+    puts("PASS: recent JPG selection, DCF wrap, timeout/cancel, low-memory, 4 rolls, journal restore");
+#endif
     /* Now select oversized 2 MiB + 1 B -> must fail with FX_BOUNDS & clean up! */
     assert(photo_lut_select("over2m.cube", photo_gui_epoch()) != 0u);
     pump_slices(150);

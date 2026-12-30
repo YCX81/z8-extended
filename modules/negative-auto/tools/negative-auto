@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""用与 Z8 机内模块相同的算法，离线生成单帧负片 LUT。"""
+import argparse
+from pathlib import Path
+import re
+import subprocess
+import sys
+import os
+import tempfile
+
+from PIL import Image, ImageOps
+
+
+def preview(path):
+    if path.suffix.lower()==".nef":
+        with tempfile.TemporaryDirectory() as tmp:
+            ppm = Path(tmp)/"raw.ppm"
+            run = subprocess.run(["dcraw_emu","-h","-w","-W","-t","0","-Z",str(ppm),
+                                  str(path.resolve())], timeout=90, capture_output=True)
+            if run.returncode or not ppm.is_file():
+                raise ValueError("LibRaw 未能解码 NEF")
+            print("NEF 使用 LibRaw 显影。此 LUT 仅适用于同参数显影的输入，请勿直接套用到机内 JPG。", file=sys.stderr)
+            return preview(ppm)
+    if path.suffix.lower() in (".jpg",".jpeg"):
+        with path.open("rb") as f:
+            data=f.read(69632)
+        if b"Exif\0\0" in data and b"\xff\xd8" in data[4:]:
+            return bytes(2)+len(data).to_bytes(3,"little")+data
+
+    with Image.open(path, formats=["JPEG", "PNG", "TIFF", "PPM"]) as im:
+        if im.mode not in ("RGB", "L") or (im.format != "MPO" and getattr(im, "n_frames", 1) != 1):
+            raise ValueError("请使用单张 8 位 RGB 或灰度图，建议使用相机的 sRGB JPEG")
+        # Nikon may include reduced auxiliary images in an MPO JPEG.
+        im.seek(0)
+        im.draft("RGB", (384, 384))
+        im = ImageOps.exif_transpose(im)
+        im.thumbnail((192, 192), Image.Resampling.BOX)
+        if min(im.size) < 32:
+            raise ValueError("图像过小或过窄")
+        return bytes(im.size) + im.convert("RGB").tobytes()
+
+
+def rgb(value):
+    if re.fullmatch(r"[0-9]{1,3}(,[0-9]{1,3}){2}", value):
+        x = list(map(int, value.split(",")))
+        if all(12 <= i <= 254 for i in x):
+            return x
+    raise argparse.ArgumentTypeError("请按 R,G,B 输入，每项 12 到 254")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("image", type=Path, help="带片边的未反相 JPEG、NEF、PNG、TIFF 或 PPM")
+    parser.add_argument("-o", "--output", type=Path, required=True, help="目标 .cube 文件，不覆盖已有文件")
+    parser.add_argument("--mono", action="store_true", help="黑白负片")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--base", type=rgb, help="指定片基，例如 234,156,76")
+    group.add_argument("--center", action="store_true", help="以本图中心空白片基为准，使用固定影调")
+    group.add_argument("--reference", type=Path, help="用另一张照片中央的空白片基校准，再对主图测光")
+    parser.add_argument("--fixed", action="store_true", help="关闭自动测光")
+    parser.add_argument("--contrast", choices=("soft","normal","hard"), default="normal")
+    parser.add_argument("--cast", choices=("off","normal","high"), default="normal")
+    names = ("exposure","warmth","tint","saturation","shadows","highlights")
+    for name in names:
+        parser.add_argument("--"+name, type=int, choices=range(-4,5), default=0)
+    parser.add_argument("--green-fix",action="store_true",help="从近中性区域自适应去绿，自动选择色调")
+    args = parser.parse_args()
+    if args.green_fix and (args.mono or args.fixed or args.center or args.tint):
+        parser.error("自适应去绿需要彩色测光，请勿同时设置手动色调、黑白、固定影调或仅中心取样")
+    dest = args.output
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,26}\.[cC][uU][bB][eE]", dest.name):
+        parser.error("文件名限 1 到 26 个英文字母、数字、短横线或下划线，后缀 .cube")
+    if not dest.parent.is_dir() or os.path.lexists(dest):
+        parser.error("目标目录不存在，或目标文件已存在")
+    if args.mono and (args.warmth or args.tint or args.saturation or args.cast == "high"):
+        parser.error("黑白模式不支持彩色调节")
+    method = 3 if args.reference else 2 if args.base else int(args.center)
+    header = bytes([int(not args.mono), method, int(args.fixed),
+                    ("soft","normal","hard").index(args.contrast),
+                    ("off","normal","high").index(args.cast),
+                    *(getattr(args,k)+4 for k in names), *(args.base or [0]*3), int(args.green_fix), 0])
+    data = header + preview(args.image)
+    if args.reference:
+        data += preview(args.reference)
+    engine = Path(__file__).resolve().with_name("negative-engine")
+    run = subprocess.run([engine], input=data, capture_output=True, timeout=30)
+    if run.returncode == 6:
+        parser.error("未识别到彩色负片，请避免用已反相的照片再次测光。")
+    if run.returncode == 3:
+        parser.error("无可靠片基。请露出未曝光片边，或用 --reference 指定空白片基照片。未生成文件。")
+    if run.returncode or run.stdout.count(b"\n") != 35941:
+        parser.error("引擎或 LUT 回读校验失败，未生成文件")
+    r,g,b,source,meter,tint = map(int,run.stderr.split())
+    # Validate completely before publishing. Never replace an existing name.
+    with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as tmp:
+        name = tmp.name
+        try:
+            tmp.write(run.stdout)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+            os.link(name, dest)
+        finally:
+            os.unlink(name)
+    method = {1:"片边",2:"齿孔旁",3:"中心",5:"手动",6:"红通道估算"}[source]
+    print(f"{dest}  |  {method} RGB {r}/{g}/{b}  |  {'自动测光' if meter else '固定影调'}  |  色调 {tint:+d}  |  33³ 已回读校验")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, Image.DecompressionBombError, subprocess.TimeoutExpired) as exc:
+        sys.exit(f"导出失败，{exc}")

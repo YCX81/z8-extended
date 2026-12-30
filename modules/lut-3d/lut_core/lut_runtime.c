@@ -283,6 +283,15 @@ typedef struct {
     uint8_t   bom_len;
     uint8_t   failed;
 } LutCubeStream;
+#ifdef Z8_NEGATIVE_AUTO
+#include "native.h"
+int na_stream(void *handle, const char *name) {
+    LutCubeStream *s = handle;
+    if (!s || !na_output(name, s->cube)) return 0;
+    s->total_bytes = sizeof(s->cube->rgb);
+    return 1;
+}
+#endif
 
 static int lut_stream_push_byte(LutCubeStream *st, uint8_t ch)
 {

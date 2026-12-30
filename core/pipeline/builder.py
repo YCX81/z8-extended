@@ -472,6 +472,12 @@ def required_paths_for_plan(plan: dict, *, font_path: Path | None = None) -> lis
         req += [
             r / 'modules/lut-3d/stub/lut_stub.c',
         ]
+    if plan.get('negative_auto'):
+        req += [r / 'core/pipeline/negative_zone.py']
+        req += [r / 'modules/negative-auto' / name for name in (
+            'module.json', 'film.h', 'native.h', 'session.h', 'panel.h',
+            'paper_tables.h', 'negative_tables.h', 'labels.inc', 'help.inc', 'negative_help.h', 'recent.inc', 'save.inc',
+        )]
     if plan.get('usb_diag_enabled'):
         req += [
             r / 'modules/usb-diag/el1/z8_nf_ptp.c',
@@ -1234,6 +1240,12 @@ SECTIONS {
         '-I', str(filmsim_src / 'include'), '-I', str(filmsim_src / 'xm6'),
         '-I', str(filmsim_src / 'photo'), '-I', str(filmsim_src / 'pipeline'),
     ]
+    negative = plan.get('negative_auto', False)
+    na_dir = REPO_ROOT / 'modules/negative-auto'
+    if negative and not (plan['lut_3d_enabled'] and plan['font_cjk_enabled'] and 'negative-auto' in plan['zone_modules']):
+        raise ValueError('Negative Auto requires LUT, intact CJK fonts and automatic placement')
+    na_flags = ['-DZ8_NEGATIVE_AUTO', '-I', str(na_dir)] if negative else []
+    b1_common.extend(na_flags)
     b1_objs: list[Path] = []
     b2_objs: list[Path] = []
     for rel in ('neon_sentinel.c', 'photo_flight.c', 'smp.c', 'photo_workspace.c', 'layer0_provider.c'):
@@ -1263,6 +1275,7 @@ SECTIONS {
             '-mno-outline-atomics', '-Wall', '-Wextra', '-Werror',
             '-I', str(inc_dir), '-I', str(layer0_dir), '-I', str(lut_core_dir), '-I', str(lut_menu_dir),
         ]
+        b2_flags.extend(na_flags)
         for rel in ('photo_catalog.c', 'photo_journal.c', 'photo_ui.c', 'photo_worker.c', 'photo_menu_ro_tables.c'):
             o = obj / f'v71r7_b2_{rel}.o'
             b2_objs.append(o)
@@ -1327,7 +1340,7 @@ SECTIONS {
         o = obj / f'v71nf_ext_{src_p.name}.o'
         ext_objs.append(o)
         bird = ['-DZ8_BIRD_AF'] if src_p.name == 'ext_menu_ui.c' and plan.get('bird_af_enabled') else []          # the row of modules/bird-af
-        cc_pool.add([live_clang, *ext_flags, *bird, '-c', str(src_p), '-o', str(o)], o)
+        cc_pool.add([live_clang, *ext_flags, *bird, *na_flags, '-c', str(src_p), '-o', str(o)], o)
     ext_asm_srcs = [sq_src_dir / 'sq_hooks.S']
     if plan.get('usb_diag_enabled'):
         ext_asm_srcs.insert(0, ptp_src_dir / 'z8_nf_ptp_trampoline.S')
@@ -2394,7 +2407,19 @@ SECTIONS {
         src = cc_pool.sources.get(o) or script_built[o]
         object_owner[o] = source_owner(generated.get(src, src), REPO_ROOT)
     depends = {mid: set(m.get('depends', ())) for mid, m in load_registry()['modules'].items()}
-    if bad := check_references({o: object_owner[o] for o in all_s1_objs}, selected, depends,
+    reference_owners = {o: object_owner[o] for o in all_s1_objs}
+    if negative:
+        # Clang emits copies/zeroes of the film profiles and histograms. Check
+        # the actual stage-0 definitions and both links, never a name allowlist.
+        memory = s0 / 'objects' / 'disp_memory.c.o'
+        if memory not in disp_objs or cc_pool.sources[memory].resolve() != (disp_dir / 'memory.c').resolve():
+            raise ValueError('Missing stage-0 memory provider')
+        reference_owners[memory] = source_owner(cc_pool.sources[memory], REPO_ROOT)
+        for name in ('memcpy', 'memset'):
+            address = s0_syms[name]
+            if not 0x401A0000 <= address < 0x401A0000 + len(disp_blob) or symbols.get(name) != address:
+                raise ValueError(f'Invalid film runtime dependency: {name}')
+    if bad := check_references(reference_owners, selected, depends,
                                tables=feature_objs[feature_sources.index(feature_tables)]):
         raise ValueError('; '.join(bad))
     placed = read_link_map((s1 / 'payload.map').read_text(encoding='utf-8'), object_owner)
@@ -2614,6 +2639,10 @@ SECTIONS {
 
     # RAM init patches: Setup Ext (2) + Native S&Q (8) + Native Photo f2 (3) + optional Photo LUT Row 47 (2)
     gen_ext = load_mod('z8ext_gen_ext', ext_menu_dir / 'gen_ext_menu_tables.py')
+    if negative:
+        from core.pipeline.negative_zone import film_labels, audit_film_image
+        na_glyphs = gen_ext.audit_stage3_cjk_glyphs(
+            stage0_bytes, film_labels(na_dir), s3_fonts / 'cjk_ext_1.hif', s3_fonts / 'cjk_ext_2.hif')
     if plan['font_cjk_enabled']:
         gen_ext.audit_stage3_cjk_glyphs(stage0_bytes, gen_ext.menu_texts(ext_menu_dir / 'ext_menu_ui.c') + features.label_source(selected),
                                         s3_fonts / 'cjk_ext_1.hif', s3_fonts / 'cjk_ext_2.hif')
@@ -2697,6 +2726,16 @@ SECTIONS {
         bid_f = stamp_identity(img_f, version, tag)
         final_main.write_bytes(img_f)
 
+    if negative:
+        # Audit the final release bytes too, after fonts and identity have been written.
+        post = scan_physical_aliases_dual(bytes(img_f), active_banks_for_alias)
+        post = drop_own_state_uses(post, placed, (symbols['z8_zone_state_lo'], symbols['z8_zone_state_hi']), BOOT_ZONE)
+        if post['total_hits']:
+            raise ValueError(f'Final physical alias collision: {post}')
+        receipt = audit_film_image(plan, s3_fonts, BASE, s1_img, img_f, symbols, placed)
+        (s3 / 'negative-auto.json').write_text(json.dumps({
+            'alias': post, 'glyphs': na_glyphs, **receipt,
+        }, indent=2) + '\n')
     ledger.step('core', img_f)
 
     # Optional external PIPA12344/z8-card-wav adapter (compat/wav).  It grows the

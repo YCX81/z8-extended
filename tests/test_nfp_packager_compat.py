@@ -153,6 +153,17 @@ class PackagerCliTests(unittest.TestCase):
             omitted_ids = [item['id'] for item in unfp['omitted_upstream_items']]
             self.assertIn('about-nfp', omitted_ids)
 
+    def test_negative_auto_uses_standard_enable(self):
+        result = self._run_py(PACKAGER_PY, '--patch', '--dry-run', '--profile', 'full',
+                              '--enable', 'negative-auto')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(result.stdout)
+        self.assertTrue(data['ok'])
+        self.assertTrue(data['plan']['negative_auto'])
+        self.assertIn('negative-auto', data['plan']['zone_modules'])
+        cmd = data['build_command']
+        self.assertEqual(cmd[cmd.index('--enable') + 1], 'negative-auto')
+
     def test_dry_run_profiles_and_flags(self):
         # 1. full profile (default: lut-3d ON, usb-diag OFF)
         r_full = self._run_py(PACKAGER_PY, '--patch', '--profile', 'full', '--version', '04.71', '--tag', 'p3', '--dry-run')

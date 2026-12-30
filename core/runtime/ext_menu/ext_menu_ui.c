@@ -12,6 +12,11 @@
  *     marks a deferred save bit for CPU2 prio-30 worker ext_cfg.c.
  */
 #include "ext_menu.h"
+#ifdef Z8_NEGATIVE_AUTO
+#include "panel.h"
+_Static_assert(NA_JA==EXT_LANG_JA && NA_EN==EXT_LANG_EN &&
+               NA_CN==EXT_LANG_ZH_CN && NA_TW==EXT_LANG_ZH_TW, "menu language codes");
+#endif
 #include "z8_features.h"
 #ifndef V71R7_HOST_TEST
 #include "z8_display_menu.h"
@@ -112,7 +117,12 @@ enum ExtViewId {
     VIEW_PHOTO_SOURCE = 12u,
     VIEW_C64_DEL     = 13u,
     VIEW_LIVE_FORMAT = 14u,
-    VIEW_FEATURE     = 15u     /* the page of a module with a module.json */
+    VIEW_FEATURE     = 15u,    /* the page of a module with a module.json */
+#ifdef Z8_NEGATIVE_AUTO
+    VIEW_NEGATIVE    = 16u,
+    VIEW_NA_TUNE     = 17u,
+    VIEW_NA_MORE     = 18u,
+#endif
 };
 
 /* Rows of modules with a module.json follow the fixed rows of the main list. */
@@ -422,7 +432,14 @@ static uint32_t view_row_count(uint32_t view, uint32_t feature, const ExtSnapsho
     case VIEW_LIVE:        return 8u;
     case VIEW_LIVE_FORMAT: return 4u;
     case VIEW_FILMSIM:     return 13u;
+#ifdef Z8_NEGATIVE_AUTO
+    case VIEW_LUT:         return 9u;
+    case VIEW_NEGATIVE:    return NA_MAIN_ROWS;
+    case VIEW_NA_TUNE:     return NA_TUNE_ROWS;
+    case VIEW_NA_MORE:     return NA_MORE_ROWS;
+#else
     case VIEW_LUT:         return 8u;
+#endif
     case VIEW_C64:         return 8u;
     case VIEW_C64_DEL:     return c64_del_layout(s->c64_used_slots, 0u, NULL, NULL, NULL, NULL);
     case VIEW_SQ:          return 7u;
@@ -876,6 +893,15 @@ static void apply_layout(ExtUiCtx *u, uint8_t *page, uint32_t count, int restore
     ext_menu_relayout_end_bar(page);
 }
 
+#ifdef Z8_NEGATIVE_AUTO
+static unsigned film_flags(const ExtSnapshot *s) {
+    return (s->lut_state.master_on ? NA_ENABLED : 0) |
+           (s->lut_state.preview_on ? NA_PREVIEW : 0) |
+           (s->safe_bypass ? NA_SAFE : 0) |
+           (ext_is_video_mode() ? NA_VIDEO : 0);
+}
+#endif
+
 static void format_feature(uint32_t feature, const Z8FeatureRow *r, uint32_t lang, WBuf *b) {
     uint8_t values[Z8_FEATURE_VALUES];
     z8_features_get(feature, values);
@@ -1023,6 +1049,16 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
         }
         break;
 
+#ifdef Z8_NEGATIVE_AUTO
+    case VIEW_NEGATIVE:
+    case VIEW_NA_MORE:
+    case VIEW_NA_TUNE:
+        b->len=na_label(b->buf, sizeof(b->buf)/sizeof(*b->buf),
+                        u->view-VIEW_NEGATIVE,
+                        row, lang,
+                        s->lut_state.active_path, film_flags(s));
+        break;
+#endif
     case VIEW_LUT:
         if (row == 0u) wb_cat_w(b, pick4(&k_back_up, lang));
         else if (row == 1u) wb_kv_lbl(b, &k_lt_master, s->lut_state.master_on ? &k_on : &k_off, lang);
@@ -1031,6 +1067,12 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
         else if (row == 4u) wb_kv_lbl(b, &k_lt_live, s->lut_state.live_on ? &k_on : &k_off, lang);
         else if (row == 5u) wb_cat_w(b, pick4(&k_lt_clear, lang));
         else if (row == 6u) wb_cat_w(b, pick4(&k_lt_reset, lang));
+#ifdef Z8_NEGATIVE_AUTO
+        else if (row==8u || (row==7u && s->lut_state.active_path[0]=='!'))
+            b->len=na_label(b->buf, sizeof(b->buf)/sizeof(*b->buf), NA_ENTRY, row,
+                            lang,
+                            s->lut_state.active_path, 0);
+#endif
         else {
             if (s->lut_state.active_path[0]) wb_kv_a(b, &k_lt_cur, s->lut_state.active_path, lang);
             else wb_kv_lbl(b, &k_lt_cur, &k_none, lang);
@@ -1542,6 +1584,13 @@ static void leave_subview(ExtUiCtx *u) {
     u->face_del_armed = 0u;
     u->face_video_warn = 0u;
     u->c64_del_armed_idx = 0u;
+#ifdef Z8_NEGATIVE_AUTO
+    if (u->view >= VIEW_NEGATIVE && u->view <= VIEW_NA_MORE) {
+        u->view = u->view == VIEW_NEGATIVE ? VIEW_LUT : u->view==VIEW_NA_TUNE ? VIEW_NA_MORE : VIEW_NEGATIVE;
+        render_view(u, u->page, 1, 0);
+        return;
+    }
+#endif
     if (u->view == VIEW_LIVE_FORMAT) {
         u->view = VIEW_LIVE;
         render_view(u, u->page, 1, 0);
@@ -1765,6 +1814,25 @@ int ext_menu_activate(void *action_arg) {
         else if (row == 4u) ext_cfg_apply_lut(s.lut_state.master_on, s.lut_state.preview_on, s.lut_state.still_on, s.lut_state.live_on ? 0u : 1u);
         else if (row == 5u) ext_cfg_clear_lut();
         else if (row == 6u) ext_cfg_reset_lut_preview();
+#ifdef Z8_NEGATIVE_AUTO
+        else if (row == 8u && !s.safe_bypass) {
+            u->view = VIEW_NEGATIVE;
+            render_view(u, u->page, 1, 0);
+            return 0;
+        }
+        break;
+    case VIEW_NEGATIVE:
+    case VIEW_NA_MORE:
+    case VIEW_NA_TUNE: {
+        int action = na_action(u->view-VIEW_NEGATIVE, row,
+                               s.lut_state.active_path, film_flags(&s));
+        if (action==NA_SHOW_TUNE || action==NA_SHOW_MORE) {
+            u->view = VIEW_NEGATIVE+action;
+            render_view(u, u->page, 1, 0);
+            return 0;
+        }
+    }
+#endif
         break;
 
     case VIEW_C64:

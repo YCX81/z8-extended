@@ -14,7 +14,10 @@
 #ifndef V71R7_PHOTO_MENU_H
 #define V71R7_PHOTO_MENU_H
 
-#include "v71r7_lut_abi.h"
+#include "../../../core/layer0/v71r7_lut_abi.h"
+#ifdef Z8_NEGATIVE_AUTO
+#include "session.h"
+#endif
 #include <stddef.h>
 #include <stdint.h>
 #include <stdatomic.h>
@@ -427,6 +430,9 @@ typedef struct {
 #endif
     PhotoUiState     ui;
     PhotoWorkerState worker;
+#ifdef Z8_NEGATIVE_AUTO
+    NaSession negative;
+#endif
 } PhotoMenuCtx;
 
 /* Anchor accessor (inline, zero globals) */

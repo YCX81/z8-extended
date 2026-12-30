@@ -1,0 +1,9 @@
+Negative Auto for Z8 Extended
+The original Negative Auto fixed-point paper, film-density metering and tables
+by Ackermancxy are adapted here with the MIT notice preserved in LICENSE.
+The original implementation was informed by NegPy 0.71.1 (marcinz606 and
+contributors, GPL-3.0), pipeline revision 95003af8. No NegPy source, Fenestra
+runtime or JPEG decoder is bundled in the native payload.
+https://github.com/marcinz606/NegPy/blob/95003af8f82a1f9e2fc284b3456f0b4cbff2e667/docs/PIPELINE.md
+
+The combined Z8 Extended firmware is licensed under GPL-3.0-only.

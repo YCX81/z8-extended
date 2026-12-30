@@ -79,6 +79,16 @@
       "banks": [],
       "summary": "Optional streaming .cube LUT parser, 528 KiB L2-resident 3D LUT preview, still JPEG grading (0-diff .NEF), and Photo Shooting Menu Row 47 (Page 0x5D6). Can be cleanly disabled via --disable lut-3d (links zero-overhead scalar stub, frees 128 KiB ROM across Bank 1 & Bank 2, and preserves 60 fps HDF/grain preview)."
     },
+    "negative-auto": {
+      "name": "Negative Auto • film base and print controls",
+      "path": "modules/negative-auto",
+      "license": "GPL-3.0-only",
+      "optional": true,
+      "default_enabled": false,
+      "depends": ["core", "lut-3d"],
+      "banks": [],
+      "summary": "Meter recent negative JPGs, preview the print and export a 33-cube LUT. Requires lut-3d and CJK fonts."
+    },
     "c64-slots": {
       "name": "C64 Dual-Card Custom Picture Control Slots (C-10..C-64)",
       "path": "modules/c64-slots",

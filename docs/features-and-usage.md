@@ -346,7 +346,7 @@ People uses Portrait & Event, Animal uses Wildlife, and Vehicle and Airplanes us
 
 `modules/lut-3d` is **compile-time toggleable**: build with `--profile core-no-lut` or `--disable lut-3d` to replace it with a zero-overhead scalar stub, free `128 KiB` of ROM across Bank 1 & Bank 2, and omit Photo Menu Row 47 while keeping full 60 fps Optical HDF + Zf Film Grain.
 
-### 7.1 `Z8 Extensions → 3D LUT Grading` (8 Rows, `FXLUT0/1.CFG`)
+### 7.1 `Z8 Extensions → 3D LUT Grading` (8 rows by default, `FXLUT0/1.CFG`)
 
 | Row | English | 简体中文 | Options | Default | Behavior |
 | :-: | :--- | :--- | :--- | :---: | :--- |
@@ -358,6 +358,7 @@ People uses Portrait & Event, Animal uses Wildlife, and Vehicle and Airplanes us
 | 5 | `Clear Active LUT` | `清除当前 LUT` | Action | — | Unloads current LUT and clears `FXPHOTO0/1.CFG`. |
 | 6 | `Reset Preview Pool` | `重置预览缓冲` | Action | — | Re-initializes Layer 0 preview workspace cleanly. |
 | 7 | `Active` | `当前` | Read-only path / `None` | `None` | Active relative `.cube` path (e.g. `LUTS\01-Fuji-Film\WarmFilm.cube`) or `None`. |
+| 8 | `Negative Auto >` | `负片翻拍 >` | Submenu | Off | Only with `--enable negative-auto`. [Sample the base, meter, save and reuse a LUT](negative-auto.md). |
 
 ### 7.2 Photo Shooting Menu Row 47: `Select LUT` (`Page 0x5D6`)
 

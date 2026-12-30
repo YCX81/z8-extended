@@ -14,6 +14,10 @@
  *     pumps v71r7_layer0_worker_step(), and polls v71r7_watchdog_poll() every ~100ms.
  */
 #include "photo_menu.h"
+#ifdef Z8_NEGATIVE_AUTO
+#include "native.h"
+#endif
+
 #include "lut_runtime.h"
 #include "layer0_provider.h"
 #include "photo_service.h"
@@ -399,7 +403,16 @@ PhotoStatus photo_lut_status(void) {
 
 uint32_t photo_lut_select(const char *name, uint64_t gui_epoch) {
     PhotoMenuCtx *ctx = photo_menu_ctx();
-    if (!ctx || !name || (name[0] && !fx_z8_lut_path(name))) return 0u;
+    if (!ctx || !name) return 0u;
+    if (name[0] && !fx_z8_lut_path(name)) {
+#ifdef Z8_NEGATIVE_AUTO
+        Negative profile;
+        if (!(name[0]=='!' && name[1]=='R' && !name[2]) && !na_decode(&profile, name))
+            return 0u;
+#else
+        return 0u;
+#endif
+    }
     FxZ8LutIoGate *gate = v71r7_io_gate();
     uint64_t state = atomic_load(&ctx->worker.activity) & ~((uint64_t)FLAG_WORKER_BUSY);
     uint32_t epoch = fx_z8_lut_io_epoch(gate);
@@ -643,20 +656,9 @@ static void publish_page(PhotoMenuCtx *ctx, uint32_t request) {
     publish_seq(&w->page_seq, w->page_words, &w->page, sizeof(w->page));
 }
 
-static FxResult open_directory(PhotoMenuCtx *ctx) {
+static FxResult open_path_directory(PhotoMenuCtx *ctx, const char *path) {
     PhotoWorkerState *w = &ctx->worker;
     if ((atomic_load(&w->retained) & DIRECTORY_RETAINED) || !io_admit(ctx, 0)) return FX_STALE;
-    char path[PHOTO_PATH_BYTES];
-    memcpy(path, "A:\\FWEXT", 9u);
-    if (w->scan == SCAN_ROOT_FOLDERS) {
-        photo_card_path(w->drive, "LUTS", path);
-    } else if (w->scan == SCAN_FOLDER_FILES && w->category[0] != PHOTO_FLAT_FOLDER[0]) {
-        char relative[FX_Z8_LUT_PATH_BYTES];
-        photo_folder_path(w->category, "", relative);
-        photo_card_path(w->drive, relative, path);
-    } else {
-        path[0] = w->drive;
-    }
     w->directory = -1;
     v71r7_heartbeat_enter(FX_Z8_HB_WORKER, FX_Z8_STAGE_WORKER_CARD_IO, 0u, FX_Z8_HB_DIR_OPEN);
     uint32_t opened = w_dir_open(ctx, path, &w->directory);
@@ -672,6 +674,22 @@ static FxResult open_directory(PhotoMenuCtx *ctx) {
     }
     atomic_store(&w->directory_owned, 1u);
     return FX_OK;
+}
+
+static FxResult open_directory(PhotoMenuCtx *ctx) {
+    PhotoWorkerState *w = &ctx->worker;
+    char path[PHOTO_PATH_BYTES];
+    memcpy(path, "A:\\FWEXT", 9u);
+    if (w->scan == SCAN_ROOT_FOLDERS) {
+        photo_card_path(w->drive, "LUTS", path);
+    } else if (w->scan == SCAN_FOLDER_FILES && w->category[0] != PHOTO_FLAT_FOLDER[0]) {
+        char relative[FX_Z8_LUT_PATH_BYTES];
+        photo_folder_path(w->category, "", relative);
+        photo_card_path(w->drive, relative, path);
+    } else {
+        path[0] = w->drive;
+    }
+    return open_path_directory(ctx,path);
 }
 
 static void restore_from_journal(PhotoMenuCtx *ctx);
@@ -881,7 +899,14 @@ static void release_cube_stream(PhotoMenuCtx *ctx) {
     w->cube_bytes = 0u;
 }
 
+#ifdef Z8_NEGATIVE_AUTO
+static void recent_drop(PhotoMenuCtx *ctx);
+#endif
 static void deactivate_lut_core(PhotoMenuCtx *ctx) {
+#ifdef Z8_NEGATIVE_AUTO
+    recent_drop(ctx);
+    atomic_store(&ctx->negative.request, 0);
+#endif
     V71r7DramAnchor *a = v71r7_anchor();
     v71r7_lut_clear_active();
     __atomic_fetch_and(&a->flags, ~V71R7_ANCHOR_FLAG_LUT_ACTIVE, __ATOMIC_ACQ_REL);
@@ -931,6 +956,87 @@ static void restore_from_journal(PhotoMenuCtx *ctx) {
     publish_status(ctx, PHOTO_QUEUED, FX_OK, 0u, 0u);
 }
 
+#ifdef Z8_NEGATIVE_AUTO
+_Static_assert(FX_Z8_LUT_PATH_BYTES == NA_PATH, "profile transport");
+_Static_assert(sizeof(NaWorkspace) < 256u*1024u, "bounded disposable measurement");
+
+__attribute__((noinline, section(".negative_auto")))
+NaSession *photo_film_session(void) {
+    PhotoMenuCtx *ctx = photo_menu_ctx();
+    return ctx ? &ctx->negative : NULL;
+}
+
+#include "recent.inc"
+
+__attribute__((noinline, section(".negative_auto")))
+static uint32_t negative_step(PhotoMenuCtx *ctx) {
+    PhotoWorkerState *w = &ctx->worker;
+    NaSession *s = &ctx->negative;
+    uint64_t req = atomic_load(&s->request);
+    if (!na_waiting(req) || (req>>32)!=w->ticket || w->scan) return 0;
+    if (s->scan && s->current!=req) recent_drop(ctx);
+    if (!s->scan) {
+        s->current=req;
+        NaScan *a=w_heap_alloc(ctx,sizeof(*a),16);
+        if (!a) { na_complete(s,NA_NO_MEMORY); return 0; }
+        s->scan=a;
+        memset(a,0,sizeof(*a));
+        a->start=na_clock();
+        a->limit=(req>>2)&63;
+        a->pick=(req>>16)&63;
+        a->pos=a->pick?a->pick-1:0;
+        if(!a->limit || a->limit>NA_MAX_RECENT || a->pick>a->limit) {
+            recent_drop(ctx);
+            na_complete(s,NA_SELECT_ERROR);
+            return 0;
+        }
+    }
+    if(na_kind(req)==NA_SAVE){
+        JpegCube *cube=(JpegCube *)(void *)s->scan;
+        _Static_assert(sizeof(NaScan)>sizeof(JpegCube)+28160,"export workspace");
+        char *buf=(char *)(((uintptr_t)(cube+1)+63u)&~(uintptr_t)63u);
+        unsigned saved=save_cube(ctx,cube,buf);
+        recent_drop(ctx);
+        na_complete(s,saved);
+        return 0;
+    }
+    char next[NA_PATH]={0};
+    unsigned code=recent_read(ctx,s->scan,next);
+    if(code==NA_WAIT) return 0;
+    recent_drop(ctx);
+    if(!work_current(ctx)||v71r7_standby_quiesced()||w->media_fault) code=NA_CANCELLED;
+    if(!na_complete(s,code) || code!=NA_ACCEPTED) return 0;
+    uint32_t rc=0;
+    // Build first. An inconclusive capture or a short heap never evicts the
+    // active roll. Let the normal commit drain readers and retire the LUT.
+    V71r7DramAnchor *a = v71r7_anchor();
+    uint32_t gen = __atomic_load_n(&a->active_generation, __ATOMIC_ACQUIRE) + 1u;
+    FxZ8LutProgress prog = {0};
+    void *stream = v71r7_lut_stream_begin(gen ? gen : 1u, &prog);
+    if (!stream) {
+        na_complete(s, NA_NO_MEMORY);
+        return rc;
+    }
+    uint32_t old = w->ticket, closed;
+    if (!na_stream(stream, next) || !work_current(ctx) || v71r7_standby_quiesced() ||
+        s->current != atomic_load(&s->request) || !next_output(old, &closed) ||
+        !__atomic_compare_exchange_n(&a->output_permit, &old, closed, 0,
+                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        v71r7_lut_stream_abort(stream);
+        na_complete(s, NA_CANCELLED);
+        return rc;
+    }
+    w->ticket = closed | 1u;
+    memcpy(w->name, next, sizeof(next));
+    w->cube_stream = stream;
+    w->restore = 0u;
+    w->rear_wait = 0u;
+    w->job = JOB_PREPARE;
+    publish_status(ctx, PHOTO_PREPARING, FX_OK, 0u, 0u);
+    return REAR_STREAMING;
+}
+#endif
+
 static int step_job(PhotoMenuCtx *ctx) {
     PhotoWorkerState *w = &ctx->worker;
     PhotoFileIO io = make_file_io(ctx);
@@ -939,6 +1045,19 @@ static int step_job(PhotoMenuCtx *ctx) {
     switch (w->job) {
     case JOB_DRAIN:
         release_cube_stream(ctx);
+#ifdef Z8_NEGATIVE_AUTO
+        /* A new selection supersedes any session command on the old ticket.
+         * Retain the live LUT until the normal stream commits. Measurement's
+         * own handoff goes straight to JOB_PREPARE, never through JOB_DRAIN. */
+        atomic_store(&ctx->negative.request, 0);
+        ctx->negative.current = 0;
+        if (w->name[0]=='!' && w->name[1]=='R' && !w->name[2]) {
+            w->name[0] = 0;
+            w->job = JOB_NONE;
+            restore_from_journal(ctx);
+            break;
+        }
+#endif
         if (w->name[0]) {
             /* Keep the previous LUT live while streaming the next .cube; JOB_PREPARE
              * swaps atomically and fail_job/JOB_CLEAN_ERROR deactivates on any error. */
@@ -952,6 +1071,20 @@ static int step_job(PhotoMenuCtx *ctx) {
         return w->job != JOB_NONE ? 1 : 0;
 
     case JOB_OPEN_CUBE: {
+#ifdef Z8_NEGATIVE_AUTO
+        if (w->name[0] == '!') {
+            FxZ8LutProgress prog = {0};
+            uint32_t gen = __atomic_load_n(&v71r7_anchor()->active_generation, __ATOMIC_ACQUIRE) + 1u;
+            w->cube_stream = v71r7_lut_stream_begin(gen ? gen : 1u, &prog);
+            if (!w->cube_stream || !na_stream(w->cube_stream, w->name)) {
+                fail_job(ctx, w->cube_stream ? FX_INTEGRITY : FX_BUDGET);
+                break;
+            }
+            w->job = JOB_PREPARE;
+            publish_status(ctx, PHOTO_PREPARING, FX_OK, 0u, 0u);
+            break;
+        }
+#endif
         char full_path[PHOTO_PATH_BYTES];
         photo_card_path(w->drive, w->name, full_path);
         int32_t fd = -1;
@@ -1092,10 +1225,18 @@ static int step_job(PhotoMenuCtx *ctx) {
         if (work_current(ctx) &&
             __atomic_compare_exchange_n(&a->output_permit, &closed, w->ticket, 0,
                                         __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+#ifdef Z8_NEGATIVE_AUTO
+            if (w->name[0]=='!') na_ready(&ctx->negative,w->ticket);
+#endif
             publish_status(ctx, PHOTO_READY, FX_OK, 0u, 0u);
             w->rear_presented = 0u;
             w->save_result = FX_OK;
             w->job = w->restore ? JOB_OUTPUT : JOB_SAVE;
+#ifdef Z8_NEGATIVE_AUTO
+            if (w->name[0] == '!') {
+                w->job = JOB_OUTPUT; // session only, never journal virtual paths
+            }
+#endif
             return 1;
         }
         break;
@@ -1121,7 +1262,13 @@ static int step_job(PhotoMenuCtx *ctx) {
             fail_job(ctx, FX_STATE);
             break;
         }
-        uint32_t step_rc = v71r7_layer0_worker_step();
+        uint32_t step_rc;
+#ifdef Z8_NEGATIVE_AUTO
+        if (w->name[0]=='!' && na_waiting(atomic_load(&ctx->negative.request)))
+            step_rc = negative_step(ctx);
+        else
+#endif
+            step_rc = v71r7_layer0_worker_step();
         if (!work_current(ctx)) break;
         return step_rc == REAR_STREAMING ? 1 : 0;
     }
@@ -1316,9 +1463,21 @@ static int work_slice(PhotoMenuCtx *ctx, char drive) {
         publish_status(ctx, PHOTO_QUEUED, FX_OK, 0u, 0u);
     }
 
+#ifdef Z8_NEGATIVE_AUTO
+    NaSession *s=&ctx->negative;
+    if (s->scan && (s->current!=atomic_load(&s->request) || !work_current(ctx) ||
+                    w->job!=JOB_OUTPUT || w->media_fault)) recent_drop(ctx);
+#endif
     int streaming = work_current(ctx) && !w->media_fault && step_job(ctx);
-    if (storage_current(ctx) && !w->media_fault) directory_slice(ctx);
-    else (void)close_directory(ctx);
+#ifdef Z8_NEGATIVE_AUTO
+    if (s->scan && w->media_fault) recent_drop(ctx);
+    if (!s->scan) {
+#endif
+        if (storage_current(ctx) && !w->media_fault) directory_slice(ctx);
+        else (void)close_directory(ctx);
+#ifdef Z8_NEGATIVE_AUTO
+    }
+#endif
     if (w->media_fault) media_unavailable_now(ctx);
     return streaming && !atomic_load(&w->media_unavailable);
 }

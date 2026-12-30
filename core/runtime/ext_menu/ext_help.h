@@ -20,6 +20,10 @@ static const ExtLabel4 help_labels[H_COUNT] __attribute__((section(".menu_help.i
 #undef HELP
 };
 
+#ifdef Z8_NEGATIVE_AUTO
+#include "negative_help.h"
+__attribute__((section(".negative_help.code"), noinline))
+#endif
 static const ExtLabel4 *help_for_row(uint32_t view, uint32_t feature, uint32_t row, uint32_t safe, uint32_t empty) {
     static const uint8_t ids[][EXT_CHILD_ROWS] __attribute__((section(".menu_help.index"))) = {
         [VIEW_ROOT] = {H_live,H_film,H_lut,H_slots,H_vertical,H_sq,H_face,H_af,H_diag,H_back},
@@ -38,6 +42,16 @@ static const ExtLabel4 *help_for_row(uint32_t view, uint32_t feature, uint32_t r
         [VIEW_AF_MORE] = {H_back},
         [VIEW_LIVE_FORMAT] = {H_back,H_lp_fmt,H_lp_fmt,H_lp_fmt}
     };
+#ifdef Z8_NEGATIVE_AUTO
+    if (view == VIEW_LUT && row == 8u) return &film_help[FILM_mode];
+    if (view >= VIEW_NEGATIVE && view <= VIEW_NA_MORE) {
+        if (!row) return &help_labels[H_back];
+        if (view == VIEW_NA_MORE && row < NA_MORE_ROWS) return &film_help[film_more[row-1]];
+        if (view == VIEW_NEGATIVE && row < NA_MAIN_ROWS) return &film_help[film_main[row-1]];
+        if (view == VIEW_NA_TUNE && row < NA_TUNE_ROWS) return &film_help[film_tune[row-1]];
+        return &k_help;
+    }
+#endif
     if (view == VIEW_FEATURE)
         return !row ? &help_labels[H_back] : row <= z8_features[feature].row_count ? &z8_features[feature].rows[row - 1u].help : &k_help;
     if (view == VIEW_ROOT && !safe && row >= EXT_ROOT_FEATURES) {
