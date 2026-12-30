@@ -895,6 +895,10 @@ static uint64_t now_ms(void)
     return tick_ms(l0_ticks());
 }
 
+#ifdef Z8_NEGATIVE_AUTO
+#include "native.h"
+uint32_t na_clock(void) { return (uint32_t)now_ms(); }
+#endif
 static uint32_t elapsed_us(uint64_t start, uint64_t end)
 {
     uint64_t hz = l0_frequency();

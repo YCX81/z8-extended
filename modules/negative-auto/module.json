@@ -1,0 +1,12 @@
+{
+  "schema": "z8-extended.module/v1",
+  "id": "negative-auto",
+  "units": ["native.c", "control.c", "print.c", "meter.c", "detect.c", "sample.c"],
+  "include": ["."],
+  "exports": [
+    "na_action", "na_label", "na_thumbnail", "na_negative", "na_detect",
+    "na_center", "na_mask", "na_similar", "na_meter", "na_sample_grid", "na_adapt",
+    "na_decode", "na_encode", "na_build", "na_output"
+  ],
+  "hooks": []
+}

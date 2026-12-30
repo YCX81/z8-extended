@@ -159,6 +159,8 @@ def build_plan(
     enabled = [m for m in enabled
                if set(registry['modules'][m].get('requires_compat', ())) <= active_compat]
     disabled = [m for m in registry['modules'] if m not in enabled]
+    if 'negative-auto' in enabled and skip_fontzh:
+        raise ValueError('Negative Auto requires CJK fonts')
     lut_3d_enabled = 'lut-3d' in enabled
     bird_af_enabled = 'bird-af' in enabled
     start, _ = zone_limits(ZONE[0] if zone_start is None else zone_start)
@@ -185,6 +187,7 @@ def build_plan(
         'enabled_modules': enabled,
         'disabled_modules': disabled,
         'lut_3d_enabled': lut_3d_enabled,
+        'negative_auto': 'negative-auto' in enabled,
         'usb_diag_enabled': 'usb-diag' in enabled,
         'bird_af_enabled': bird_af_enabled,
         # Modules that the linker places, and where it starts.

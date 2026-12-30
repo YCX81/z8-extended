@@ -341,7 +341,7 @@
 
 `modules/lut-3d` **支持编译期自由关闭**：传入 `--profile core-no-lut` 或 `--disable lut-3d` 将自动链接零开销标量桩、释放 Bank 1 + Bank 2 共 128 KiB ROM，并隐藏照片菜单第 47 项，同时完整保留 60 fps 三风格光学 HDF 与 Zf 颗粒！
 
-### 7.1 `Z8 扩展设置 → 3D LUT 调色`（8 行，`FXLUT0/1.CFG`）
+### 7.1 `Z8 扩展设置 → 3D LUT 调色`（默认 8 行，`FXLUT0/1.CFG`）
 
 | 行号 | 简体中文 | English | 可选值 | 默认值 | 说明 |
 | :-: | :--- | :--- | :--- | :---: | :--- |
@@ -353,6 +353,7 @@
 | 5 | `清除当前 LUT` | `Clear Active LUT` | 操作 | — | 立即卸载当前 LUT 并清空 `FXPHOTO0/1.CFG`。 |
 | 6 | `重置预览缓冲` | `Reset Preview Pool` | 操作 | — | 重新初始化 Layer 0 预览内存池。 |
 | 7 | `当前` | `Active` | 只读路径 / `无` | `无` | 当前已载入的 `.cube` 相对路径。 |
+| 8 | `Negative Auto >` | `负片翻拍 >` | 子菜单 | 关闭 | 仅编入 `--enable negative-auto` 时显示。[识别片基、测光、保存和调用 LUT](negative-auto.zh-CN.md) |
 
 ### 7.2 照片拍摄菜单第 47 项：`选择 LUT`（Page `0x5D6`）
 

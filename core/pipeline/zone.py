@@ -306,6 +306,16 @@ def linker_sections(modules: list[str], start: int, stateless: tuple[str, ...] =
     lo, hi = zone_limits(start)
     code = ''.join(f'    . = ALIGN(16);\n    *{prefix}_*.o(.text .text.*)\n    . = ALIGN(16);\n    *{prefix}_*.o(.rodata .rodata.*)\n'
                    for prefix in (CORE_PREFIX, *(f'zone_{m}' for m in modules), *stateless))
+    if 'negative-auto' in modules:
+        # These adapters access the worker and menu's private state. Keep the
+        # original source owners, but place their code beside the film module.
+        code += """
+    . = ALIGN(16);
+    z8_film_adapters_lo = .;
+    *v71r7_b2_photo_worker.c.o(.negative_recent* .negative_auto*)
+    *v71nf_ext_ext_menu_ui.c.o(.negative_help.* .text.leave_subview)
+    z8_film_adapters_hi = .;
+"""
     # The unused line behind each module keeps a pointer to the end of its state out of the next one.
     state = ''.join(f'    . = ALIGN(64);\n    *{prefix}_*.o(.bss .bss.*)\n    . += 64;\n' for prefix in (CORE_PREFIX, *(f'zone_{m}' for m in modules)))
     return f"""

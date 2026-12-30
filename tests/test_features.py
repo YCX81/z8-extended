@@ -405,6 +405,13 @@ class SelectionTests(unittest.TestCase):
                     plan = build_plan(with_nfp=nfp, enable=list(chosen), disable=[m for m in self.CHOICE if m not in chosen])
                     modules = [m for m in chosen if m != 'hs-rate' or nfp]       # needs the pre-capture of NFP
                     self.assertEqual(plan['zone_modules'], modules)
+                    # Film has no hooks or independent banks. Include it in every
+                    # combination, keeping the original tests on the plain build.
+                    film = build_plan(with_nfp=nfp, enable=[*chosen, 'negative-auto'],
+                                      disable=[m for m in self.CHOICE if m not in chosen])
+                    self.assertEqual(film['zone_modules'], ['negative-auto', *modules])
+                    self.assertEqual(film['banks'], plan['banks'])
+                    self.assertEqual(areas_for_plan(film), areas_for_plan(plan))
                     areas = areas_for_plan(plan)
                     self.assertEqual(audit_areas(areas), [])
                     self.assertEqual(audit_bank_overlaps(collect_banks(load_registry(), plan['enabled_modules'], include_nfp=nfp)), [])
@@ -417,7 +424,7 @@ class SelectionTests(unittest.TestCase):
                     self.assertEqual(features.generate_c(modules, MANIFESTS, ICONS).count('*/ {'), len(set(modules) - {'burst-precapture'}))
 
     def test_every_hook_is_written_and_guarded(self):
-        plan = build_plan(with_nfp=True, enable=['burst-precapture', 'dx-fx-sim', 'gyroflow'])
+        plan = build_plan(with_nfp=True, enable=['burst-precapture', 'dx-fx-sim', 'gyroflow', 'negative-auto'])
         self.assertEqual(set(plan['zone_modules']), set(MANIFESTS))
         listed = [(m, h) for m in MANIFESTS for h in MANIFESTS[m]['hooks']]
         image = bytearray(max(int(h['va'], 16) for _, h in listed) + 8 - BASE)

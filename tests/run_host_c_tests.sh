@@ -189,6 +189,10 @@ echo "[3/9] Host ASan+UBSan: modules/lut-3d Photo Menu Row 47 (Page 0x5D6)"
   -o "$TMPDIR_TESTS/test_photo_menu_host"
 "$TMPDIR_TESTS/test_photo_menu_host"
 
+echo "Host ASan+UBSan: Negative Auto film math, JPEG selection and LUT export"
+bash "$ROOT/modules/negative-auto/tests/check-math.sh"
+bash "$ROOT/modules/negative-auto/tests/check-menu.sh"
+
 echo "[4/9] Host ASan+UBSan: modules/filmsim-hdf (CEVA-XM6 Bridge + 3-Style HDF + Zf Grain + Auto Review)"
 bash "$ROOT/modules/filmsim-hdf/tests/run_xm6_bridge_test.sh"
 "$CC" "${ASAN_FLAGS[@]}" -pthread -DFILMSIM_HOST_TEST=1 \
