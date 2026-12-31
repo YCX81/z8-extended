@@ -77,6 +77,19 @@ static void engine(void) {
     s.fs_cfg.zf_size = before.fs_cfg.zf_size;
     assert(!memcmp(&s, &before, sizeof(s)));
 
+    /* the same rows as a list of values */
+    uint32_t current = 0u;
+    s.live_pb_key = 77u;
+    assert(z8ui_choices(&rows[2], &s, &current) == rows[2].count && current == UINT32_MAX);
+    z8ui_select(&rows[2], &s, 1u);
+    assert(s.live_pb_key == 4u && z8ui_choices(&rows[2], &s, &current) && current == 1u);
+    z8ui_select(&rows[2], &s, rows[2].count);
+    assert(s.live_pb_key == 4u);
+    assert(z8ui_choices(&rows[3], &s, &current) == 3u && current == UINT32_MAX);
+    z8ui_select(&rows[3], &s, 2u);
+    assert(s.fs_cfg.zf_size == 3u && z8ui_choices(&rows[3], &s, &current) == 3u && current == 2u);
+    assert(!z8ui_choices(&rows[5], &s, &current) && !z8ui_choices(&rows[6], &s, &current));
+
     assert(!strcmp(text(4, &s), "  Row"));
     assert(z8ui_press(&rows[4], &s) == Z8UI_LEAVE && s.live_format == 2u);
     assert(!strcmp(text(4, &s), "* Row"));
@@ -120,7 +133,8 @@ static void check_page(const char *name, uint32_t number) {
         CHECK(r->kind != Z8UI_KIND_CHOICE || (r->options && r->count >= 2u), "choice needs two options");
         CHECK(r->kind != Z8UI_KIND_NUMBER || r->arg < r->count, "number needs min < max");
         CHECK(r->kind != Z8UI_KIND_LINK || r->arg < Z8UI_VIEW_COUNT, "link to a page that does not exist");
-        for (uint32_t k = 0u; r->options && k < r->count; ++k) {
+        const uint32_t options = r->kind == Z8UI_KIND_NUMBER ? 2u : r->count; /* a number names its ends */
+        for (uint32_t k = 0u; r->options && k < options; ++k) {
             CHECK(text_ok(&r->options[k].text), "option text missing in a language");
             CHECK(r->size != 1u || r->options[k].value <= 0xffu, "option does not fit the field");
             for (uint32_t j = 0u; j < k; ++j) CHECK(r->options[j].value != r->options[k].value, "two options with one value");

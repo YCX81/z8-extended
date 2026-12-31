@@ -372,13 +372,16 @@ bool z8_font_get_metrics(const z8_font_chain_t *chain, uint32_t unicode,
     if (bw > mw) mw = bw;
     if (mw > (int32_t)Z8_FONT_MAX_MASK_W) mw = (int32_t)Z8_FONT_MAX_MASK_W;
     int32_t mh = (int32_t)chain->line_height;
+    /* The tails of g, p and y reach below the line. The mask grows downwards for them. */
+    int32_t depth = (((int32_t)face->asc - gh.ymax + gh.h) * px + 2047) / 2048 + 1;
+    if (depth > mh) mh = depth;
     if (mh > (int32_t)Z8_FONT_MAX_MASK_H) mh = (int32_t)Z8_FONT_MAX_MASK_H;
 
     out->adv_w = (uint16_t)adv_px;
     out->box_w = (uint16_t)mw;
     out->box_h = (uint16_t)mh;
     out->ofs_x = 0;
-    out->ofs_y = (int16_t)(-chain->base_line);
+    out->ofs_y = (int16_t)(chain->line_height - chain->base_line - mh);
     return true;
 }
 

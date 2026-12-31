@@ -31,8 +31,8 @@ extern "C" {
 #define Z8_FONT_LANG_ZH_TW    9u
 
 #define Z8_FONT_MAX_FACES     6u
-#define Z8_FONT_MAX_MASK_W    40u
-#define Z8_FONT_MAX_MASK_H    40u
+#define Z8_FONT_MAX_MASK_W    80u /* the number screen draws digits 112 px high */
+#define Z8_FONT_MAX_MASK_H    112u
 #define Z8_FONT_MAX_PTS       384u
 
 typedef struct {
@@ -66,7 +66,7 @@ typedef struct {
     int16_t  ofs_y;
 } z8_font_metrics_t;
 
-/* Caller-owned heap scratch buffer (~6.7 KiB) to avoid large GUI task stacks. */
+/* Caller-owned heap scratch buffer (~21 KiB) to avoid large GUI task stacks. */
 typedef struct {
     int16_t area[Z8_FONT_MAX_MASK_H][Z8_FONT_MAX_MASK_W];
     int32_t pt_x[Z8_FONT_MAX_PTS];

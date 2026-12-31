@@ -39,6 +39,7 @@ typedef struct Z8Feature {
     char file[8];                           /* its name without the last digit */
     uint8_t values;
     uint8_t max[Z8_FEATURE_VALUES];
+    uint8_t section;                        /* of the menu, 1..5. 0 is the last one */
 } Z8Feature;
 
 typedef struct Z8FeatureState {
@@ -119,6 +120,8 @@ void z8_features_off(void);
 void z8_features_get(uint32_t feature, uint8_t values[Z8_FEATURE_VALUES]);
 /* OK on a row. */
 void z8_features_press(uint32_t feature, const Z8FeatureRow *row);
+/* One of row->choices was picked from a list. */
+void z8_features_select(uint32_t feature, const Z8FeatureRow *row, uint32_t choice);
 /* Which of row->choices to show. */
 uint32_t z8_features_choice(const Z8FeatureRow *row, const uint8_t *values);
 void z8_features_event(uint32_t event);

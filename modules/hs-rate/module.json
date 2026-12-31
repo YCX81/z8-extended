@@ -11,6 +11,7 @@
     "values": [{"key": "c30_rate", "max": 1}, {"key": "c120_rate", "max": 1}]
   },
   "menu": {
+    "section": "shooting",
     "title": {"en": "Burst speed", "sc": "连拍速度", "tc": "連拍速度", "ja": "連写速度"},
     "help": {
       "en": "Raise C30 to 40 fps and\nC120 to 140 fps.\nRequires a build with NFP\nRAW pre-capture support.",

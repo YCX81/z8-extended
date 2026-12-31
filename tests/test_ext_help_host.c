@@ -150,8 +150,10 @@ static void test_main_list(void) {
     assert(row_help(&u, VIEW_ROOT, 7) != &k_help);
     assert(row_help(&u, VIEW_ROOT, diag) != &k_help);
     assert(row_help(&u, VIEW_ROOT, diag + 1u) == &help_labels[H_back]);
+    const Z8UiRow *diagnostics = z8ui_page(VIEW_ROOT)->rows;
+    while (diagnostics->kind != Z8UI_KIND_LINK || diagnostics->arg != VIEW_DIAG) ++diagnostics;
     for (unsigned l = 0; l < 4; ++l) {
-        assert(same(shown(VIEW_ROOT, 0, diag, langs[l]), pick4(z8ui_page(VIEW_ROOT)->rows[11].label, langs[l])));
+        assert(same(shown(VIEW_ROOT, 0, diag, langs[l]), pick4(diagnostics->label, langs[l])));
         assert(same(shown(VIEW_ROOT, 0, diag + 1u, langs[l]), pick4(&z8ui_back, langs[l])));
     }
     snap.safe_bypass = 1u;                       /* no module rows */
@@ -224,10 +226,10 @@ static void test_modules(void) {
     assert(applied[DX_FX][0] == 1 && !applied[VIDEO_DUAL][0] && !applied[DX_FX_SIM][0]);
 
     assert(same(shown(VIEW_ROOT, 0, 8, EXT_LANG_EN), u"Burst speed: speeds 01"));
-    assert(same(shown(VIEW_ROOT, 0, 9, EXT_LANG_EN), u"Video Dual-Card: Stock"));
-    assert(same(shown(VIEW_ROOT, 0, 10, EXT_LANG_EN), u"FX Area with DX Lens: On"));
-    assert(same(shown(VIEW_ROOT, 0, 10, EXT_LANG_ZH_CN), u"DX 镜头允许 FX 画幅: 开启"));
-    assert(same(shown(VIEW_ROOT, 0, 10, EXT_LANG_ZH_TW), u"DX 鏡頭允許 FX 畫幅: 開啟"));
+    assert(same(shown(VIEW_ROOT, 0, 9, EXT_LANG_EN), u"Dual-card recording: Stock"));
+    assert(same(shown(VIEW_ROOT, 0, 10, EXT_LANG_EN), u"FX area with DX lens: On"));
+    assert(same(shown(VIEW_ROOT, 0, 10, EXT_LANG_ZH_CN), u"DX 镜头使用 FX 画幅: 开启"));
+    assert(same(shown(VIEW_ROOT, 0, 10, EXT_LANG_ZH_TW), u"DX 鏡頭使用 FX 畫幅: 開啟"));
     assert(same(shown(VIEW_ROOT, 0, 10, EXT_LANG_JA), u"DXレンズでFXを許可: ON"));
     assert(same(shown(VIEW_ROOT, 0, 11, EXT_LANG_JA), u"DX lens test: Off"));
     assert(same(shown(VIEW_FEATURE, HS_RATE, 1, EXT_LANG_EN), u"C30 speed: 30 fps"));
@@ -236,7 +238,7 @@ static void test_modules(void) {
 
     /* OK on the rows: a page with two settings, then a setting in the main list. */
     z8_features_press(VIDEO_DUAL, &z8_features[VIDEO_DUAL].rows[1]);
-    assert(same(shown(VIEW_ROOT, 0, 9, EXT_LANG_EN), u"Video Dual-Card: Custom"));
+    assert(same(shown(VIEW_ROOT, 0, 9, EXT_LANG_EN), u"Dual-card recording: Custom"));
     assert(same(shown(VIEW_FEATURE, VIDEO_DUAL, 1, EXT_LANG_EN), u"RAW Proxy: Primary"));
     assert(same(shown(VIEW_FEATURE, VIDEO_DUAL, 2, EXT_LANG_EN), u"Standard Video: Both"));
     for (unsigned i = 0; i < 3; ++i) z8_features_press(VIDEO_DUAL, &z8_features[VIDEO_DUAL].rows[0]);
@@ -245,7 +247,7 @@ static void test_modules(void) {
     z8_features_press(VIDEO_DUAL, &z8_features[VIDEO_DUAL].rows[0]);
     assert(!applied[VIDEO_DUAL][0]);
     z8_features_press(DX_FX, &z8_features[DX_FX].root);
-    assert(!applied[DX_FX][0] && same(shown(VIEW_ROOT, 0, 10, EXT_LANG_EN), u"FX Area with DX Lens: Off"));
+    assert(!applied[DX_FX][0] && same(shown(VIEW_ROOT, 0, 10, EXT_LANG_EN), u"FX area with DX lens: Off"));
     z8_features_press(HS_RATE, &z8_features[HS_RATE].root);      /* read only: they open a page or show a state */
     z8_features_press(VIDEO_DUAL, &z8_features[VIDEO_DUAL].root);
     z8_features_press(HS_RATE, &z8_features[HS_RATE].rows[2]);
@@ -273,7 +275,7 @@ static void test_modules(void) {
 
     z8_features_off();                           /* the rows show what the camera does */
     assert(same(shown(VIEW_ROOT, 0, 8, EXT_LANG_EN), u"Burst speed: speeds 00"));
-    assert(same(shown(VIEW_ROOT, 0, 9, EXT_LANG_EN), u"Video Dual-Card: Stock"));
+    assert(same(shown(VIEW_ROOT, 0, 9, EXT_LANG_EN), u"Dual-card recording: Stock"));
 }
 
 #endif

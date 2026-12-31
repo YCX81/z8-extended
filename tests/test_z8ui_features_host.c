@@ -2,7 +2,7 @@
 /*
  * Host ASan+UBSan verification of Z8UI LVGL page model generation (ext_z8ui_build_model)
  * with all five module-manifest menus (hs-rate, video-dual-card, dx-fx, gyroflow, dx-fx-sim):
- *   - 32-row Z8UI root layout without 14-row native truncation
+ *   - The sections of the first page and the modules in them
  *   - Per-module VIEW_FEATURE localized title and distinct page_id (0x100 + feature)
  *   - TOGGLE vs CHOICE vs LINK vs INFO widget kind mapping and checked state
  *   - Independent per-feature focus memory and safe-bypass hiding
@@ -12,7 +12,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifndef Z8_BIRD_AF
 #define Z8_BIRD_AF 1
+#endif
 #define Z8_UI_LVGL 1
 #define EXT_Z8UI_HOST_MODEL_TEST 1
 
@@ -55,6 +57,13 @@ int sq_native_lookup_text(int32_t lang, uint32_t id, const uint16_t **text, uint
 int z8_sq_is_enabled(void) { return 1; }
 const Z8SqG2BtnInfo *z8_sq_g2_btn_info(uint32_t g2_bit) { (void)g2_bit; return NULL; }
 uint32_t z8_nf_ptp_status_ui(uint32_t *executions_out) { (void)executions_out; return 0; }
+void ext_cfg_apply_af_c2(uint32_t mode) { g_snap.af_c2_hd_mode = mode; }
+void ext_cfg_apply_af_opt(uint32_t m, uint32_t p, uint32_t f, uint32_t b, uint32_t w) { (void)m; (void)p; (void)f; (void)b; (void)w; }
+void ext_cfg_apply_c64_limit(uint32_t v) { g_snap.c64_limit = v; }
+void ext_cfg_apply_pref_drive(uint32_t v) { g_snap.pref_drive = v; }
+void ext_cfg_apply_faceprio(uint32_t m, uint32_t b, uint32_t s, uint32_t p, uint32_t k) { (void)m; (void)b; (void)s; (void)p; (void)k; }
+void ext_cfg_bird_options(const struct z8_bird_options *o) { g_snap.af_bird = *o; }
+void z8_af_preset_params(uint32_t p, uint32_t *a, uint32_t *b, uint32_t *c, uint8_t *d) { (void)p; (void)a; (void)b; (void)c; (void)d; }
 uint32_t ext_cfg_list_c64_slots(ExtC64SlotSummary *out, uint32_t cap) { (void)out; (void)cap; return 0; }
 
 /* Manifest module callbacks for the five test modules. */
@@ -153,65 +162,81 @@ int main(void) {
     memset(&u, 0, sizeof(u));
     memset(&m, 0, sizeof(m));
 
-    /* 1. Root page with manifest modules -> 8 fixed + N manifest + 1 diag (Back stripped, no truncation!) */
+    /* 1. The first page lists the five sections; each section has its own rows and its modules. */
+    const uint8_t section_rows[Z8UI_SECTIONS] = { 3u, 3u, 4u, 4u, z8_feature_menus >= 6u ? 5u : 4u };
     u.view = VIEW_ROOT;
+    for (unsigned l = 0u; l < 4u; ++l) {
+        g_test_lang = k_langs[l];
+        u.section = 0u;
+        memset(&m, 0, sizeof(m));
+        assert(ext_z8ui_build_model(&u, &m) == 0);
+        assert(m.page_id == VIEW_ROOT && m.count == Z8UI_SECTIONS && !m.has_back && !m.title_tile);
+        for (unsigned i = 0u; i < Z8UI_SECTIONS; ++i) {
+            assert(m.rows[i].kind == Z8UI_KIND_LINK && m.rows[i].tile == i + 1u);
+            assert(m.rows[i].label[0] && m.rows[i].help[0] && !m.rows[i].value[0] && !m.rows[i].code[0]);
+        }
+        for (unsigned sec = 1u; sec <= Z8UI_SECTIONS; ++sec) {
+            u.section = (uint8_t)sec;
+            memset(&m, 0, sizeof(m));
+            assert(ext_z8ui_build_model(&u, &m) == 0);
+            assert(m.page_id == 0x200u + sec && m.title[0] && m.has_back && m.title_tile == sec);
+            assert(m.count == section_rows[sec - 1u]);
+            for (unsigned i = 0u; i < m.count; ++i) {
+                assert(m.rows[i].code[0] == (char)('a' + sec - 1u) && m.rows[i].code[1] == (char)('1' + i));
+                assert(m.rows[i].label[0] && m.rows[i].help[0] && !m.rows[i].tile);
+            }
+        }
+    }
     g_test_lang = EXT_LANG_EN;
-    assert(ext_z8ui_build_model(&u, &m) == 0);
-    assert(m.page_id == VIEW_ROOT);
-    assert(m.title[0] == '\0'); /* root falls back to Z8UI chrome title */
-    assert(m.count == 8u + z8_feature_menus + 1u);
-    assert(u.z8ui_shown_count == 8u + z8_feature_menus + 1u);
 
-    /* Row 8: hs-rate (LINK with dynamic value) */
-    assert(m.rows[8].kind == Z8UI_KIND_LINK);
-    assert(strcmp(m.rows[8].label, "Burst speed") == 0);
-    assert(strcmp(m.rows[8].value, "C30/C120 00") == 0);
-    assert(m.rows[8].help[0] != '\0');
-
-    /* Row 9: video-dual-card (LINK) */
-    assert(m.rows[9].kind == Z8UI_KIND_LINK);
-    assert(strcmp(m.rows[9].label, "Video Dual-Card") == 0);
-    assert(strcmp(m.rows[9].value, "Stock") == 0);
-
-    /* Row 10: dx-fx (standard Off/On -> TOGGLE switch, suppresses value string!) */
-    assert(m.rows[10].kind == Z8UI_KIND_TOGGLE);
-    assert(m.rows[10].checked == 0u);
-    assert(strcmp(m.rows[10].label, "FX Area with DX Lens") == 0);
-    assert(m.rows[10].value[0] == '\0');
-
-    /* Toggle dx-fx on and rebuild model */
-    z8_features_press(2u, &z8_features[2].root);
+    /* Shooting: Live Photo, then the modules of the section */
+    u.section = 3u;
     memset(&m, 0, sizeof(m));
     assert(ext_z8ui_build_model(&u, &m) == 0);
-    assert(m.rows[10].kind == Z8UI_KIND_TOGGLE);
-    assert(m.rows[10].checked == 1u);
+    assert(m.rows[1].kind == Z8UI_KIND_LINK);
+    assert(strcmp(m.rows[1].label, "Burst speed") == 0);
+    assert(strcmp(m.rows[1].value, "C30/C120 00") == 0);
+    /* standard Off/On -> TOGGLE switch, suppresses value string */
+    assert(m.rows[2].kind == Z8UI_KIND_TOGGLE && m.rows[2].checked == 0u);
+    assert(strcmp(m.rows[2].label, "FX area with DX lens") == 0);
+    assert(m.rows[2].value[0] == '\0');
+    z8_features_press(2u, &z8_features[2].root);
+    /* 4-state CHOICE */
+    assert(m.rows[3].kind == Z8UI_KIND_CHOICE);
+    assert(strcmp(m.rows[3].label, "DX lens test") == 0);
+    assert(strcmp(m.rows[3].value, "Off") == 0);
+    memset(&m, 0, sizeof(m));
+    assert(ext_z8ui_build_model(&u, &m) == 0);
+    assert(m.rows[2].kind == Z8UI_KIND_TOGGLE && m.rows[2].checked == 1u);
     assert(g_applied[2][0] == 1u);
 
-    /* Row 11: gyroflow (3-state CHOICE: Off -> On -> Raw gyro) */
-    assert(m.rows[11].kind == Z8UI_KIND_CHOICE);
-    assert(strcmp(m.rows[11].label, "Gyroflow data") == 0);
-    assert(strcmp(m.rows[11].value, "Off") == 0);
-    z8_features_press(3u, &z8_features[3].root);
+    /* Video */
+    u.section = 4u;
     memset(&m, 0, sizeof(m));
     assert(ext_z8ui_build_model(&u, &m) == 0);
-    assert(strcmp(m.rows[11].value, "On") == 0);
-    z8_features_press(3u, &z8_features[3].root);
+    assert(m.rows[2].kind == Z8UI_KIND_LINK);
+    assert(strcmp(m.rows[2].label, "Dual-card recording") == 0);
+    assert(strcmp(m.rows[2].value, "Stock") == 0);
+    assert(m.rows[3].kind == Z8UI_KIND_CHOICE);
+    assert(strcmp(m.rows[3].label, "Gyroflow data") == 0);
+    assert(strcmp(m.rows[3].value, "Off") == 0);
+    z8_features_select(3u, &z8_features[3].root, 2u);
+    z8_features_select(3u, &z8_features[3].root, 3u); /* there is no such value */
     memset(&m, 0, sizeof(m));
     assert(ext_z8ui_build_model(&u, &m) == 0);
-    assert(strcmp(m.rows[11].value, "Raw gyro") == 0);
+    assert(strcmp(m.rows[3].value, "Raw gyro") == 0);
 
-    /* Row 12: dx-fx-sim (4-state CHOICE) */
-    assert(m.rows[12].kind == Z8UI_KIND_CHOICE);
-    assert(strcmp(m.rows[12].label, "DX lens test") == 0);
-    assert(strcmp(m.rows[12].value, "Off") == 0);
-
-    /* Trailing rows: optional 6th manifest module + Diagnostics (index >= EXT_CHILD_ROWS, zero truncation!) */
+    /* System: a module without a section comes last */
+    u.section = 5u;
+    memset(&m, 0, sizeof(m));
+    assert(ext_z8ui_build_model(&u, &m) == 0);
     if (z8_feature_menus >= 6u) {
-        assert(m.rows[13].kind == Z8UI_KIND_TOGGLE);
-        assert(strcmp(m.rows[13].label, "Extra Toggle") == 0);
+        assert(m.rows[4].kind == Z8UI_KIND_TOGGLE);
+        assert(strcmp(m.rows[4].label, "Extra Toggle") == 0);
     }
-    assert(m.rows[8u + z8_feature_menus].kind == Z8UI_KIND_LINK);
-    assert(strcmp(m.rows[8u + z8_feature_menus].label, "Diagnostics & Reset") == 0);
+    assert(strcmp(m.rows[2].label, "Diagnostics") == 0);
+    assert(m.rows[3].kind == Z8UI_KIND_CHOICE && !m.rows[3].value[0]);
+    u.section = 0u;
 
     /* Native 0x5D5 fallback (strip_back == 0, safe_bypass == 0): must cap at
      * EXT_CHILD_ROWS (14) by truncating dynamic items while preserving both
@@ -280,10 +305,12 @@ int main(void) {
 
     /* Back on root: video-dual-card summary updated to Custom */
     u.view = VIEW_ROOT;
+    u.section = 4u;
     g_test_lang = EXT_LANG_EN;
     memset(&m, 0, sizeof(m));
     assert(ext_z8ui_build_model(&u, &m) == 0);
-    assert(strcmp(m.rows[9].value, "Custom") == 0);
+    assert(strcmp(m.rows[2].value, "Custom") == 0);
+    u.section = 0u;
 
     /* 4. All-level menu focus memory (root + submenus + sub-submenus + per-feature)
      *    must persist across subpage navigation and across defer_pending open/close. */
@@ -370,7 +397,7 @@ int main(void) {
     u.help_pending = 0u;
     assert(ext_menu_help_action(&act_help) == 0 && u.help_pending == 1u);
 
-    /* 7. Bird AF settings submenu (VIEW_AF_OPT link + VIEW_BIRD 5 rows + gray gating + toggle/choice kinds) */
+    /* 7. Bird AF has its own page: the switch, then its settings, grey while it is off. AF strategy has neither. */
     g_snap.safe_bypass = 0u;
     g_snap.af_bird_on = 0u;
     memset(&g_snap.af_bird, 0, sizeof(g_snap.af_bird));
@@ -378,46 +405,35 @@ int main(void) {
     u.view = VIEW_AF_OPT;
     memset(&m, 0, sizeof(m));
     assert(ext_z8ui_build_model(&u, &m) == 0);
-    assert(m.count >= 2u);
-    assert(m.rows[0].kind == Z8UI_KIND_TOGGLE && m.rows[0].checked == 0u);
-    assert(m.rows[1].kind == Z8UI_KIND_LINK && m.rows[1].state == 1u);
-    assert(strcmp(m.rows[1].label, "Bird AF settings") == 0);
-    assert(m.rows[1].help[0] != 0);
+    assert(m.count && strcmp(m.rows[0].label, "AF strategy") == 0);
+    for (uint32_t i = 0u; i < m.count; ++i) assert(m.rows[i].help[0] && !strstr(m.rows[i].label, "Bird AF"));
 
     u.view = VIEW_BIRD;
     memset(&m, 0, sizeof(m));
     assert(ext_z8ui_build_model(&u, &m) == 0);
-    assert(m.page_id == VIEW_BIRD);
-    assert(strcmp(m.title, "Bird AF settings") == 0);
-    assert(m.count == 5u);
-    for (uint32_t bi = 0u; bi < 5u; ++bi) {
-        assert(m.rows[bi].state == 1u); /* gray when Bird AF boost is off */
+    assert(m.page_id == VIEW_BIRD && strcmp(m.title, "Bird AF") == 0 && m.count == 6u);
+    assert(m.rows[0].kind == Z8UI_KIND_TOGGLE && !m.rows[0].checked && !m.rows[0].state && !m.rows[0].value[0]);
+    assert(strcmp(m.rows[0].label, "Bird AF") == 0 && m.rows[0].help[0]);
+    for (uint32_t bi = 1u; bi < 6u; ++bi) {
+        assert(m.rows[bi].state == 1u);
         assert(m.rows[bi].help[0] != 0);
     }
 
     g_snap.af_bird_on = 1u;
     g_test_lang = EXT_LANG_ZH_CN;
-    u.view = VIEW_AF_OPT;
     memset(&m, 0, sizeof(m));
     assert(ext_z8ui_build_model(&u, &m) == 0);
-    assert(m.rows[1].kind == Z8UI_KIND_LINK && m.rows[1].state == 0u);
-    assert(strcmp(m.rows[1].label, "\xe9\xb8\x9f\xe7\xb1\xbb\xe5\xaf\xb9\xe7\x84\xa6\xe8\xae\xbe\xe7\xbd\xae") == 0);
-
-    u.view = VIEW_BIRD;
-    memset(&m, 0, sizeof(m));
-    assert(ext_z8ui_build_model(&u, &m) == 0);
-    assert(strcmp(m.title, "\xe9\xb8\x9f\xe7\xb1\xbb\xe5\xaf\xb9\xe7\x84\xa6\xe8\xae\xbe\xe7\xbd\xae") == 0);
-    assert(m.count == 5u);
-    assert(m.rows[0].kind == Z8UI_KIND_CHOICE && m.rows[0].state == 0u && strcmp(m.rows[0].value, "1/1250") == 0);
-    assert(m.rows[1].kind == Z8UI_KIND_CHOICE && m.rows[1].state == 0u);
-    assert(m.rows[2].kind == Z8UI_KIND_CHOICE && m.rows[2].state == 0u);
-    assert(m.rows[3].kind == Z8UI_KIND_TOGGLE && m.rows[3].checked == 1u && m.rows[3].value[0] == 0);
-    assert(m.rows[4].kind == Z8UI_KIND_TOGGLE && m.rows[4].checked == 0u && m.rows[4].value[0] == 0);
+    assert(strcmp(m.title, "鸟类对焦") == 0);
+    assert(m.rows[0].checked == 1u);
+    assert(m.rows[1].kind == Z8UI_KIND_CHOICE && m.rows[1].state == 0u && strcmp(m.rows[1].value, "1/1250") == 0);
+    assert(m.rows[2].kind == Z8UI_KIND_CHOICE && m.rows[3].kind == Z8UI_KIND_CHOICE);
+    assert(m.rows[4].kind == Z8UI_KIND_TOGGLE && m.rows[4].checked == 1u && m.rows[4].value[0] == 0);
+    assert(m.rows[5].kind == Z8UI_KIND_TOGGLE && m.rows[5].checked == 0u && m.rows[5].value[0] == 0);
     z8_bird_menu_press(&g_snap.af_bird, 4u);
     z8_bird_menu_press(&g_snap.af_bird, 5u);
     memset(&m, 0, sizeof(m));
     assert(ext_z8ui_build_model(&u, &m) == 0);
-    assert(m.rows[3].checked == 0u && m.rows[4].checked == 1u);
+    assert(m.rows[4].checked == 0u && m.rows[5].checked == 1u);
 
     /* 8. Non-first-open Z8UI failure fallback (first_open==0, relayout==0) must close
      *    the active host and reset u.bound=0 so apply_layout() still runs even when Z8UI

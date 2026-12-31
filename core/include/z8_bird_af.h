@@ -73,6 +73,9 @@ struct Z8Text;
 const struct Z8Text *z8_bird_menu_title(uint32_t row);
 const struct Z8Text *z8_bird_menu_help(uint32_t row);
 const struct Z8Text *z8_bird_menu_value(const struct z8_bird_options *o, uint32_t row);
+/* How many values a row has, 0 for a switch, and which one is set. */
+uint32_t z8_bird_menu_choices(const struct z8_bird_options *o, uint32_t row, uint32_t *current);
+void z8_bird_menu_select(struct z8_bird_options *o, uint32_t row, uint32_t index);
 void z8_bird_menu_press(struct z8_bird_options *o, uint32_t row);
 
 #endif

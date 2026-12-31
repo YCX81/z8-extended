@@ -28,8 +28,8 @@ typedef struct {
 typedef struct {
     uint32_t            lang;
     uint32_t            ready;
-    Z8SharedFontSlot    slots[3];
-    Z8UiAbiFontProvider provs[3];
+    Z8SharedFontSlot    slots[6];   /* three for face overlays, three for the menu pages */
+    Z8UiAbiFontProvider provs[6];
     z8_font_scratch_t   scratch;
 } Z8SharedFontGlue;
 
@@ -69,18 +69,21 @@ static void z8_shared_font_apply(const Z8UiEntryTableAbi *tbl,
                                  const z8_font_entry_table_t *ft,
                                  void *host, volatile Z8UiSharedState *st,
                                  Z8SharedFontGlue *fg, uint32_t lang) {
-    static const uint16_t k_px[3] = { 28u, 24u, 19u };
-    for (uint32_t i = 0u; i < 3u; ++i) {
+    /* The menu pages have their own sizes: number screen, rows and titles, help. */
+    static const uint16_t k_px[6] = { 28u, 24u, 19u, 112u, 29u, 23u };
+    int32_t lh[6], bl[6];
+    for (uint32_t i = 0u; i < 6u; ++i) {
         fg->slots[i].scratch = &fg->scratch;
         if (!ft->chain_init_stock(&fg->slots[i].chain, lang, k_px[i])) return;
         fg->provs[i].get_glyph_dsc = z8_shared_font_get_dsc;
         fg->provs[i].rasterize_a8  = z8_shared_font_rasterize_a8;
         fg->provs[i].user_data     = &fg->slots[i];
+        lh[i] = fg->slots[i].chain.line_height;
+        bl[i] = fg->slots[i].chain.base_line;
     }
-    if (tbl->host_set_fonts(host,
-                            &fg->provs[0], fg->slots[0].chain.line_height, fg->slots[0].chain.base_line,
-                            &fg->provs[1], fg->slots[1].chain.line_height, fg->slots[1].chain.base_line,
-                            &fg->provs[2], fg->slots[2].chain.line_height, fg->slots[2].chain.base_line) == 0u) {
+    if (tbl->host_set_fonts(host, &fg->provs[0], lh[0], bl[0], &fg->provs[1], lh[1], bl[1],
+                            &fg->provs[2], lh[2], bl[2]) == 0u &&
+        (!tbl->host_set_menu_fonts || tbl->host_set_menu_fonts(host, &fg->provs[3], &lh[3], &bl[3]) == 0u)) {
         fg->lang = lang;
         fg->ready = 1u;
         __atomic_store_n(&st->font_lang, lang, __ATOMIC_RELEASE);
