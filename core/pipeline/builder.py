@@ -1519,15 +1519,19 @@ SECTIONS {
                  '-o', str(o_hooks)], o_hooks)
 
     if plan['lut_3d_enabled']:
+        lut_page_mib = os.environ.get('Z8_LUT_PAGE_MIB', '').strip()
+        lut_page_flags = ([f'-DV71R7_LUT_PAGE_MIB={lut_page_mib}']
+                          if lut_page_mib and lut_page_mib != '0' else [])
         for rel in ('cube.c', 'cube_frame.c', 'layer0_color.c', 'lut_runtime.c'):
             o = obj / f'v71r7_b1_{rel}.o'
             b1_objs.append(o)
-            cc_pool.add([live_clang, '-Oz', '-moutline', '-mgeneral-regs-only', *b1_common,
+            cc_pool.add([live_clang, '-Oz', '-moutline', '-mgeneral-regs-only', *b1_common, *lut_page_flags,
                          '-c', str(lut_core_dir / rel), '-o', str(o)], o)
         for rel, opt in (('cube_frame_neon.c', '-Os'), ('layer0_color_neon.c', '-Oz')):
             o = obj / f'v71r7_b1_{rel}.o'
             b1_objs.append(o)
-            cc_pool.add([live_clang, opt, '-moutline', *b1_common, '-c', str(lut_core_dir / rel), '-o', str(o)], o)
+            cc_pool.add([live_clang, opt, '-moutline', *b1_common, *lut_page_flags,
+                         '-c', str(lut_core_dir / rel), '-o', str(o)], o)
         b2_flags = [
             '--target=aarch64-none-elf', '-mcpu=cortex-a53', '-Oz', '-moutline', '-std=c11', '-ffreestanding', '-fno-builtin',
             '-fno-pic', '-fno-stack-protector', '-fno-unwind-tables', '-fno-asynchronous-unwind-tables',
@@ -1970,6 +1974,17 @@ SECTIONS {
     zone_constants = (
         *(('.bird_f2',) if bird_objs else ()),
         *(('.z8ui.face',) if use_z8ui_lvgl else ()),
+        '.reserve_font_a.*',
+        '.reserve_lang_b.*',
+        '.reserve_slot_a.*',
+        '.reserve_slot_b.*',
+        '.reserve_slot_d.*',
+        '.nfsp_pipe',
+        '.nfsp_pipe.*',
+        '.menu_aux.c2vid',
+        '.menu_aux.c2vid.*',
+        '.menu_render',
+        '.face_reid_p0.text.photo_pipe',
     )
     zone_code, zone_state = linker_sections(zone_modules, plan['zone_start'], stateless_prefixes, zone_constants)
     zone_section = f"""
@@ -1987,6 +2002,9 @@ SECTIONS {{
   .core2_hd 0x4018e000 : {{
     *v71nf_c2hd_z8_c2_hd.c.o(.core2_hd.text.bhaf_b1 .core2_hd.text.bhaf_ext .core2_hd.text.bhaf_p3 .core2_hd.text.bhaf_grid .core2_hd.text.bhaf_req .text*)
     *v71nf_ext_z8_xm6_c2_probe.c.o(.core2_hd .core2_hd.*)
+    *v71r7_b1_*.o(.core2_hd.lut_page_cache* .core2_hd.lut_exact_neon)
+    *filmsim_10-z8_hdf_async.c.o(.text.hda_queue_deferred_locked .text.z8_hdf_async_on_resize_deferred .text.z8_hdf_async_on_cleanup .ai_core.r111.hda_defer .core2_hd.hda_io)
+    *(.core2_hd.xgp*)
     *v71nf_c2hd_z8_m1_u384_arm64.c.o(.text.m1_restore_* .text.m1_arm_to_dsp32 .text.m1_crc32_update)
     *v71nf_ext_ext_cfg.c.o(.text.ext_cfg_clear_lut)
     *v71nf_aiext_z8_ai_async_loader.c.o(.text.z8_ai_loader_start_slot)
@@ -2062,7 +2080,6 @@ SECTIONS {{
   .reserve_slot_d 0x40b63000 : {{
     *v71nf_c2hd_z8_c2_hd.c.o(.core2_hd_aux.j4)
     *filmsim_15-z8_native_filmsim_photo.c.o(.text.z8_nfsp_prepare_generation)
-    *v71nf_ext_ext_menu_ui.c.o(.menu_render)
     *(EXCLUDE_FILE(*v71r7_b1_layer0_provider.c.o) .reserve_slot_d .reserve_slot_d.*)
   }}
   ASSERT(SIZEOF(.reserve_slot_d) <= 0x1000, "reserve_slot_d overflow")
@@ -2086,13 +2103,16 @@ SECTIONS {{
   .menu_aux 0x40a78000 : {{
     *v71nf_ext_*.o(.menu_help.zh .menu_help.tc .menu_help.ja)
     *v71nf_aicore_z8_faceprio_hook.c.o(.text.fp_sync_shadow_from_dv)
-    *v71nf_ext_ext_menu_ui.c.o(.text.ext_menu_activate)
+    *v71nf_ext_ext_menu_ui.c.o(.text.ext_menu_activate .text.help_for_row .text.abs_row .text.same_ext_page .text.ld_ptr .text.timer_active)
     *v71nf_ext_ext_cfg.c.o(.text.ext_cfg_bird_get .text.ext_cfg_bird_options .text.ext_cfg_bird_af)
-    *v71nf_ext_ext_menu_ui.c.o(.text.help_for_row)
+    *v71nf_ext_sq_native_ui.c.o(.text.sq_abs_row .text.sq_ld_ptr .text.sq_timer_active)
     *live_runtime.c.o(.text.live_event_wrap)
     *v71nf_aiext_z8_ai_async_loader.c.o(.text.ldr_parse_first_chunk_hdr)
     *v71nf_uxgrid_z8_face_inspector.c.o(.text.z8_face_insp_is_active)
-    *v71nf_ext_z8_nf_ptp.c.o(.text.z8_nf_ptp_init .text.z8_nf_ptp_disconnect .text.z8_nf_ptp_enable .text.z8_nf_ptp_hello .text.z8_nf_ptp_submit .text.z8_nf_ptp_fetch .text.z8_nf_ptp_control .text.z8_nf_ptp_extend_operations .rodata*)
+    *v71nf_reid_p0_reid_body_fsm.c.o(.face_c2_zoom.text.p0b_shadow_anchor_xy)
+    *v71nf_aicore_z8_ai_bluebox.c.o(.face_ux_p0)
+    *filmsim_14-filmsim_runtime.c.o(.r463_ext.stillbusy)
+    *filmsim_10-z8_hdf_async.c.o(.text.hda_on_resize_common)
     *(.menu_aux.c2vid .menu_aux.c2vid.*)
     *(.menu_aux.mp .menu_aux.mp.*)
   }}
@@ -2107,7 +2127,8 @@ SECTIONS {{
     *v71nf_aicore_z8_a1a*.o(.text*)
     *v71nf_aiext_z8_subject_policy_v2.c.o(.text.pol_apply_part_stabilization)
     *filmsim_15-z8_native_filmsim_photo.c.o(.text.z8_nfsp_prepare_generation)
-    *filmsim_10-z8_hdf_async.c.o(.ai_core.r111.hda_defer .ai_core.r111.hda_identity)
+    *filmsim_10-z8_hdf_async.c.o(.ai_core.r111.hda_identity)
+    *filmsim_10-z8_hdf_async.c.o(.ai_core.r111.hda_revmark)
     *(EXCLUDE_FILE(*filmsim_10-z8_hdf_async.c.o) .ai_core.r111*)
     *v71nf_fc2z_z8_people_async_coord.c.o(.face_c2_zoom.text.z8_fhb1_on_* .face_c2_zoom.text.z8_fhb1_ensure_bodynp_probes .face_c2_zoom.text.fhb_state_get)
     *v71nf_ext_ext_cfg.c.o(.text.ext_cfg_reset_lut_preview)
@@ -2131,9 +2152,10 @@ SECTIONS {{
   .ext_menu ALIGN(0x401b0000 + SIZEOF(.shared_helpers), 16) : {{
     *filmsim_17-photo_hooks.c.o(.r463_ext)
     *filmsim_14-filmsim_runtime.c.o(.text.filmsim_live_worker_entry)
-    *filmsim_10-z8_hdf_async.c.o(.text.z8_hdf_async_hard_suspend .text.z8_hdf_async_on_cleanup .text.z8_hdf_async_on_card_change .text.hda_claim_slot_for_capture .text.z8_hdf_async_release_if_dormant)
+    *filmsim_10-z8_hdf_async.c.o(.text.z8_hdf_async_hard_suspend .text.z8_hdf_async_on_card_change .text.hda_claim_slot_for_capture .text.z8_hdf_async_release_if_dormant)
     *filmsim_14-filmsim_runtime.c.o(.text.filmsim_runtime_playback_enter .text.filmsim_photo_worker_step)
     *v71nf_aicore_z8_sim_align.c.o(.text.z8_nv12_crop_land5_roi_48x48_rgb0 .text.sim_sample_uv_q8)
+    *v71nf_ext_z8_nf_ptp.c.o(.text.z8_nf_ptp_init .text.z8_nf_ptp_disconnect .text.z8_nf_ptp_enable .text.z8_nf_ptp_hello .text.z8_nf_ptp_submit .text.z8_nf_ptp_fetch .text.z8_nf_ptp_control .text.z8_nf_ptp_extend_operations)
     *v71nf_ext_*.o(EXCLUDE_FILE(*v71nf_ext_z8_nf_ptp.c.o) .text*)
     *v71nf_aiext_z8_subject_policy_v2.c.o(.text.pol_extract_cand)
     *filmsim_20-z8_xm6_bridge.c.o(.text*)
@@ -2145,6 +2167,7 @@ SECTIONS {{
     *(.ext_menu .ext_menu.*)
     *(.filmsim.pw)
     . = ALIGN(16);
+    *v71nf_ext_z8_nf_ptp.c.o(.rodata*)
     *v71nf_ext_*.o(EXCLUDE_FILE(*v71nf_ext_z8_nf_ptp.c.o) .rodata*)
     *filmsim_20-z8_xm6_bridge.c.o(.rodata*)
     *v71nf_c2hd_z8_m1_u384_arm64.c.o(.rodata*)
@@ -2153,8 +2176,8 @@ SECTIONS {{
 
   . = 0x401e2000;
   .text : {{
-    *filmsim_17-photo_hooks.c.o(.text.z8_np_hook_review_scaler)
-    *filmsim_10-z8_hdf_async.c.o(.text.z8_hdf_async_worker_step .text.z8_hdf_async_on_thumbnail .text.hda_builtin_grade_job .text.hda_validate_source_plane .text.hda_ensure_work_slab)
+    *filmsim_17-photo_hooks.c.o(.text.z8_np_hook_review_scaler .text.z8_np_hook_engine_ex .text.z8_np_slot_processing)
+    *filmsim_10-z8_hdf_async.c.o(.text.z8_hdf_async_worker_step .text.z8_hdf_async_on_thumbnail .text.hda_builtin_grade_job .text.hda_ensure_work_slab)
     *(EXCLUDE_FILE({excl}) .text*)
     *v71nf_reid_z8_face_geom_v2.c.o(.text.z8_face_gallery_v2_audit_bundle .text.z8_face_crop_sharpness_y .text.z8_face_gallery_v2_find_dup .text.z8_face_gallery_v2_reset_adaptive .text.z8_face_gallery_v2_add_template)
     *v71nf_c2hd_z8_m1_u384_arm64.c.o(.text.m1_write_out_param)
@@ -2192,6 +2215,8 @@ SECTIONS {{
   .core2_hd_aux 0x40965000 : {{
     *v71nf_c2hd_z8_m1_u384_arm64.c.o(.text.m1_stream_bundle .text.m1_parse_diag_req .text.m1_run_diag_bootstrap .text.m1_cache_op)
     *v71nf_fc2z_z8_face_c2_zoom.c.o(.core2_hd_aux.j4)
+    *filmsim_10-z8_hdf_async.c.o(.core2_hd_aux.hda_diag_dcf)
+    *filmsim_14-filmsim_runtime.c.o(.core2_hd_aux.photo_hda_log)
   }}
   ASSERT(. <= 0x40966000, "core2_hd_aux bank 0x40965000..0x40966000 exhausted")
 
@@ -2318,7 +2343,6 @@ SECTIONS {{
     *v71nf_aicore_z8_ai_bluebox.c.o(.face_ux_p0)
     *v71nf_fc2z_z8_people_async_coord.c.o(.face_c2_zoom.text.z8_fhb1_people_worker_step .face_c2_zoom.text.fhb_ensure_body_model)
     *v71nf_ext_z8_nf_ptp.c.o(.text* .r463_* .ai_* .face_* .ext_* .rodata*)
-
     . = ALIGN(16);
     *(.rodata.pbf462*)
   }}

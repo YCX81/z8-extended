@@ -11,6 +11,7 @@
 struct z8_native_filmsim_photo;
 struct z8_hdf_async_engine;
 struct filmsim_runtime_context;
+struct z8_xm6_bridge;
 
 /* Polled periodically by mux_worker (CPU2 prio 31, never GUI/IRQ/CPU0 capture).
  * Strict Dormant Bypass: allocates 0 bytes when filmsim.wlm is unloaded OR
@@ -27,26 +28,39 @@ void filmsim_runtime_on_card_change(void);
  * - pool_suspend(): cancels active work, releases held class24 arena_blk so
  *   Photo->Movie/Playback layout transitions never see class 0x24 BUSY.
  * - pool_resume(): clears suspend gate so next ui_poll() lazily restores arena. */
-void filmsim_play_pressed(void);
+int  filmsim_play_pressed(void);
+void filmsim_play_inject_decode(uint32_t *decoded_words);
 uint32_t filmsim_play_sequence(void);
+void filmsim_runtime_note_photo_activity(void);
 uint32_t filmsim_runtime_pool_suspend(void);
+uint32_t filmsim_runtime_power_off_suspend(void);
 void     filmsim_runtime_pool_resume(void);
+/* Return idle fixed NFSP arenas to Class 0x24 before a stock layout switch
+ * (notably Menu -> Playback) may need the contiguous playback carve. */
+void     filmsim_runtime_release_idle_arenas(void);
 
-/* C 4.67 True Asynchronous Background HDF/Grain coordination ('HDA1'):
- * - playback_enter(): O(1) non-blocking Playback priority handoff (0 ms HDF wait!).
- *   Pauses Layer 0 / Live without suspending or waiting on the independent Async HDF pool.
- * - playback_exit(): clears Playback priority so deferred HDF DCF .JPG commits drain cleanly.
+/* Playback and background photo coordination:
+ * - playback_enter(): wait boundedly for the last NFSP/active HDA shot to
+ *   finish and retire before stock Playback carves its subpools. Keep allocator/free
+ *   calls out of the playback layout context; pause Layer 0 / Live
+ *   independently of the async HDF pool.
+ * - playback_exit(): retain a pending PLAY until entry or key timeout.
  * - async_hdf(): returns initialized Z8HdfAsyncEngine* when active, else NULL.
  * - async_is_busy(): 1 while async FIFO has in-flight XM6 or atomic commit work.
  * - notify_dcf_closed(): feeds closed DSC_xxxx.JPG events from src-fix37/runtime.c. */
 struct z8_hdf_async_engine *filmsim_runtime_async_hdf(void);
 void filmsim_runtime_playback_enter(void);
+/* Mark an already-open real playback without blocking the worker/UI path. */
+void filmsim_runtime_playback_mark(void);
+/* Promote a pending PLAY once either the playback view or photo playback page is active. */
+void filmsim_runtime_playback_sync(void);
 void filmsim_runtime_playback_exit(void);
 int  filmsim_runtime_async_is_busy(void);
 int  filmsim_hda_path_pending(const char *path);
 int  filmsim_runtime_still_lut_active(void);
 void filmsim_async_notify_dcf_closed(const char *path, uint64_t size,
-                                     uint32_t card_epoch, uint32_t ticket_gen);
+                                     uint32_t card_epoch, uint32_t ticket_gen,
+                                     uint32_t file_id);
 
 /* Query active photo config; returns 1 and writes *out only if non-dormant. */
 int filmsim_runtime_photo_config(Z8FilmSimConfig *out, uint32_t *shot_seq_out);
@@ -58,7 +72,7 @@ int filmsim_runtime_photo_config(Z8FilmSimConfig *out, uint32_t *shot_seq_out);
 int filmsim_runtime_query_grain_exif(uint8_t *intensity_out, uint8_t *size_out);
 
 /* Return photo controller handle only when photo worker is active & ready; else NULL.
- * filmsim_runtime_photo_slot(0) == filmsim_runtime_photo(); slot 1 is the V71.5 burst slot. */
+ * filmsim_runtime_photo_slot(0) == filmsim_runtime_photo(); slots 1..7 are burst slots. */
 struct z8_native_filmsim_photo *filmsim_runtime_photo(void);
 struct z8_native_filmsim_photo *filmsim_runtime_photo_slot(unsigned slot_idx);
 
@@ -155,6 +169,7 @@ int            filmsim_runtime_live_push_layer0_nv12(const uint8_t *y, const uin
 int            filmsim_runtime_live_layer0_feed_active(void);
 int            filmsim_runtime_live_independent_active(void);
 int            filmsim_runtime_xm6_still_in_flight(void);
+const struct z8_xm6_bridge *filmsim_runtime_xm6_bridge(void);
 int            filmsim_runtime_photo_active(void);
 
 /* Legacy V70 I420 stubs retained for symbol/test compatibility. */

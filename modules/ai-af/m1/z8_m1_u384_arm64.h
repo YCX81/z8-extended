@@ -351,8 +351,8 @@ typedef struct z8_core2_loader_ext_telem {
 _Static_assert(sizeof(Z8Core2LoaderExtTelem) == 256u, "Z8Core2LoaderExtTelem must be exact 256 B");
 _Static_assert(offsetof(Z8Core2LoaderExtTelem, restore_attempts) == 0x40u, "restore_attempts +0x40");
 _Static_assert(offsetof(Z8Core2LoaderExtTelem, restore_submit_us) == 0x80u, "restore_submit_us +0x80");
-_Static_assert((Z8_C2_EXT_TELEM_VA + sizeof(Z8Core2LoaderExtTelem)) <= Z8_NF_PHOTO_TELEM_VA,
-               "C2L3 overlaps FPT1");
+_Static_assert((Z8_C2_EXT_TELEM_VA + sizeof(Z8Core2LoaderExtTelem)) <= Z8_NF_BHAF_STATE_VA,
+               "C2L3 overlaps BHAF");
 
 #ifdef Z8_M1_ARM64_HOST_TEST
 struct z8_async_af_telem;

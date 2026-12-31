@@ -218,7 +218,7 @@ bash "$ROOT/modules/filmsim-hdf/tests/run_xm6_bridge_test.sh"
 "$TMPDIR_TESTS/test_review_scaler_host"
 
 echo "[5/9] Host ASan+UBSan: modules/filmsim-hdf HDA1 Async Burst & Fault-Injection Stress"
-"$CC" "${ASAN_FLAGS[@]}" -pthread -DFILMSIM_HOST_TEST=1 \
+"$CC" "${ASAN_FLAGS[@]}" -pthread -DFILMSIM_HOST_TEST=1 -DV71R7_HOST_TEST=1 \
   -I"$ROOT/modules/filmsim-hdf/src/include" \
   -I"$ROOT/modules/filmsim-hdf/src/photo" \
   -I"$ROOT/modules/filmsim-hdf/src/runtime" \

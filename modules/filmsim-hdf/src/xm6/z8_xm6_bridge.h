@@ -28,7 +28,6 @@
 struct z8_xm6_bridge;
 
 /* Core 0 slot IDs in g_NikonDspFrameworkFunctionTable (0x000394b8) */
-#define Z8_XM6_SLOT_RGBLUT           12U /* Stock Core 0 Opcode 12: 1D separable RGBLUT */
 #define Z8_XM6_SLOT_GRAIN_STILL      39U
 #define Z8_XM6_SLOT_GRAIN_LIVE       40U
 #define Z8_XM6_SLOT_HDF              41U
@@ -38,15 +37,6 @@ struct z8_xm6_bridge;
 #define Z8_XM6_MAILBOX_IDLE_W1       UINT32_C(0x10000000)
 #define Z8_XM6_MAILBOX_IDLE_W2       UINT32_C(0xdeadbeef)
 #define Z8_XM6_MAILBOX_IDLE_W3       UINT32_C(0x10000000)
-
-/* Stock Opcode 12 (RGBLUT) geometry & arena sizing (verified on Z8 C3.11) */
-#define Z8_XM6_RGBLUT_MAX_PITCH      8256U
-#define Z8_XM6_RGBLUT_MAX_HEIGHT     5504U
-#define Z8_XM6_RGBLUT_CONTROL_BYTES  0xc00U
-#define Z8_XM6_RGBLUT_WORK_BASE      0x4b000U
-#define Z8_XM6_RGBLUT_WORK_PER_PITCH 0x330U
-#define Z8_XM6_RGBLUT_STATUS_INIT    UINT32_C(0x72504e44)
-#define Z8_XM6_RGBLUT_LOCK_MS        200U
 
 /* EXPEED 7 tagDSPImageParam::format codes */
 #define Z8_XM6_FMT_Y_ONLY            0x10U
@@ -88,6 +78,7 @@ struct z8_xm6_bridge;
 #define Z8_XM6_ZF_SLICE_IN_PLACE        0x10U
 #define Z8_XM6_ZF_SLICE_HALO_STRIDE     8256U
 #define Z8_XM6_ZF_SLICE_HALO_BANK_BYTES (4U * Z8_XM6_ZF_SLICE_HALO_STRIDE) /* 33,024 B */
+#define Z8_XM6_ZF_SLICE_HALO_STRIDE_10B 11008U
 
 /* Zf C3.01 FilmGrain constants (exact match to z8_zf_grain.c & Slot 39/40 ELF0) */
 #define Z8_XM6_ZF_MAP_DIM            83U
@@ -100,6 +91,11 @@ struct z8_xm6_bridge;
 #define Z8_XM6_ZFG1_MAP_BYTES        13778U /* 83 * 83 * 2 */
 #define Z8_XM6_ZFG1_FILE_BYTES       27588U
 #define Z8_XM6_ZFG1_CLEAN_BYTES      27648U /* 64B-aligned >= 27,588 B */
+#define Z8_XM6_GRAIN_PREP_CACHE_BYTES 17472U
+#define Z8_XM6_GRAIN_PREP_RESIDENT_OFFSET 28160U
+#define Z8_XM6_ZF_RESIDENT_BYTES \
+    (Z8_XM6_GRAIN_PREP_RESIDENT_OFFSET + Z8_XM6_GRAIN_PREP_CACHE_BYTES)
+#define Z8_XM6_GRAIN_PREP_FULL_WIDTH 8256U
 
 /* Slot 41 dedicated Class 0x24 unified XM6 workspace (NEVER pass ext_work_addr=0:
  * 0x41940000..0x419A0000 inside FW_EXT_WORKBUF holds Nikon FreeRTOS TaskSwitchIn
@@ -107,18 +103,24 @@ struct z8_xm6_bridge;
  * V71.7-r19 unified 1,056 KiB layout (still fits inside 1 single 11.45 MiB Class 0x24 granule!):
  *   +0x000000 .. +0x080000 (512 KiB): Live / Layer 0 Slot 41 ext_ws (ext_ws_dsp_va)
  *   +0x080000 .. +0x100000 (512 KiB): Still PRIVATE Slot 41 ext_ws (still_ext_ws_dsp_va) +
- *                                     Slot 39 66 KiB ping-pong halo at +0x080000 + 411,712
+ *                                     Slot 39 halo at +0x080000 + 411,712 (max 88,064 B) +
+ *                                     prepared grain cache tail at +0x080000 + 499,776
  *   +0x100000 .. +0x108000 ( 32 KiB): IOMMU-safe 64B-aligned ZF_GRAIN.BIN map0/map1 mirror */
 #define Z8_XM6_HDF_EXT_WS_BYTES         524288U
 #define Z8_XM6_STILL_EXT_WS_OFFSET      524288U
 #define Z8_XM6_STILL_HALO_OFFSET        (Z8_XM6_STILL_EXT_WS_OFFSET + 411712U)
+#define Z8_XM6_STILL_HALO_BYTES_MAX     (2U * 4U * Z8_XM6_ZF_SLICE_HALO_STRIDE_10B)
+#define Z8_XM6_GRAIN_PREP_CACHE_OFFSET  (Z8_XM6_STILL_HALO_OFFSET + Z8_XM6_STILL_HALO_BYTES_MAX)
+#define Z8_XM6_GRAIN_PREP_CACHE_RESERVE_BYTES 24320U
 #define Z8_XM6_ZF_MAPS_MIRROR_OFFSET    1048576U
 #define Z8_XM6_ZF_MAPS_MIRROR_MAP1_OFF  16384U
 #define Z8_XM6_ZF_MAPS_MIRROR_BYTES     32768U
 #define Z8_XM6_EXT_ARENA_BYTES          (Z8_XM6_ZF_MAPS_MIRROR_OFFSET + Z8_XM6_ZF_MAPS_MIRROR_BYTES)
 #define Z8_XM6_HDF_EXT_WS_ALLOC         (Z8_XM6_EXT_ARENA_BYTES + 64U)
-_Static_assert((Z8_XM6_ZF_MAPS_MIRROR_OFFSET - Z8_XM6_STILL_HALO_OFFSET) >= (2U * 4U * 11008U),
+_Static_assert((Z8_XM6_ZF_MAPS_MIRROR_OFFSET - Z8_XM6_STILL_HALO_OFFSET) >= Z8_XM6_STILL_HALO_BYTES_MAX,
                "Still ext halo must hold 2x4x11008 B for 10-bit 45MP HIF");
+_Static_assert(Z8_XM6_GRAIN_PREP_CACHE_OFFSET + Z8_XM6_GRAIN_PREP_CACHE_RESERVE_BYTES <=
+               Z8_XM6_ZF_MAPS_MIRROR_OFFSET, "Still grain prep cache overlaps map mirror");
 
 /* Bounded timeout & cancel-drain budgets (ms / us) */
 #define Z8_XM6_TIMEOUT_LIVE_MS       35U
@@ -221,13 +223,13 @@ typedef struct {
     uint8_t         tone_knee_hi;     /* +0x56: 223 */
     uint8_t         z8_mode_flags;    /* +0x57: 0=EXACT, 1=SHARP */
     uint32_t        prng_seed;        /* +0x58 */
-    uint32_t        reserved_5c;      /* +0x5c */
+    uint32_t        reserved_5c;      /* +0x5c: XM6_ZF_PREP_CACHE_MAGIC when prep cache valid */
     uint64_t        mapA_addr;        /* +0x60: zero-extended 32-bit DSP VA */
     uint32_t        mapA_dim;         /* +0x68: 83 */
-    uint32_t        reserved_6c;      /* +0x6c */
+    uint32_t        reserved_6c;      /* +0x6c: prep cache DSP VA low 32 */
     uint64_t        mapB_addr;        /* +0x70: 0 */
     uint32_t        mapB_dim;         /* +0x78: 83 */
-    uint32_t        reserved_7c;      /* +0x7c */
+    uint32_t        reserved_7c;      /* +0x7c: prep cache DSP VA high 32 */
 } Z8Xm6GrainIn;
 
 typedef struct {
@@ -252,7 +254,7 @@ typedef struct {
     uint16_t s1_gy_count;      /* +0x2a */
     uint16_t dst_row_origin;   /* +0x2c */
     uint16_t reserved_2e;      /* +0x2e */
-    uint32_t reserved_30[4];   /* +0x30..+0x3f */
+    uint32_t reserved_30[4];   /* +0x30..+0x3f: [0]=prep cache magic, [1..2]=DSP VA lo/hi */
 } Z8Xm6StillSubParam;
 
 _Static_assert(sizeof(Z8Xm6StillSubParam) == 0x40U, "Z8Xm6StillSubParam must be 64 B");
@@ -290,43 +292,6 @@ _Static_assert(offsetof(Z8Xm6HdfIn, gtile_addr_hi) == 0x4cU, "hdf.gtile_addr_hi"
 _Static_assert(offsetof(Z8Xm6HdfIn, ext_work_addr) == 0x50U, "hdf.ext_work_addr");
 _Static_assert(offsetof(Z8Xm6HdfIn, gtile_addr_lo) == 0x5cU, "hdf.gtile_addr_lo");
 
-/* Stock Core 0 Opcode 12 (RGBLUT) compiled 1D separable curves & wire ABI */
-typedef struct {
-    uint16_t values[3][256]; /* Q15 knots (32768 == 1.0) for R, G, B output channels */
-    uint8_t  source[3];      /* Input channel permutation (0=R, 1=G, 2=B) */
-    uint8_t  reserved;
-} Z8Xm6RgblutCurves;
-
-typedef struct {
-    Z8Xm6ImageParam image;          /* +0x00 .. +0x37 (56 B) */
-    uint32_t        reserved0;      /* +0x38 */
-    uint32_t        mode;           /* +0x3c: 0x40 */
-    uint64_t        work;           /* +0x40: DMA VA of scratch work buffer */
-    uint32_t        work_bytes;     /* +0x48: 0x4b000 + 0x330 * pitch */
-    uint32_t        reserved1;      /* +0x4c */
-    int16_t         front[12];      /* +0x50 .. +0x67: YCbCr -> RGB matrix (permuted) */
-    int16_t         back[12];       /* +0x68 .. +0x7f: RGB -> YCbCr matrix */
-    uint16_t        curve[3][256];  /* +0x80 .. +0x67f: 3x256 Q15 curve table */
-} Z8Xm6RgblutParam;
-
-typedef struct {
-    uint64_t          link;         /* +0x00: 0 */
-    uint32_t          opcode;       /* +0x08: 12 (Z8_XM6_SLOT_RGBLUT) */
-    uint32_t          reserved0;    /* +0x0c: 0 */
-    uint64_t          in_ptr;       /* +0x10: Z8Xm6RgblutParam * (DMA VA) */
-    uint64_t          out_ptr;      /* +0x18: Z8Xm6ImageParam * (DMA VA) */
-    uint32_t          lane;         /* +0x20: 1 */
-    uint32_t          reserved1[3]; /* +0x24 .. +0x2f */
-    volatile uint32_t status;       /* +0x30: init 0x72504e44, 0 == OK */
-    uint32_t          tail[3];      /* +0x34 .. +0x3f */
-} Z8Xm6RgblutJob;
-
-_Static_assert(sizeof(Z8Xm6RgblutParam) == 0x680U, "Z8Xm6RgblutParam must be 0x680 B");
-_Static_assert(offsetof(Z8Xm6RgblutParam, front) == 0x50U, "rgblut.front");
-_Static_assert(offsetof(Z8Xm6RgblutParam, curve) == 0x80U, "rgblut.curve");
-_Static_assert(sizeof(Z8Xm6RgblutJob) == 0x40U, "Z8Xm6RgblutJob must be 64 B");
-_Static_assert(offsetof(Z8Xm6RgblutJob, status) == 0x30U, "rgblut.status");
-
 /* Optional hardware/mock operations table (NULL -> direct Z8 C3.11 EL1 bare-metal ROM calls) */
 typedef struct {
     uint32_t (*read_core0_state)(void *ctx);
@@ -345,8 +310,15 @@ typedef struct {
     void    *ctx;
     /* V71.7 optional extensions (zero-init NULL preserves 100% legacy V71.6 mock compat) */
     void     (*read_mailbox_words)(void *ctx, uint32_t out_words[4]);
-    uint32_t (*sync_submit)(void *ctx, Z8Xm6RgblutJob *job, uint64_t job_dma, uint32_t lock_arg);
 } Z8Xm6HwOps;
+
+/* Optional per-strip CPU prep hook run after XM6 submission while the DSP strip
+ * is in flight. row_end is the exclusive LUT coverage required by upcoming grain. */
+typedef int (*Z8Xm6GrainPrepFn)(void *ctx, uint32_t row_end, uint32_t xm6_running);
+/* Optional CPU work hook for fused HDF+Grain Stage 3: runs after each strip is
+ * submitted and while the DSP strip is in flight. rows_done is the exclusive
+ * Stage 3 row boundary of the strip just submitted. */
+typedef void (*Z8Xm6StillIdleFn)(void *ctx, uint32_t rows_done, uint32_t xm6_running);
 
 /* Indirect vtable stored in .rodata so z8_native_filmsim_photo.c & pipeline stages
  * can invoke XM6 without hard-linking z8_xm6_bridge.c in standalone host tests. */
@@ -372,15 +344,6 @@ typedef struct {
     void (*record_still_ok)(struct z8_xm6_bridge *b, uint64_t total_us);
     void (*record_fallback)(struct z8_xm6_bridge *b, uint16_t err_code);
     uint32_t (*fold_grain_seed)(uint64_t shot_id);
-    int  (*still_rgblut)(struct z8_xm6_bridge *b, uint8_t xm6_mode,
-                         const Z8Xm6RgblutCurves *curves,
-                         const uint8_t *src_y_cpu, const uint8_t *src_c_cpu,
-                         uint64_t src_y_dma, uint64_t src_c_dma,
-                         uint8_t *dst_y_cpu, uint8_t *dst_c_cpu,
-                         uint64_t dst_y_dma, uint64_t dst_c_dma,
-                         uint32_t width, uint32_t height,
-                         uint32_t pitch,
-                         uint32_t *elapsed_us_out);
     /* V71.7-r19: Interleaved single-pass fused Still HDF + Zf Grain (blur 0 or 3) */
     int  (*still_hdf_fused)(struct z8_xm6_bridge *b, uint8_t xm6_mode,
                             uint64_t src_y_dma, uint64_t src_c_dma,
@@ -393,6 +356,29 @@ typedef struct {
                             uint8_t blur_mode, uint8_t reduced_res,
                             uint32_t prng_seed, const void *zf_raw_buf,
                             uint32_t *elapsed_us_out);
+    int  (*still_grain_pipe)(struct z8_xm6_bridge *b, uint8_t xm6_mode,
+                             uint64_t src_y_dma, uint64_t dst_y_dma,
+                             uint32_t width, uint32_t height,
+                             uint32_t y_stride, uint32_t y_span,
+                             uint8_t intensity, uint8_t size,
+                             uint8_t blur_mode, uint8_t reduced_res,
+                             uint32_t prng_seed, const void *zf_raw_buf,
+                             Z8Xm6GrainPrepFn prep, void *prep_ctx,
+                             uint32_t *elapsed_us_out);
+    /* Same fused Still HDF+Grain path with a CPU work hook during Stage 3
+     * strip flight. NULL/legacy ops fall back to still_hdf_fused. */
+    int  (*still_hdf_fused_prep)(struct z8_xm6_bridge *b, uint8_t xm6_mode,
+                                 uint64_t src_y_dma, uint64_t src_c_dma,
+                                 uint64_t dst_y_dma, uint64_t dst_c_dma,
+                                 uint32_t width, uint32_t height,
+                                 uint32_t y_stride, uint32_t c_stride,
+                                 uint32_t y_span, uint32_t c_span,
+                                 uint8_t hdf_level, uint32_t fmt_code,
+                                 uint8_t intensity, uint8_t size,
+                                 uint8_t blur_mode, uint8_t reduced_res,
+                                 uint32_t prng_seed, const void *zf_raw_buf,
+                                 Z8Xm6StillIdleFn idle, void *idle_ctx,
+                                 uint32_t *elapsed_us_out);
 } Z8Xm6BridgeOps;
 
 /* 64B-aligned DMA parameter block layout stored inside dma_param_raw */
@@ -409,7 +395,7 @@ typedef struct {
     struct z8_xm6_bridge *owner;        /* +0x180 (8 B, outside all DMA structs) */
     const void           *zf_mirror_src;/* +0x188 (8 B, IOMMU-safe ZF_GRAIN.BIN mirror tracker) */
     uint32_t              zf_mirror_ready; /* +0x190 (4 B, 1 = mirrored into ext_ws + 1 MiB) */
-    uint32_t              pad_194;      /* +0x194 (4 B) */
+    uint32_t              zf_mirror_crc;/* +0x194 (4 B, ZFG1 maps_crc of current mirror) */
 } Z8Xm6DmaSlots;
 
 _Static_assert(offsetof(Z8Xm6DmaSlots, req) == 0x000U, "slots.req");
@@ -484,28 +470,13 @@ void z8_xm6_read_hw_raw(const struct z8_xm6_bridge *b,
                         uint8_t *loader_fault_out,
                         uint8_t *fw_loaded_out);
 
-/* Layer 1: O(1) HW ready gate (< 5 ns on QEMU -> returns 0), including
- * V71.7 Core 0 mailbox idle-word check (0xA02E7EED0[0..3]). */
+/* Nonblocking presence check. A busy peer or mailbox is not an absent
+ * core. A successful probe never replaces the checks at submission. */
+int  z8_xm6_core0_present(const struct z8_xm6_bridge *b, uint8_t xm6_mode);
+/* These checks also consider the Core 0 mailbox (0xA02E7EED0[0..3]). */
 int  z8_xm6_core0_mailbox_idle(const struct z8_xm6_bridge *b);
 int  z8_xm6_core0_hw_ready(const struct z8_xm6_bridge *b, uint8_t xm6_mode);
 int  z8_xm6_core0_hw_only_ready(const struct z8_xm6_bridge *b);
-
-/* Compute required Class 0x24 arena size (control + work) for Opcode 12 RGBLUT */
-uint32_t z8_xm6_rgblut_arena_bytes(uint32_t pitch);
-
-/* Stock Core 0 Opcode 12 (RGBLUT) 1D separable .cube LUT on NV16 planes,
- * serialized under b->xm6_busy with IOMMU/D-Cache/512 MiB spacer/mailbox guards.
- * Returns Z8_XM6_STILL_OK (1), Z8_XM6_STILL_FALLBACK_CLEAN (0), or
- * Z8_XM6_STILL_FALLBACK_DIRTY (-1). */
-int  z8_xm6_rgblut_nv16(struct z8_xm6_bridge *b, uint8_t xm6_mode,
-                        const Z8Xm6RgblutCurves *curves,
-                        const uint8_t *src_y_cpu, const uint8_t *src_c_cpu,
-                        uint64_t src_y_dma, uint64_t src_c_dma,
-                        uint8_t *dst_y_cpu, uint8_t *dst_c_cpu,
-                        uint64_t dst_y_dma, uint64_t dst_c_dma,
-                        uint32_t width, uint32_t height,
-                        uint32_t pitch,
-                        uint32_t *elapsed_us_out);
 
 /* Layer 2: Safe Core 0 ARM64 -> DSP32 IOMMU translator (strips 0x0c4..0x0cb alias,
  * scans windows 0x28..0x2f for single-window contiguous containment, calls 0x40cb6b50). */
@@ -532,6 +503,18 @@ void z8_xm6_fill_grain_preset(Z8Xm6GrainIn *in,
                               uint32_t map0_dsp_va,
                               uint32_t map1_dsp_va);
 
+/* Precompute/check the resident Slot 39/41 grain preparation cache in
+ * ctx->zf_grain_buf + Z8_XM6_GRAIN_PREP_RESIDENT_OFFSET. Caller holds the
+ * asset writer lock (or owns the buffer) so no shot is reading it concurrently. */
+int  z8_xm6_prebuild_grain_prep_cache(void *zf_grain_buf,
+                                      uint8_t intensity, uint8_t size,
+                                      uint8_t reduced_res, uint32_t width,
+                                      int is_10bit);
+int  z8_xm6_grain_prep_cache_is_ready(const void *zf_grain_buf,
+                                      uint8_t intensity, uint8_t size,
+                                      uint8_t reduced_res, uint32_t width,
+                                      int is_10bit);
+
 /* Still Photo XM6 dispatchers (out-of-place when src != dst, in-place when src == dst) */
 int  z8_xm6_still_hdf(struct z8_xm6_bridge *b, uint8_t xm6_mode,
                       uint64_t src_y_dma, uint64_t src_c_dma,
@@ -553,6 +536,18 @@ int  z8_xm6_still_hdf_fused(struct z8_xm6_bridge *b, uint8_t xm6_mode,
                             uint8_t blur_mode, uint8_t reduced_res,
                             uint32_t prng_seed, const void *zf_raw_buf,
                             uint32_t *elapsed_us_out);
+int  z8_xm6_still_hdf_fused_prep(struct z8_xm6_bridge *b, uint8_t xm6_mode,
+                                 uint64_t src_y_dma, uint64_t src_c_dma,
+                                 uint64_t dst_y_dma, uint64_t dst_c_dma,
+                                 uint32_t width, uint32_t height,
+                                 uint32_t y_stride, uint32_t c_stride,
+                                 uint32_t y_span, uint32_t c_span,
+                                 uint8_t hdf_level, uint32_t fmt_code,
+                                 uint8_t intensity, uint8_t size,
+                                 uint8_t blur_mode, uint8_t reduced_res,
+                                 uint32_t prng_seed, const void *zf_raw_buf,
+                                 Z8Xm6StillIdleFn idle, void *idle_ctx,
+                                 uint32_t *elapsed_us_out);
 
 int  z8_xm6_still_grain(struct z8_xm6_bridge *b, uint8_t xm6_mode,
                         uint64_t src_y_dma, uint64_t dst_y_dma,
@@ -562,6 +557,16 @@ int  z8_xm6_still_grain(struct z8_xm6_bridge *b, uint8_t xm6_mode,
                         uint8_t blur_mode, uint8_t reduced_res,
                         uint32_t prng_seed, const void *zf_raw_buf,
                         uint32_t *elapsed_us_out);
+
+int  z8_xm6_still_grain_pipe(struct z8_xm6_bridge *b, uint8_t xm6_mode,
+                             uint64_t src_y_dma, uint64_t dst_y_dma,
+                             uint32_t width, uint32_t height,
+                             uint32_t y_stride, uint32_t y_span,
+                             uint8_t intensity, uint8_t size,
+                             uint8_t blur_mode, uint8_t reduced_res,
+                             uint32_t prng_seed, const void *zf_raw_buf,
+                             Z8Xm6GrainPrepFn prep, void *prep_ctx,
+                             uint32_t *elapsed_us_out);
 
 /* Live Mode 2 NV12 HDF (1024x{680,682}, Slot 41 LIVE_256_YC, 35ms timeout, 0ms lock wait).
  * Returns Z8_XM6_LIVE_OK (1), Z8_XM6_LIVE_FALLBACK (0), Z8_XM6_LIVE_SKIP_DIRTY (-1),
@@ -650,6 +655,7 @@ void z8_xm6_fill_status(const struct z8_xm6_bridge *b, uint8_t xm6_mode, Z8FilmS
 void z8_xm6_reset_breaker(struct z8_xm6_bridge *b);
 void z8_xm6_clear_live_soft_backoff(struct z8_xm6_bridge *b);
 int  z8_xm6_release_ext_ws(struct z8_xm6_bridge *b);
+int  z8_xm6_release_ext_ws_fast(struct z8_xm6_bridge *b);
 void z8_xm6_set_pool_suspended(struct z8_xm6_bridge *b, uint32_t suspended);
 
 /* Off-screen 0-diff hardware self-test (Z8_FS_OP_XM6_DIAG, op 10) */

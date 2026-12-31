@@ -12,6 +12,7 @@
  */
 #include "ricoh_hdf_xm6_v2.h"
 #include "xm6_hdf_simd.h"
+#include "zf_grain_xm6_ref.h"
 #include "zf_grain_xm6_kernels.h"
 #include <string.h>
 
@@ -3854,6 +3855,7 @@ typedef union {
         uint32_t g_seed_jump[32];
         uint32_t g_gf2_a[32];
         uint32_t g_gf2_b[32];
+        uint32_t g_jump_pow[XM6_ZF_PREP_CACHE_POWERS][32]           XM6_ALIGN32;
     } s3;
 } Xm6StillV2IdmWs;
 
@@ -6241,7 +6243,55 @@ static XM6_NOINLINE XM6_MINSIZE void still_grain_fill_x_idx(uint8_t *dst, uint32
     }
 }
 
-static XM6_NOINLINE XM6_MINSIZE void still_s3_grain_prepare(const StillRunCtx *ctx, StillFusedGrainCfg *gc)
+static XM6_NOINLINE XM6_MINSIZE int still_grain_cache_load(
+    const HdfDmaCtx *dma, Xm6StillV2IdmWs *idm,
+    const Z8Xm6StillSubParam *sp, uint32_t b32, int is_10bit,
+    int *gm127, int *gm511, int *gm16k, int *std_tone)
+{
+    uint64_t addr = ((uint64_t)sp->reserved_30[2] << 32) |
+                    (uint64_t)sp->reserved_30[1];
+    if (sp->reserved_30[0] != XM6_ZF_PREP_CACHE_MAGIC ||
+        addr == 0ULL || (addr & 15ULL) != 0ULL) {
+        return 0;
+    }
+    Xm6GrainPrepCacheHeader *hdr =
+        (Xm6GrainPrepCacheHeader *)(void *)idm->s3.g_seed_jump;
+    hdf_dma_1d_r(dma, hdr, addr, XM6_ZF_PREP_CACHE_HEADER_BYTES);
+    if (!xm6_zf_prep_cache_hdr_matches_scalars(
+            hdr, sp->mapA_addr, sp->mapB_addr,
+            sp->map_dim, sp->map_dim, sp->map_dim,
+            sp->tile_period, sp->tile_step,
+            sp->tone_knee_lo, sp->tone_knee_hi,
+            sp->map_blend_weight, (uint32_t)(is_10bit != 0), b32)) {
+        return 0;
+    }
+    hdf_dma_1d_r(dma, idm->s3.g_jump_pow,
+                 addr + (uint64_t)XM6_ZF_PREP_CACHE_JUMP_OFFSET,
+                 (uint32_t)sizeof(idm->s3.g_jump_pow));
+    hdf_dma_1d_r(dma, idm->s3.g_idx_lut,
+                 addr + (uint64_t)XM6_ZF_PREP_CACHE_IDX_OFFSET,
+                 HDF_STILL_GRAIN_IDX_LEN);
+    XM6_NO_VEC_UNROLL
+    for (uint32_t i = HDF_STILL_GRAIN_IDX_LEN;
+         i < HDF_STILL_GRAIN_IDX_LEN + 32U; ++i) {
+        idm->s3.g_idx_lut[i] = 0U;
+    }
+    hdf_dma_1d_r(dma, idm->s3.g_tone_lut,
+                 addr + (uint64_t)XM6_ZF_PREP_CACHE_TONE_OFFSET,
+                 (uint32_t)sizeof(idm->s3.g_tone_lut));
+    hdf_dma_1d_r(dma, idm->s3.grain_map,
+                 addr + (uint64_t)XM6_ZF_PREP_CACHE_MAP_OFFSET,
+                 XM6_ZF_PREP_CACHE_MAP_BYTES);
+    *gm127 = hdr->gm_small_127;
+    *gm511 = hdr->gm_small_511;
+    *gm16k = hdr->gm_small_16383;
+    *std_tone = hdr->std_tone_32_223;
+    xm6_vpu_memcpy(idm->s3.g_seed_jump, idm->s3.g_jump_pow[0],
+                   (uint32_t)sizeof(idm->s3.g_seed_jump));
+    return 1;
+}
+
+static XM6_NOINLINE XM6_MINSIZE int still_s3_grain_prepare(const StillRunCtx *ctx, StillFusedGrainCfg *gc)
 {
     Xm6StillV2IdmWs *idm         = ctx->idm;
     const Z8Xm6StillSubParam *sp = ctx->sub;
@@ -6250,6 +6300,7 @@ static XM6_NOINLINE XM6_MINSIZE void still_s3_grain_prepare(const StillRunCtx *c
     uint32_t M = sp->map_dim;
     uint32_t P = sp->tile_period;
     uint32_t S = sp->tile_step;
+    uint32_t period = M * P;
     uint32_t elems = M * M;
     uint32_t map_bytes = elems * 2U;
     int32_t w = (int32_t)sp->map_blend_weight;
@@ -6257,6 +6308,23 @@ static XM6_NOINLINE XM6_MINSIZE void still_s3_grain_prepare(const StillRunCtx *c
     int32_t max_abs = 0;
     unsigned sh = ctx->is_10bit ? 2U : 4U;
     uint8_t *staging = idm->s3.y_strip[0][0]; /* 16,512 B contiguous across y_strip[0][0..1] */
+    int gm127 = 0, gm511 = 0, gm16k = 0, std_tone = 0;
+
+    gc->sharp    = (ctx->is_10bit || (sp->z8_mode_flags & 1U)) ? 1 : 0;
+    gc->M        = M;
+    gc->P        = P;
+    gc->S        = S;
+    gc->period   = period;
+    gc->fast_idx = (period <= HDF_STILL_GRAIN_IDX_LEN &&
+                    period + HDF_STILL_GRAIN_TILE_W + 16U <= HDF_STILL_GRAIN_IDX_LEN) ? 1 : 0;
+    if (still_grain_cache_load(dma, idm, sp, (uint32_t)(ctx->width + 31U) >> 5,
+                               ctx->is_10bit, &gm127, &gm511, &gm16k, &std_tone)) {
+        gc->std_tone = std_tone;
+        gc->gm_s127  = ctx->is_10bit ? 0 : gm127;
+        gc->gm_s511  = gm511;
+        gc->gm_s16k  = gm16k;
+        return 1;
+    }
 
     if (sp->mapB_addr == 0ULL) {
         still_grain_read_aligned16(dma, idm->s3.grain_map, sp->mapA_addr, map_bytes, staging);
@@ -6286,7 +6354,6 @@ static XM6_NOINLINE XM6_MINSIZE void still_s3_grain_prepare(const StillRunCtx *c
         }
     }
 
-    uint32_t period = M * P;
     uint32_t fill_n = (period <= HDF_STILL_GRAIN_IDX_LEN) ? period : HDF_STILL_GRAIN_IDX_LEN;
     uint32_t s_mod = xm6_umod32(S, M);
     uint32_t base = 0U, p_cnt = 0U;
@@ -6319,17 +6386,11 @@ static XM6_NOINLINE XM6_MINSIZE void still_s3_grain_prepare(const StillRunCtx *c
         idm->s3.g_tone_lut[yv] = (uint8_t)t;
     }
 
-    gc->sharp    = (ctx->is_10bit || (sp->z8_mode_flags & 1U)) ? 1 : 0;
     gc->std_tone = (k_lo == 32U && k_hi == 223U) ? 1 : 0;
     gc->gm_s127  = ctx->is_10bit ? 0 : ((max_abs <= 127) ? 1 : 0);
     gc->gm_s511  = (max_abs <= 511) ? 1 : 0;
     gc->gm_s16k  = (max_abs <= 16383) ? 1 : 0;
-    gc->M        = M;
-    gc->P        = P;
-    gc->S        = S;
-    gc->period   = period;
-    gc->fast_idx = (period <= HDF_STILL_GRAIN_IDX_LEN &&
-                    period + HDF_STILL_GRAIN_TILE_W + 16U <= HDF_STILL_GRAIN_IDX_LEN) ? 1 : 0;
+    return 0;
 }
 
 static inline uint32_t still_xorshift32_step(uint32_t s)
@@ -6476,7 +6537,7 @@ static XM6_MINSIZE void run_still_stage3_fused_grain(const StillRunCtx *ctx)
     uint32_t any_ch_nz = (ctx->ch_nz[0] || (!mono && (ctx->ch_nz[1] || ctx->ch_nz[2]))) ? 1U : 0U;
 
     StillFusedGrainCfg gc;
-    still_s3_grain_prepare(ctx, &gc);
+    int grain_cached = still_s3_grain_prepare(ctx, &gc);
     uint32_t use_vperm = still_build_upsample_map_q15(width, gw, idm->s3.gx_arr, idm->s3.fx15_arr,
                                                       idm->s3.gx_blk, idm->s3.gx_rel);
     uint32_t cached_gy0 = 0xFFFFFFFFU;
@@ -6498,8 +6559,12 @@ static XM6_MINSIZE void run_still_stage3_fused_grain(const StillRunCtx *ctx)
     if (blur == 0U) {
         uint32_t s_row = seed0;
         if (y_start > 0U) {
-            zf_xm6_build_xorshift_jump_matrix(b32 * y_start, idm->s3.g_seed_jump, idm->s3.g_gf2_a, idm->s3.g_gf2_b);
-            s_row = zf_xm6_gf2_mat_vec(idm->s3.g_seed_jump, seed0);
+            if (grain_cached) {
+                s_row = xm6_zf_seed_advance_powers(idm->s3.g_jump_pow, seed0, y_start);
+            } else {
+                zf_xm6_build_xorshift_jump_matrix(b32 * y_start, idm->s3.g_seed_jump, idm->s3.g_gf2_a, idm->s3.g_gf2_b);
+                s_row = zf_xm6_gf2_mat_vec(idm->s3.g_seed_jump, seed0);
+            }
         }
 #if defined(XM6_TARGET_Z8_ELF0) && defined(XM6_USE_NIKON_DMA)
         uint32_t b0_c_tok = 0U, b0_c_pend = 0U;
@@ -6656,10 +6721,14 @@ static XM6_MINSIZE void run_still_stage3_fused_grain(const StillRunCtx *ctx)
 
         uint32_t seed_y0 = seed0;
         if (y_in_start > 0U) {
-            zf_xm6_build_xorshift_jump_matrix(b32 * y_in_start, idm->s3.g_seed_jump, idm->s3.g_gf2_a, idm->s3.g_gf2_b);
-            seed_y0 = zf_xm6_gf2_mat_vec(idm->s3.g_seed_jump, seed0);
+            if (grain_cached) {
+                seed_y0 = xm6_zf_seed_advance_powers(idm->s3.g_jump_pow, seed0, y_in_start);
+            } else {
+                zf_xm6_build_xorshift_jump_matrix(b32 * y_in_start, idm->s3.g_seed_jump, idm->s3.g_gf2_a, idm->s3.g_gf2_b);
+                seed_y0 = zf_xm6_gf2_mat_vec(idm->s3.g_seed_jump, seed0);
+            }
         }
-        if (multi_col) {
+        if (multi_col && !grain_cached) {
             zf_xm6_build_xorshift_jump_matrix(b32, idm->s3.g_seed_jump, idm->s3.g_gf2_a, idm->s3.g_gf2_b);
         }
 

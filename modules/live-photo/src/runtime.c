@@ -258,7 +258,7 @@ static __attribute__((noinline,minsize)) void crumb(struct live_runtime *r,uint6
 static __attribute__((noinline,minsize)) int live_playback_view(void) {
  uintptr_t p=*(volatile uintptr_t *)(uintptr_t)UINT64_C(0xa032280c8);
  if((p&7u) || p<UINT64_C(0xa00000000) || p>UINT64_C(0xa40000000)-0x110u)return 0;
- return *(volatile uint32_t *)(p+0x54u)==2u;
+ return (*(volatile uint32_t *)(p+0x54u)&0xFFFFu)==2u;
 }
 /* Real Photo Playback carves PBPRCMXM subpools 0x5a..0x5f (0xa03f31a6c != 0);
  * transient post-shutter Auto Image Review sets view==2 with 0xa03f31a6c==0. */
@@ -270,10 +270,13 @@ static __attribute__((section(".r463_ext.hdf"),noinline,minsize)) int live_real_
 #define filmsim_runtime_pool_suspend()    (0u)
 #define filmsim_runtime_pool_resume()     ((void)0)
 #define filmsim_runtime_playback_enter()  ((void)0)
+#define filmsim_runtime_playback_mark()   ((void)0)
+#define filmsim_runtime_playback_sync()   ((void)0)
 #define filmsim_runtime_playback_exit()   ((void)0)
-#define filmsim_runtime_async_is_busy()   (0)
+#define filmsim_runtime_release_idle_arenas() ((void)0)
+#define filmsim_play_sequence()           0u
 #define filmsim_hda_path_pending(p)       (0)
-#define filmsim_async_notify_dcf_closed(p, s, e, g) ((void)(p), (void)(s), (void)(e), (void)(g))
+#define filmsim_async_notify_dcf_closed(p, s, e, g, i) ((void)(p), (void)(s), (void)(e), (void)(g), (void)(i))
 #else
 extern int filmsim_hda_path_pending(const char *path);
 #endif
@@ -422,6 +425,10 @@ static __attribute__((section(".r463_ext.hdf"),noinline,minsize)) void live_hand
  * - Photo -> Movie (new_layout != 0, BE_LV == 0): full hard suspend returning 100% Class 0x24. */
 __attribute__((section(".live_extra"),minsize,noinline))
 uint32_t live_layout_switch_wrap(const void *req) {
+ /* Return idle fixed NFSP arenas before any stock layout switch. Menu ->
+  * Playback can bypass the Photo->Playback sub==0 handoff while the stock
+  * carve still needs the same Class 0x24 contiguous headroom. */
+ if(req) filmsim_runtime_release_idle_arenas();
  if(req && *(volatile uint32_t *)(uintptr_t)UINT64_C(0xa03f31a68)==0u) {
   uint32_t new_layout=*(const uint32_t *)req;
   uint8_t new_sub=((const uint8_t *)req)[4];
@@ -439,26 +446,19 @@ uint32_t live_layout_switch_wrap(const void *req) {
 uint32_t live_subpool_carve_wrap(void);
 __attribute__((noinline,minsize))
 uint32_t live_subpool_carve_wrap(void) {
+ filmsim_runtime_release_idle_arenas();
  if(*(volatile uint32_t *)(uintptr_t)UINT64_C(0xa03f31a68)==0u &&
     *(volatile uint8_t *)(uintptr_t)UINT64_C(0xa03f31a6c)==0u)
   live_handoff_photo_pb(0xfbu);
  return FN(0x41046ef8,uint32_t (*)(void))();
 }
-/* v71.5 PB Bounce Fix (Mechanism B): while already in Photo Playback (view=2,
- * owner=1) and pb_state0 is still blocked waiting for PhotoDevelop/DCF before
- * any playback page has mounted (0x403dbdb4() == NULL), swallow KEY_PLAYBACK on
- * arbiter slot 0x2b (0x42ac31b8 -> 0x403917e8) so pressing Playback immediately
- * after shutter (Image Review ON or double-press) does not cancel Playback and
- * bounce back to Shooting LV. Half-press shutter uses a separate arbiter slot
- * and remains instant. */
+/* Keep the stock KEY_PLAYBACK exit predicate uncoupled from the extension:
+ * suppressing the key while the playback page waits for PhotoDevelop/DCF
+ * can deadlock Playback entry during a burst. Early PLAY during still
+ * processing is filtered before the stock state machine sees the key. */
 uint32_t live_pb_arbiter_exit_wrap(void *ctx);
 __attribute__((noinline,minsize))
 uint32_t live_pb_arbiter_exit_wrap(void *ctx) {
- uintptr_t v=*(volatile uintptr_t *)(uintptr_t)UINT64_C(0xa032280c8);
- if(!(v&7u) && v>=UINT64_C(0xa00000000) && v<=UINT64_C(0xa40000000)-0x110u &&
-    *(volatile uint32_t *)(v+0x54u)==2u && *(volatile uint32_t *)(v+0xd0u)==1u &&
-    !FN(0x403dbdb4,uintptr_t (*)(void))())
-  return 0u;
  return FN(0x403917e8,uint32_t (*)(void *))(ctx);
 }
 /* v69 HangFix Layer 2A: MOVS playback buffer allocator (0x40711da4 -> 0x4104d264,
@@ -484,13 +484,17 @@ static __attribute__((noinline,minsize)) int live_stock_buffers_quiet(const stru
 static __attribute__((minsize)) uint32_t live_stock_hold(struct live_runtime *r,int photo,uint64_t tn) {
  uint32_t hold=LOAD(&r->crumb_pad);
  int playback=live_playback_view();
+ int real_playback=live_real_playback_active();
+ int play_seq=filmsim_play_sequence();
+ if(playback || play_seq != 0u)
+  filmsim_runtime_playback_sync();
+ if(playback && (real_playback || play_seq != 0u))
+  filmsim_runtime_playback_mark();
  if(playback && !hold){
   uint32_t expected=0u;
   STORE(&r->vpad,(uint32_t)(tn/1000u));
   if(__atomic_compare_exchange_n(&r->crumb_pad,&expected,1u,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)){
    hold=1u;crumb(r,tn,EV_MODE,5u,0);
-   if(live_real_playback_active())
-    filmsim_play_pressed();
   }else hold=expected;
  }
  if(hold==1u){
@@ -745,7 +749,6 @@ void live_runtime_power_off_sync(void) {
      __atomic_load_n(LIVE_WLM_INFLIGHT,__ATOMIC_ACQUIRE)==0u &&
      __atomic_load_n(LIVE_PB_IO_INFLIGHT,__ATOMIC_ACQUIRE)==0u &&
      (!cs || !LOAD(&cs->mux_active)) &&
-     !filmsim_runtime_async_is_busy() &&
      !live_bg_copy_active())
    break;
   FN(0x40187b00,int32_t (*)(uint32_t))(1);
@@ -1289,6 +1292,7 @@ struct live_async_jpg_note {
  uint64_t size;
  uint32_t epoch;
  uint32_t gen;
+ uint32_t file_id;
 };
 
 static __attribute__((section(".r463_ext.hdf"),noinline,minsize))
@@ -1304,12 +1308,14 @@ void live_async_jpg_collect(const struct live_ticket *q,
  dst->size=q->size;
  dst->epoch=q->card_epoch;
  dst->gen=q->generation;
+ dst->file_id=q->file_id;
 }
 
 static __attribute__((section(".r463_ext.hdf"),noinline,minsize))
 void live_async_jpg_flush(const struct live_async_jpg_note *notes, unsigned n_notes) {
  for(unsigned i=0u;i<n_notes;i++)
-  filmsim_async_notify_dcf_closed(notes[i].path,notes[i].size,notes[i].epoch,notes[i].gen);
+  filmsim_async_notify_dcf_closed(notes[i].path,notes[i].size,notes[i].epoch,
+                                  notes[i].gen,notes[i].file_id);
 }
 
 static __attribute__((noinline,minsize)) void ticket_recount(struct live_runtime *r,const struct live_ticket *tab,unsigned cap){

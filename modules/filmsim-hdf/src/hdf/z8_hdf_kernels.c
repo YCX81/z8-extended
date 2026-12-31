@@ -872,13 +872,43 @@ void hdf_accum_blocks_row(const uint16_t *er, const uint16_t *eg, const uint16_t
     }
 }
 
+#if HDF_NEON
+/* The full-size 8256x5504 grid uses 26-pixel blocks and a stride of
+ * four. Two adjacent blocks contain seven and six samples, respectively.
+ * Overlap two loads inside those 13 samples. Discard lane 7 of the
+ * first and lanes 0 and 1 of the second before the widening sums. */
+static inline void hdf_add_blocks_7_6(const uint16_t *p, uint32_t *acc)
+{
+    uint16x8_t a = vsetq_lane_u16(0, hdf_ld1_u16(p), 7);
+    uint16x8_t b = vextq_u16(hdf_ld1_u16(p + 5), vdupq_n_u16(0), 2);
+    uint32x4_t sums = vpaddq_u32(vpaddlq_u16(a), vpaddlq_u16(b));
+    uint32x2_t pair = vpadd_u32(vget_low_u32(sums), vget_high_u32(sums));
+    vst1_u32(acc, vadd_u32(vld1_u32(acc), pair));
+}
+#endif
+
+#if defined(__aarch64__) && defined(__ELF__) && !defined(FILMSIM_HOST_TEST)
+__attribute__((section(".reserve_lang_a.hdf_blocks")))
+#endif
 void hdf_accum_blocks_row_sub(const uint16_t *er, const uint16_t *eg, const uint16_t *eb,
                               uint32_t *acc_r, uint32_t *acc_g, uint32_t *acc_b,
                               uint32_t width, uint32_t block_size, uint32_t step) {
     uint32_t sh = (step == 4U) ? 2U : 1U;
     uint32_t mask = step - 1U;
     uint32_t gx = 0U;
-    for (uint32_t x0 = 0U; x0 < width; x0 += block_size, ++gx) {
+    uint32_t x0 = 0U;
+#if HDF_NEON
+    if ((block_size == 26U && step == 4U) || (block_size == 13U && step == 2U)) {
+        for (uint32_t k = 0U; x0 + 2U * block_size <= width; k += 13U) {
+            hdf_add_blocks_7_6(er + k, acc_r + gx);
+            hdf_add_blocks_7_6(eg + k, acc_g + gx);
+            hdf_add_blocks_7_6(eb + k, acc_b + gx);
+            gx += 2U;
+            x0 += 2U * block_size;
+        }
+    }
+#endif
+    for (; x0 < width; x0 += block_size, ++gx) {
         uint32_t x1 = x0 + block_size;
         if (x1 > width) x1 = width;
         uint32_t k0 = (x0 + mask) >> sh;
@@ -1775,10 +1805,10 @@ static inline LiveClzUmullRegs live_load_clz_umull(void) {
 
 /* 10-insn 1-reg-TBL 16-knot sRGB -> scaled Linear Q15 (guaranteed <= 32767) */
 static inline void live_knot16_srgb16_to_u16(uint8x16_t x, const LiveKnot16Regs *k,
-                                             uint8x16_t c30,
+                                             uint8x16_t doubled_mask,
                                              uint16x8_t *l0, uint16x8_t *l1) {
     uint8x16_t hi  = vshrq_n_u8(x, 4);
-    uint8x16_t lo2 = vandq_u8(vaddq_u8(x, x), c30);
+    uint8x16_t lo2 = vandq_u8(vaddq_u8(x, x), doubled_mask);
     uint8x16_t blo = vqtbl1q_u8(k->blo, hi);
     uint8x16_t bhi = vqtbl1q_u8(k->bhi, hi);
     uint8x16_t slp = vqtbl1q_u8(k->slp, hi);
@@ -1844,6 +1874,19 @@ static inline uint8x16_t live_clz_umull64_lin15_to_srgb(uint16x8_t o0, uint16x8_
     return vqaddq_u8(bv, d8);
 }
 
+/* The two shoulder segments meet at (35840, 30720). Their lower
+ * envelope hits 32768 at 52224, so the final 15-bit clamp also
+ * covers the old upper plateau. Below 25600 both lines are >= u.
+ * Taking min(u, max(linear, shoulder)) therefore handles dark lanes
+ * and the linear floor without a comparison mask. UHADD rounds down
+ * and retains the carry even for u near UINT16_MAX. */
+static inline uint16x8_t hdf_shoulder8(uint16x8_t u, uint16x8_t linear) {
+    uint16x8_t mid = vhaddq_u16(u, vdupq_n_u16(25600U));
+    uint16x8_t top = vsraq_n_u16(vdupq_n_u16(26240U), u, 3);
+    uint16x8_t floor = vmaxq_u16(linear, vminq_u16(mid, top));
+    return vminq_u16(vminq_u16(u, floor), vdupq_n_u16(32767U));
+}
+
 /* Cold-path always-inline highlight shoulder (by-value return, 0 bl, 0 Q-spills) */
 static inline __attribute__((always_inline)) uint16x8x2_t
 live_shoulder_apply_16px(uint8x16_t vx, uint16x8_t u0, uint16x8_t u1) {
@@ -1851,21 +1894,9 @@ live_shoulder_apply_16px(uint8x16_t vx, uint16x8_t u0, uint16x8_t u1) {
     uint16x8_t l0, l1;
     live_knot16_srgb16_to_u16(vx, &klin, vdupq_n_u8(30U), &l0, &l1);
 
-    uint16x8_t ck1  = vdupq_n_u16(25600U);
-    uint16x8_t ck2  = vdupq_n_u16(35840U);
-    uint16x8_t ctop = vdupq_n_u16(52224U);
-    uint16x8_t cmax = vdupq_n_u16(32767U);
-
-    uint16x8_t p0 = vaddq_u16(vminq_u16(u0, ck1),
-        vaddq_u16(vshrq_n_u16(vqsubq_u16(vminq_u16(u0, ck2), ck1), 1),
-                  vshrq_n_u16(vqsubq_u16(vminq_u16(u0, ctop), ck2), 3)));
-    uint16x8_t p1 = vaddq_u16(vminq_u16(u1, ck1),
-        vaddq_u16(vshrq_n_u16(vqsubq_u16(vminq_u16(u1, ck2), ck1), 1),
-                  vshrq_n_u16(vqsubq_u16(vminq_u16(u1, ctop), ck2), 3)));
-
     uint16x8x2_t res;
-    res.val[0] = vminq_u16(vbslq_u16(vcgtq_u16(u0, l0), vmaxq_u16(l0, p0), u0), cmax);
-    res.val[1] = vminq_u16(vbslq_u16(vcgtq_u16(u1, l1), vmaxq_u16(l1, p1), u1), cmax);
+    res.val[0] = hdf_shoulder8(u0, l0);
+    res.val[1] = hdf_shoulder8(u1, l1);
     return res;
 }
 
@@ -4835,18 +4866,67 @@ void hdf_live_evf_s3_chroma_exact_masked(const uint8_t *const *y_rows,
 
 #if HDF_NEON
 
-static __attribute__((noinline)) uint32_t hdf_still_tile_hlerp_q15(
+/* For a monotone range spanning <= 6 grid cells, one load
+ * contains every left and right endpoint. Precompute the slopes once.
+ * The last slope wraps but cannot be selected (left index <= 6). */
+typedef struct {
+    uint8x16_t value, slope;
+} HdfLerpWindow;
+
+static inline HdfLerpWindow still_lerp_window(const uint16_t *p) {
+    uint16x8_t v = hdf_ld1_u16(p);
+    HdfLerpWindow window = {
+        vreinterpretq_u8_u16(v),
+        vreinterpretq_u8_u16(vsubq_u16(vextq_u16(v, v, 1), v))
+    };
+    return window;
+}
+
+static inline uint16x8_t still_lerp8(HdfLerpWindow window, uint8x16_t index, int16x8_t fx15) {
+    int16x8_t a = vreinterpretq_s16_u8(vqtbl1q_u8(window.value, index));
+    int16x8_t d = vreinterpretq_s16_u8(vqtbl1q_u8(window.slope, index));
+    return vreinterpretq_u16_s16(vaddq_s16(a, vqrdmulhq_s16(d, fx15)));
+}
+
+static __attribute__((noinline)) void hdf_still_tile_hlerp_q15(
     const uint16_t *vr, const uint16_t *vg, const uint16_t *vb,
     const uint16_t *gx, const uint8_t *fx,
-    uint16_t *s_tile, uint32_t tn, uint32_t monochrome) {
+    uint16_t *s_tile, uint32_t tn, uint32_t monochrome, const hdf_still_window *plan) {
     uint16_t *sr = s_tile;
     uint16_t *sg = s_tile + tn;
     uint16_t *sb = s_tile + 2U * tn;
     uint16x8_t c0100 = vdupq_n_u16(0x0100U);
     uint8x16_t c2    = vdupq_n_u8(2U);
-    uint16x8_t v_or  = vdupq_n_u16(0U);
 
-    for (uint32_t x = 0U; x < tn; x += 8U) {
+    uint32_t x = 0U;
+    uint16_t *pr = sr, *pg = sg, *pb = sb;
+    while (!monochrome && x < tn && plan) {
+        const hdf_still_window *window = plan + x / 128U;
+        uint32_t off = x & 64U;
+        uint32_t pixels = window->count[off / 64U];
+        if (!pixels || pixels > tn - x) break;
+        uint32_t base = window->base[off / 64U];
+        HdfLerpWindow r = still_lerp_window(vr + base);
+        HdfLerpWindow g = still_lerp_window(vg + base);
+        HdfLerpWindow b = still_lerp_window(vb + base);
+        const uint16_t *index = window->index + off, *fraction = window->fraction + off;
+        for (uint32_t n = pixels / 16U; n; --n) {
+            uint16x8x2_t table = live_ld1_u16_x2_inc(&index);
+            uint16x8x2_t weights = live_ld1_u16_x2_inc(&fraction);
+            uint8x16_t i0 = vreinterpretq_u8_u16(table.val[0]);
+            uint8x16_t i1 = vreinterpretq_u8_u16(table.val[1]);
+            int16x8_t f0 = vreinterpretq_s16_u16(weights.val[0]);
+            int16x8_t f1 = vreinterpretq_s16_u16(weights.val[1]);
+            uint16x8_t r0 = still_lerp8(r, i0, f0), r1 = still_lerp8(r, i1, f1);
+            uint16x8_t g0 = still_lerp8(g, i0, f0), g1 = still_lerp8(g, i1, f1);
+            uint16x8_t b0 = still_lerp8(b, i0, f0), b1 = still_lerp8(b, i1, f1);
+            live_st1_u16_x2_inc(&pr, r0, r1);
+            live_st1_u16_x2_inc(&pg, g0, g1);
+            live_st1_u16_x2_inc(&pb, b0, b1);
+        }
+        x += pixels;
+    }
+    for (; x < tn; x += 8U) {
         uint16_t base_g = gx[x];
         uint32_t span = (uint32_t)gx[x + 7U] - (uint32_t)base_g;
         if (__builtin_expect(span == 0U, 1)) {
@@ -4857,7 +4937,6 @@ static __attribute__((noinline)) uint32_t hdf_still_tile_hlerp_q15(
             int16_t d = (int16_t)((int16_t)vr[base_g + 1U] - a);
             uint16x8_t o = vreinterpretq_u16_s16(
                 vaddq_s16(vdupq_n_s16(a), vqrdmulhq_s16(vdupq_n_s16(d), fx15)));
-            v_or = vorrq_u16(v_or, o);
             hdf_st8a_u16(sr + x, o);
 
             if (!monochrome) {
@@ -4865,14 +4944,12 @@ static __attribute__((noinline)) uint32_t hdf_still_tile_hlerp_q15(
                 d = (int16_t)((int16_t)vg[base_g + 1U] - a);
                 o = vreinterpretq_u16_s16(
                     vaddq_s16(vdupq_n_s16(a), vqrdmulhq_s16(vdupq_n_s16(d), fx15)));
-                v_or = vorrq_u16(v_or, o);
                 hdf_st8a_u16(sg + x, o);
 
                 a = (int16_t)vb[base_g];
                 d = (int16_t)((int16_t)vb[base_g + 1U] - a);
                 o = vreinterpretq_u16_s16(
                     vaddq_s16(vdupq_n_s16(a), vqrdmulhq_s16(vdupq_n_s16(d), fx15)));
-                v_or = vorrq_u16(v_or, o);
                 hdf_st8a_u16(sb + x, o);
             }
         } else if (span <= 6U) {
@@ -4886,7 +4963,6 @@ static __attribute__((noinline)) uint32_t hdf_still_tile_hlerp_q15(
             int16x8_t v0 = vreinterpretq_s16_u8(vqtbl1q_u8(win, idx0));
             int16x8_t v1 = vreinterpretq_s16_u8(vqtbl1q_u8(win, idx1));
             uint16x8_t o = vreinterpretq_u16_s16(vaddq_s16(v0, vqrdmulhq_s16(vsubq_s16(v1, v0), fx15)));
-            v_or = vorrq_u16(v_or, o);
             hdf_st8a_u16(sr + x, o);
 
             if (!monochrome) {
@@ -4894,25 +4970,21 @@ static __attribute__((noinline)) uint32_t hdf_still_tile_hlerp_q15(
                 v0 = vreinterpretq_s16_u8(vqtbl1q_u8(win, idx0));
                 v1 = vreinterpretq_s16_u8(vqtbl1q_u8(win, idx1));
                 o = vreinterpretq_u16_s16(vaddq_s16(v0, vqrdmulhq_s16(vsubq_s16(v1, v0), fx15)));
-                v_or = vorrq_u16(v_or, o);
                 hdf_st8a_u16(sg + x, o);
 
                 win = vreinterpretq_u8_u16(hdf_ld1_u16(vb + base_g));
                 v0 = vreinterpretq_s16_u8(vqtbl1q_u8(win, idx0));
                 v1 = vreinterpretq_s16_u8(vqtbl1q_u8(win, idx1));
                 o = vreinterpretq_u16_s16(vaddq_s16(v0, vqrdmulhq_s16(vsubq_s16(v1, v0), fx15)));
-                v_or = vorrq_u16(v_or, o);
                 hdf_st8a_u16(sb + x, o);
             }
         } else {
-            uint16_t sor = 0U;
             for (uint32_t j = 0U; j < 8U; ++j) {
                 uint32_t g = gx[x + j];
                 int16_t fx15 = (int16_t)((uint16_t)fx[x + j] << 7);
                 int16_t ar = (int16_t)vr[g], br = (int16_t)vr[g + 1U];
                 uint16_t r = (uint16_t)(int16_t)(ar + sqrdmulh_s16_scalar((int16_t)(br - ar), fx15));
                 sr[x + j] = r;
-                sor |= r;
                 if (!monochrome) {
                     int16_t ag = (int16_t)vg[g], bg = (int16_t)vg[g + 1U];
                     int16_t ab = (int16_t)vb[g], bb = (int16_t)vb[g + 1U];
@@ -4920,16 +4992,19 @@ static __attribute__((noinline)) uint32_t hdf_still_tile_hlerp_q15(
                     uint16_t bv = (uint16_t)(int16_t)(ab + sqrdmulh_s16_scalar((int16_t)(bb - ab), fx15));
                     sg[x + j] = gv;
                     sb[x + j] = bv;
-                    sor |= (uint16_t)(gv | bv);
                 }
             }
-            v_or = vorrq_u16(v_or, vdupq_n_u16(sor));
         }
     }
-    return vmaxvq_u16(v_or) != 0U ? 1U : 0U;
 }
 
+/* Only a nearly black tile with no scatter qualifies. Test the first
+ * luma in the caller so ordinary tiles need no scatter reduction. */
+#if defined(__aarch64__) && defined(__ELF__) && !defined(FILMSIM_HOST_TEST)
+__attribute__((section(".reserve_font_b.hdf_black")))
+#endif
 static __attribute__((noinline)) uint32_t hdf_still_tile_is_black(
+    const uint16_t *s_tile,
     const uint8_t *y_row, const uint8_t *c_row, uint32_t tn, uint32_t monochrome) {
     uint8x16_t ymax = vdupq_n_u8(0U);
     uint8x16_t cdev = vdupq_n_u8(0U);
@@ -4942,9 +5017,29 @@ static __attribute__((noinline)) uint32_t hdf_still_tile_is_black(
     }
     uint32_t ym = (uint32_t)vmaxvq_u8(ymax);
     uint32_t cm = monochrome ? 0U : (uint32_t)vmaxvq_u8(cdev);
-    return (ym + 2U * cm) <= 2U ? 1U : 0U;
+    if (ym + 2U * cm > 2U) return 0U;
+    uint16x8_t any = vdupq_n_u16(0U);
+    const uint32_t count = monochrome ? tn : tn * 3U;
+    for (uint32_t i = 0U; i < count; i += 8U)
+        any = vorrq_u16(any, hdf_ld1_u16(s_tile + i));
+    return vmaxvq_u16(any) == 0U;
 }
 
+/* Even and odd luma share the same chroma adjustment. Interleave
+ * after narrowing, avoiding two 16-bit copies of each adjustment. */
+static inline void still_store_channel(uint8_t **out, uint8x8x2_t y, int16x8_t offset) {
+    uint16x8_t v = vreinterpretq_u16_s16(offset);
+    uint8x8x2_t pair = {{
+        vqmovun_s16(vreinterpretq_s16_u16(vaddw_u8(v, y.val[0]))),
+        vqmovun_s16(vreinterpretq_s16_u16(vaddw_u8(v, y.val[1])))
+    }};
+    vst2_u8(*out, pair);
+    *out += 16;
+}
+
+#if defined(__aarch64__) && defined(__ELF__) && !defined(FILMSIM_HOST_TEST)
+__attribute__((section(".reserve_lang_a.hdf_rgb")))
+#endif
 static __attribute__((noinline)) void hdf_still_tile_ycc2rgb(
     const uint8_t *y_row, const uint8_t *c_row, uint8_t *rgb_in, uint32_t tn) {
     uint8_t *ri = rgb_in;
@@ -4956,9 +5051,13 @@ static __attribute__((noinline)) void hdf_still_tile_ycc2rgb(
     int16x8_t c88  = vdupq_n_s16(88 << 7);
     int16x8_t c183 = vdupq_n_s16(183 << 7);
 
-    for (uint32_t i = 0U; i < tn; i += 16U) {
-        uint8x16_t vy = hdf_ld1_u8(y_row + i);
-        uint8x8x2_t vc = vld2_u8(c_row + i);
+    /* Each NV16 tile starts at an even pixel and contains whole pairs.
+     * Advance all five streams with their LD2/ST2 operations. */
+    for (uint32_t n = tn >> 4; n; --n) {
+        uint8x8x2_t vy = vld2_u8(y_row);
+        y_row += 16;
+        uint8x8x2_t vc = vld2_u8(c_row);
+        c_row += 16;
         int16x8_t cb = vreinterpretq_s16_u16(vsubl_u8(vc.val[0], u128));
         int16x8_t cr = vreinterpretq_s16_u16(vsubl_u8(vc.val[1], u128));
 
@@ -4966,33 +5065,44 @@ static __attribute__((noinline)) void hdf_still_tile_ycc2rgb(
         int16x8_t db = vaddq_s16(cb, vqrdmulhq_s16(cb, c198));
         int16x8_t dg = vnegq_s16(vaddq_s16(vqrdmulhq_s16(cb, c88), vqrdmulhq_s16(cr, c183)));
 
-        uint8x8_t y0 = vget_low_u8(vy), y1 = vget_high_u8(vy);
-        hdf_st16a_u8(ri + i, vcombine_u8(
-            vqmovun_s16(vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(vzip1q_s16(dr, dr)), y0))),
-            vqmovun_s16(vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(vzip2q_s16(dr, dr)), y1)))));
-        hdf_st16a_u8(gi + i, vcombine_u8(
-            vqmovun_s16(vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(vzip1q_s16(dg, dg)), y0))),
-            vqmovun_s16(vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(vzip2q_s16(dg, dg)), y1)))));
-        hdf_st16a_u8(bi + i, vcombine_u8(
-            vqmovun_s16(vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(vzip1q_s16(db, db)), y0))),
-            vqmovun_s16(vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(vzip2q_s16(db, db)), y1)))));
+        still_store_channel(&ri, vy, dr);
+        still_store_channel(&gi, vy, dg);
+        still_store_channel(&bi, vy, db);
     }
+}
+
+/* Rebase each of the 16 knots once per tile. For pixel x and interval
+ * i=x>>4, (uint8_t)(x+x) is 32*(i&7) + 2*(x&15). Subtract the
+ * constant term from each intercept so the hot loop can use the whole
+ * doubled byte. All products accumulate modulo 2^16. This preserves
+ * the original interpolation even at x=128 and slope=129. */
+static inline LiveKnot16Regs still_rebase_knots(LiveKnot16Regs k) {
+    const uint8x8_t step = { 0, 32, 64, 96, 128, 160, 192, 224 };
+    uint16x8_t lo = vreinterpretq_u16_u8(vzip1q_u8(k.blo, k.bhi));
+    uint16x8_t hi = vreinterpretq_u16_u8(vzip2q_u8(k.blo, k.bhi));
+    lo = vmlsl_u8(lo, step, vget_low_u8(k.slp));
+    hi = vmlsl_u8(hi, step, vget_high_u8(k.slp));
+    k.blo = vuzp1q_u8(vreinterpretq_u8_u16(lo), vreinterpretq_u8_u16(hi));
+    k.bhi = vuzp2q_u8(vreinterpretq_u8_u16(lo), vreinterpretq_u8_u16(hi));
+    return k;
 }
 
 /* Fused flat 16-knot sRGB->Lin + sk_q15 add + cold shoulder + CLZ Lin->sRGB (0 Q-spills).
  * Safe for both out-of-place (color 3*tn) and in-place (monochrome src==dst, tn).
  */
+#if defined(__aarch64__) && defined(__ELF__) && !defined(FILMSIM_HOST_TEST)
+__attribute__((section(".reserve_font_b.hdf_comp_flat")))
+#endif
 static __attribute__((noinline)) void hdf_still_tile_comp_flat(
     const uint8_t *src, const uint16_t *sk, uint8_t *dst, uint32_t n16, uint32_t level) {
-    LiveKnot16Regs k_invk = live_load_knot16_invk(level);
+    LiveKnot16Regs k_invk = still_rebase_knots(live_load_knot16_invk(level));
     LiveClzUmullRegs c64  = live_load_clz_umull();
-    uint8x16_t c30 = vdupq_n_u8(30U);
 
     for (uint32_t n = n16 >> 4; n > 0U; --n) {
         uint16x8x2_t sv = live_ld1_u16_x2_inc(&sk);
         uint8x16_t vx = live_ld1_u8_inc(&src);
         uint16x8_t t0, t1;
-        live_knot16_srgb16_to_u16(vx, &k_invk, c30, &t0, &t1);
+        live_knot16_srgb16_to_u16(vx, &k_invk, vdupq_n_u8(255U), &t0, &t1);
         uint16x8_t u0 = vaddq_u16(t0, sv.val[0]);
         uint16x8_t u1 = vaddq_u16(t1, sv.val[1]);
         if (__builtin_expect(vmaxvq_u16(vmaxq_u16(u0, u1)) > 25600U, 0)) {
@@ -5004,7 +5114,209 @@ static __attribute__((noinline)) void hdf_still_tile_comp_flat(
     }
 }
 
-static __attribute__((noinline)) void hdf_still_tile_delta_ycc(
+static inline __attribute__((always_inline)) uint16x8x2_t still_shoulder_apply_16px(
+    uint8x16_t vx, uint16x8_t u0, uint16x8_t u1,
+    const LiveKnot16Regs *klin) {
+    uint16x8_t l0, l1;
+    live_knot16_srgb16_to_u16(vx, klin, vdupq_n_u8(30U), &l0, &l1);
+    uint16x8x2_t res;
+    res.val[0] = hdf_shoulder8(u0, l0);
+    res.val[1] = hdf_shoulder8(u1, l1);
+    return res;
+}
+
+static inline uint8x16_t still_comp_channel_16(
+    uint8x16_t vx, uint16x8_t sk0, uint16x8_t sk1,
+    const LiveKnot16Regs *k_invk,
+    const LiveClzUmullRegs *c64) {
+    uint16x8_t t0, t1;
+    live_knot16_srgb16_to_u16(vx, k_invk, vdupq_n_u8(255U), &t0, &t1);
+    uint16x8_t u0 = vaddq_u16(t0, sk0);
+    uint16x8_t u1 = vaddq_u16(t1, sk1);
+    if (__builtin_expect(vmaxvq_u16(vmaxq_u16(u0, u1)) > 25600U, 0)) {
+        LiveKnot16Regs klin = live_load_knot16_lin();
+        uint16x8x2_t sh = still_shoulder_apply_16px(vx, u0, u1, &klin);
+        u0 = sh.val[0];
+        u1 = sh.val[1];
+    }
+    return live_clz_umull64_lin15_to_srgb(u0, u1, c64);
+}
+
+static inline __attribute__((always_inline)) void still_comp_level_16(
+    uint8x16_t vx, uint16x8_t sk0, uint16x8_t sk1,
+    const LiveKnot16Regs *k_invk,
+    uint16x8_t *u0, uint16x8_t *u1) {
+    uint16x8_t t0, t1;
+    live_knot16_srgb16_to_u16(vx, k_invk, vdupq_n_u8(255U), &t0, &t1);
+    *u0 = vaddq_u16(t0, sk0);
+    *u1 = vaddq_u16(t1, sk1);
+}
+
+static const int16_t _Alignas(8) still_dy_lanes[4] = {
+    77 << 7, 150 << 7, 29 << 7, 0
+};
+
+static const int16_t _Alignas(8) still_chroma_lanes[4] = {
+    43 << 6, 85 << 6, 107 << 6, 21 << 6
+};
+
+/* Per-channel fallback preserves the spill-free highlight shoulder path. */
+static __attribute__((noinline)) void hdf_still_tile_comp_delta_nv16_seq(
+    uint8_t *y_row, uint8_t *c_row,
+    const uint8_t *ri, const uint8_t *gi, const uint8_t *bi,
+    const uint16_t *skr, const uint16_t *skg, const uint16_t *skb,
+    uint32_t blocks, uint32_t level)
+{
+    LiveKnot16Regs k_invk = still_rebase_knots(live_load_knot16_invk(level));
+    LiveClzUmullRegs c64 = live_load_clz_umull();
+    int16x4_t cdy = vld1_s16(still_dy_lanes);
+    int16x4_t cch = vld1_s16(still_chroma_lanes);
+
+    const uint8_t *yp = y_row;
+    uint8_t *yw = y_row;
+    uint8_t *cp = c_row;
+    uint8_t *cw = c_row;
+
+    for (uint32_t n = blocks; n; --n) {
+        uint8x16_t rin = live_ld1_u8_inc(&ri);
+        uint16x8x2_t sr = live_ld1_u16_x2_inc(&skr);
+        uint8x16_t rout = still_comp_channel_16(rin, sr.val[0], sr.val[1],
+                                                &k_invk, &c64);
+
+        uint8x16_t gin = live_ld1_u8_inc(&gi);
+        uint16x8x2_t sg = live_ld1_u16_x2_inc(&skg);
+        uint8x16_t gout = still_comp_channel_16(gin, sg.val[0], sg.val[1],
+                                                &k_invk, &c64);
+
+        uint8x16_t bin = live_ld1_u8_inc(&bi);
+        uint16x8x2_t sb = live_ld1_u16_x2_inc(&skb);
+        uint8x16_t bout = still_comp_channel_16(bin, sb.val[0], sb.val[1],
+                                                &k_invk, &c64);
+
+        int16x8_t dR0 = vreinterpretq_s16_u16(vsubl_u8(vget_low_u8(rout), vget_low_u8(rin)));
+        int16x8_t dR1 = vreinterpretq_s16_u16(vsubl_high_u8(rout, rin));
+        int16x8_t dG0 = vreinterpretq_s16_u16(vsubl_u8(vget_low_u8(gout), vget_low_u8(gin)));
+        int16x8_t dG1 = vreinterpretq_s16_u16(vsubl_high_u8(gout, gin));
+        int16x8_t dB0 = vreinterpretq_s16_u16(vsubl_u8(vget_low_u8(bout), vget_low_u8(bin)));
+        int16x8_t dB1 = vreinterpretq_s16_u16(vsubl_high_u8(bout, bin));
+        int16x8_t pR = vpaddq_s16(dR0, dR1);
+        int16x8_t pG = vpaddq_s16(dG0, dG1);
+        int16x8_t pB = vpaddq_s16(dB0, dB1);
+        int16x8_t dy0 = vaddq_s16(
+            vaddq_s16(vqrdmulhq_lane_s16(dR0, cdy, 0), vqrdmulhq_lane_s16(dG0, cdy, 1)),
+            vqrdmulhq_lane_s16(dB0, cdy, 2));
+        int16x8_t dy1 = vaddq_s16(
+            vaddq_s16(vqrdmulhq_lane_s16(dR1, cdy, 0), vqrdmulhq_lane_s16(dG1, cdy, 1)),
+            vqrdmulhq_lane_s16(dB1, cdy, 2));
+
+        uint8x16_t y16 = live_ld1_u8_inc(&yp);
+        live_st1_u8_inc(&yw, vcombine_u8(
+            vqmovun_s16(vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(dy0), vget_low_u8(y16)))),
+            vqmovun_s16(vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(dy1), vget_high_u8(y16))))));
+
+        uint8x8x2_t vc = vld2_u8(cp);
+        cp += 16U;
+        int16x8_t dcb = vsubq_s16(vsubq_s16(vrshrq_n_s16(pB, 2), vqrdmulhq_lane_s16(pR, cch, 0)),
+                                  vqrdmulhq_lane_s16(pG, cch, 1));
+        int16x8_t dcr = vsubq_s16(vsubq_s16(vrshrq_n_s16(pR, 2), vqrdmulhq_lane_s16(pG, cch, 2)),
+                                  vqrdmulhq_lane_s16(pB, cch, 3));
+        uint8x8x2_t co;
+        co.val[0] = vqmovun_s16(vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(dcb), vc.val[0])));
+        co.val[1] = vqmovun_s16(vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(dcr), vc.val[1])));
+        vst2_u8(cw, co);
+        cw += 16U;
+    }
+}
+
+/* Interleave all three channels to hide table/CLZ latency on A53. On the
+ * first highlight block, hand the rest of the tile to the per-channel loop.
+ */
+static __attribute__((noinline)) void hdf_still_tile_comp_delta_nv16(
+    uint8_t *y_row, uint8_t *c_row,
+    const uint8_t *rgb_in, const uint16_t *s_tile,
+    uint32_t tn, uint32_t level)
+{
+    LiveKnot16Regs k_invk = still_rebase_knots(live_load_knot16_invk(level));
+    LiveClzUmullRegs c64 = live_load_clz_umull();
+    int16x4_t cdy = vld1_s16(still_dy_lanes);
+    int16x4_t cch = vld1_s16(still_chroma_lanes);
+
+    const uint8_t *ri = rgb_in;
+    const uint8_t *gi = rgb_in + tn;
+    const uint8_t *bi = rgb_in + 2U * tn;
+    const uint16_t *skr = s_tile;
+    const uint16_t *skg = s_tile + tn;
+    const uint16_t *skb = s_tile + 2U * tn;
+    const uint8_t *yp = y_row;
+    uint8_t *yw = y_row;
+    uint8_t *cp = c_row;
+    uint8_t *cw = c_row;
+    uint32_t rem = tn >> 4;
+
+    while (rem) {
+        uint16x8x2_t sr = live_ld1_u16_x2_inc(&skr);
+        uint16x8x2_t sg = live_ld1_u16_x2_inc(&skg);
+        uint16x8x2_t sb = live_ld1_u16_x2_inc(&skb);
+        uint8x16_t rin = live_ld1_u8_inc(&ri);
+        uint8x16_t gin = live_ld1_u8_inc(&gi);
+        uint8x16_t bin = live_ld1_u8_inc(&bi);
+
+        uint16x8_t ur0, ur1, ug0, ug1, ub0, ub1;
+        still_comp_level_16(rin, sr.val[0], sr.val[1], &k_invk, &ur0, &ur1);
+        still_comp_level_16(gin, sg.val[0], sg.val[1], &k_invk, &ug0, &ug1);
+        still_comp_level_16(bin, sb.val[0], sb.val[1], &k_invk, &ub0, &ub1);
+
+        uint16x8_t um = vmaxq_u16(vmaxq_u16(ur0, ur1),
+                                  vmaxq_u16(ug0, ug1));
+        um = vmaxq_u16(um, vmaxq_u16(ub0, ub1));
+        if (__builtin_expect(vmaxvq_u16(um) > 25600U, 0)) {
+            ri -= 16U; gi -= 16U; bi -= 16U;
+            skr -= 16U; skg -= 16U; skb -= 16U;
+            hdf_still_tile_comp_delta_nv16_seq(yw, cw, ri, gi, bi,
+                                               skr, skg, skb, rem, level);
+            return;
+        }
+        uint8x16_t rout = live_clz_umull64_lin15_to_srgb(ur0, ur1, &c64);
+        uint8x16_t gout = live_clz_umull64_lin15_to_srgb(ug0, ug1, &c64);
+        uint8x16_t bout = live_clz_umull64_lin15_to_srgb(ub0, ub1, &c64);
+
+        int16x8_t dR0 = vreinterpretq_s16_u16(vsubl_u8(vget_low_u8(rout), vget_low_u8(rin)));
+        int16x8_t dR1 = vreinterpretq_s16_u16(vsubl_high_u8(rout, rin));
+        int16x8_t dG0 = vreinterpretq_s16_u16(vsubl_u8(vget_low_u8(gout), vget_low_u8(gin)));
+        int16x8_t dG1 = vreinterpretq_s16_u16(vsubl_high_u8(gout, gin));
+        int16x8_t dB0 = vreinterpretq_s16_u16(vsubl_u8(vget_low_u8(bout), vget_low_u8(bin)));
+        int16x8_t dB1 = vreinterpretq_s16_u16(vsubl_high_u8(bout, bin));
+        int16x8_t pR = vpaddq_s16(dR0, dR1);
+        int16x8_t pG = vpaddq_s16(dG0, dG1);
+        int16x8_t pB = vpaddq_s16(dB0, dB1);
+        int16x8_t dy0 = vaddq_s16(
+            vaddq_s16(vqrdmulhq_lane_s16(dR0, cdy, 0), vqrdmulhq_lane_s16(dG0, cdy, 1)),
+            vqrdmulhq_lane_s16(dB0, cdy, 2));
+        int16x8_t dy1 = vaddq_s16(
+            vaddq_s16(vqrdmulhq_lane_s16(dR1, cdy, 0), vqrdmulhq_lane_s16(dG1, cdy, 1)),
+            vqrdmulhq_lane_s16(dB1, cdy, 2));
+
+        uint8x16_t y16 = live_ld1_u8_inc(&yp);
+        live_st1_u8_inc(&yw, vcombine_u8(
+            vqmovun_s16(vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(dy0), vget_low_u8(y16)))),
+            vqmovun_s16(vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(dy1), vget_high_u8(y16))))));
+
+        uint8x8x2_t vc = vld2_u8(cp);
+        cp += 16U;
+        int16x8_t dcb = vsubq_s16(vsubq_s16(vrshrq_n_s16(pB, 2), vqrdmulhq_lane_s16(pR, cch, 0)),
+                                  vqrdmulhq_lane_s16(pG, cch, 1));
+        int16x8_t dcr = vsubq_s16(vsubq_s16(vrshrq_n_s16(pR, 2), vqrdmulhq_lane_s16(pG, cch, 2)),
+                                  vqrdmulhq_lane_s16(pB, cch, 3));
+        uint8x8x2_t co;
+        co.val[0] = vqmovun_s16(vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(dcb), vc.val[0])));
+        co.val[1] = vqmovun_s16(vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(dcr), vc.val[1])));
+        vst2_u8(cw, co);
+        cw += 16U;
+        --rem;
+    }
+}
+
+static inline __attribute__((always_inline)) void still_delta_ycc(
     uint8_t *y_row, uint8_t *c_row,
     const uint8_t *rgb_in, const uint8_t *rgb_out,
     int16_t *dcb_stash, int16_t *dcr_stash,
@@ -5019,11 +5331,12 @@ static __attribute__((noinline)) void hdf_still_tile_delta_ycc(
     int16x8_t c107 = vdupq_n_s16(107 << 6);
     int16x8_t c21  = vdupq_n_s16(21 << 6);
 
-    for (uint32_t i = 0U; i < tn; i += 16U) {
-        uint8x16_t vy = hdf_ld1_u8(y_row + i);
-        uint8x16_t r0v = hdf_ld16a_u8(ri + i), r1v = hdf_ld16a_u8(ro + i);
-        uint8x16_t g0v = hdf_ld16a_u8(gi + i), g1v = hdf_ld16a_u8(go + i);
-        uint8x16_t b0v = hdf_ld16a_u8(bi + i), b1v = hdf_ld16a_u8(bo + i);
+    const uint8_t *yr = y_row;
+    for (uint32_t n = tn >> 4; n; --n) {
+        uint8x16_t vy = live_ld1_u8_inc(&yr);
+        uint8x16_t r0v = live_ld1_u8_inc(&ri), r1v = live_ld1_u8_inc(&ro);
+        uint8x16_t g0v = live_ld1_u8_inc(&gi), g1v = live_ld1_u8_inc(&go);
+        uint8x16_t b0v = live_ld1_u8_inc(&bi), b1v = live_ld1_u8_inc(&bo);
 
         int16x8_t dR0 = vreinterpretq_s16_u16(vsubl_u8(vget_low_u8(r1v), vget_low_u8(r0v)));
         int16x8_t dR1 = vreinterpretq_s16_u16(vsubl_high_u8(r1v, r0v));
@@ -5036,7 +5349,7 @@ static __attribute__((noinline)) void hdf_still_tile_delta_ycc(
                                   vqrdmulhq_s16(dB0, c29));
         int16x8_t dy1 = vaddq_s16(vaddq_s16(vqrdmulhq_s16(dR1, c77), vqrdmulhq_s16(dG1, c150)),
                                   vqrdmulhq_s16(dB1, c29));
-        hdf_st1_u8(y_row + i, vcombine_u8(
+        live_st1_u8_inc(&y_row, vcombine_u8(
             vqmovun_s16(vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(dy0), vget_low_u8(vy)))),
             vqmovun_s16(vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(dy1), vget_high_u8(vy))))));
 
@@ -5048,12 +5361,12 @@ static __attribute__((noinline)) void hdf_still_tile_delta_ycc(
         int16x8_t dcr = vsubq_s16(vsubq_s16(vrshrq_n_s16(pR, 2), vqrdmulhq_s16(pG, c107)),
                                   vqrdmulhq_s16(pB, c21));
 
-        uint32_t pi = i >> 1;
+        uint32_t pi = (tn >> 1) - (n << 3);
         if (chroma_mode == HDF_CHROMA_420_EVEN) {
             hdf_st1_s16(dcb_stash + pi, dcb);
             hdf_st1_s16(dcr_stash + pi, dcr);
         } else {
-            uint8x8x2_t vc = vld2_u8(c_row + i);
+            uint8x8x2_t vc = vld2_u8(c_row);
             if (chroma_mode == HDF_CHROMA_420_ODD) {
                 dcb = vrhaddq_s16(hdf_ld1_s16(dcb_stash + pi), dcb);
                 dcr = vrhaddq_s16(hdf_ld1_s16(dcr_stash + pi), dcr);
@@ -5061,18 +5374,30 @@ static __attribute__((noinline)) void hdf_still_tile_delta_ycc(
             uint8x8x2_t co;
             co.val[0] = vqmovun_s16(vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(dcb), vc.val[0])));
             co.val[1] = vqmovun_s16(vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(dcr), vc.val[1])));
-            vst2_u8(c_row + i, co);
+            vst2_u8(c_row, co);
+            c_row += 16;
         }
     }
 }
+
+static __attribute__((noinline)) void hdf_still_tile_delta_ycc(
+    uint8_t *y_row, uint8_t *c_row,
+    const uint8_t *rgb_in, const uint8_t *rgb_out,
+    int16_t *dcb_stash, int16_t *dcr_stash,
+    uint32_t tn, uint32_t chroma_mode)
+{
+    still_delta_ycc(y_row, c_row, rgb_in, rgb_out, dcb_stash, dcr_stash, tn, chroma_mode);
+}
+
 #endif /* HDF_NEON */
 
-void hdf_still_composite_row_fast(uint8_t *y_row, uint8_t *c_row,
+void hdf_still_composite_row_planned(uint8_t *y_row, uint8_t *c_row,
                                   const uint16_t *vr_q15, const uint16_t *vg_q15, const uint16_t *vb_q15,
                                   const uint16_t *gx_arr, const uint8_t *fx_arr,
                                   int16_t *dcb_stash, int16_t *dcr_stash,
                                   uint8_t *tile_scratch, uint32_t width,
-                                  uint32_t level, uint32_t monochrome, uint32_t chroma_mode) {
+                                  uint32_t level, uint32_t monochrome, uint32_t chroma_mode,
+                                  const hdf_still_window *plan) {
     uint32_t x = 0U;
     uint32_t lvl_idx = (level >= 1U && level <= 3U) ? (level - 1U) : 0U;
 
@@ -5085,11 +5410,12 @@ void hdf_still_composite_row_fast(uint8_t *y_row, uint8_t *c_row,
         uint32_t rem = (width - x) & ~15U;
         uint32_t tn = rem > HDF_STILL_TILE_PX ? HDF_STILL_TILE_PX : rem;
 
-        uint32_t s_nz = hdf_still_tile_hlerp_q15(vr_q15, vg_q15, vb_q15,
-                                                 gx_arr + x, fx_arr + x,
-                                                 s_tile, tn, monochrome);
-        if (!s_nz && (monochrome || chroma_mode != HDF_CHROMA_420_ODD) &&
-            hdf_still_tile_is_black(y_row + x, c_row + x, tn, monochrome)) {
+        hdf_still_tile_hlerp_q15(vr_q15, vg_q15, vb_q15,
+                                  gx_arr + x, fx_arr + x, s_tile, tn, monochrome,
+                                  plan ? plan + x / 128U : NULL);
+        if (__builtin_expect(y_row[x] <= 2U, 0) &&
+            (monochrome || chroma_mode != HDF_CHROMA_420_ODD) &&
+            hdf_still_tile_is_black(s_tile, y_row + x, c_row + x, tn, monochrome)) {
             if (!monochrome && chroma_mode == HDF_CHROMA_420_EVEN) {
                 int16x8_t vz = vdupq_n_s16(0);
                 uint32_t pi = x >> 1;
@@ -5105,6 +5431,9 @@ void hdf_still_composite_row_fast(uint8_t *y_row, uint8_t *c_row,
 
         if (monochrome) {
             hdf_still_tile_comp_flat(y_row + x, s_tile, y_row + x, tn, level);
+        } else if (chroma_mode == HDF_CHROMA_422_DIRECT) {
+            hdf_still_tile_ycc2rgb(y_row + x, c_row + x, rgb_in, tn);
+            hdf_still_tile_comp_delta_nv16(y_row + x, c_row + x, rgb_in, s_tile, tn, level);
         } else {
             hdf_still_tile_ycc2rgb(y_row + x, c_row + x, rgb_in, tn);
             hdf_still_tile_comp_flat(rgb_in, s_tile, rgb_out, 3U * tn, level);
@@ -5116,6 +5445,7 @@ void hdf_still_composite_row_fast(uint8_t *y_row, uint8_t *c_row,
     }
 #else
     (void)tile_scratch;
+    (void)plan;
 #endif
 
     if (monochrome) {
@@ -5194,4 +5524,16 @@ void hdf_still_composite_row_fast(uint8_t *y_row, uint8_t *c_row,
             c_row[x + 1U] = clamp_u8((int)c_row[x + 1U] + (int)cr_d);
         }
     }
+}
+
+void hdf_still_composite_row_fast(uint8_t *y_row, uint8_t *c_row,
+                                  const uint16_t *vr_q15, const uint16_t *vg_q15, const uint16_t *vb_q15,
+                                  const uint16_t *gx_arr, const uint8_t *fx_arr,
+                                  int16_t *dcb_stash, int16_t *dcr_stash,
+                                  uint8_t *tile_scratch, uint32_t width,
+                                  uint32_t level, uint32_t monochrome, uint32_t chroma_mode)
+{
+    hdf_still_composite_row_planned(y_row, c_row, vr_q15, vg_q15, vb_q15, gx_arr, fx_arr,
+                                    dcb_stash, dcr_stash, tile_scratch, width, level,
+                                    monochrome, chroma_mode, NULL);
 }

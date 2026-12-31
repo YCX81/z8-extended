@@ -36,6 +36,12 @@
 
 #define SMP_SEM_ALREADY_SIGNALED (-43)
 
+#if defined(__aarch64__) && defined(__ELF__) && !defined(V71R7_HOST_TEST)
+#define SMP_NFSP_PIPE_TEXT __attribute__((section(".nfsp_pipe"),noinline))
+#else
+#define SMP_NFSP_PIPE_TEXT
+#endif
+
 typedef struct {
     uint32_t  attributes;
     uint32_t  reserved;
@@ -141,6 +147,7 @@ static void smp_helper_run_job(V71r7SmpHelper *w, V71r7SmpJob *job, uint64_t exp
         return;
     }
     uint64_t owner = job->owner;
+    int background = (owner == 0u);
     unsigned hb_base = (owner == FX_Z8_LUT_HELPER_JPEG)
                            ? FX_Z8_HB_JPEG_HELPER1
                            : FX_Z8_HB_REAR_HELPER1;
@@ -149,7 +156,9 @@ static void smp_helper_run_job(V71r7SmpHelper *w, V71r7SmpJob *job, uint64_t exp
                          ? FX_Z8_STAGE_JPEG_GRADE
                          : FX_Z8_STAGE_REAR_GRADE;
 
-    v71r7_heartbeat_enter(hb_slot, stage, (uint32_t)expected_gen, w->core);
+    if (!background) {
+        v71r7_heartbeat_enter(hb_slot, stage, (uint32_t)expected_gen, w->core);
+    }
     for (;;) {
         if (__atomic_load_n(&job->cancelled, __ATOMIC_ACQUIRE) != 0u ||
             __atomic_load_n(&job->generation, __ATOMIC_ACQUIRE) != expected_gen) {
@@ -170,9 +179,18 @@ static void smp_helper_run_job(V71r7SmpHelper *w, V71r7SmpJob *job, uint64_t exp
         }
         job->fn(job->ctx, r0, r1, w->slot);
         __atomic_fetch_add(&pool->helper_stripes[w->slot - 1u], 1u, __ATOMIC_RELAXED);
-        v71r7_heartbeat_progress(hb_slot);
+        if (!background) {
+            v71r7_heartbeat_progress(hb_slot);
+        }
     }
-    v71r7_heartbeat_idle(hb_slot);
+#if !defined(V71R7_HOST_TEST)
+    /* A stripe callback may issue cache maintenance (e.g. fused LUT+grain
+     * Y dc cvac). Complete it on this core before publishing PARKED. */
+    __asm__ volatile("dsb sy" ::: "memory");
+#endif
+    if (!background) {
+        v71r7_heartbeat_idle(hb_slot);
+    }
 }
 
 #ifdef V71R7_HOST_TEST
@@ -340,8 +358,12 @@ int v71r7_smp_ensure_started(void)
         if (sem < 1) {
             continue;
         }
+        /* helpers[1] (CPU0) also executes the photo auxiliary-plane ARM
+         * pipeline as a background callback; give it the photo-worker stack
+         * budget. helpers[0] (CPU1) keeps the compact LUT stripe stack. */
+        uint32_t stack_bytes = (w->core == 1u) ? 32768u : V71R7_SMP_STACK_BYTES;
         void *stack_raw = SMP_FN(Z8_ADDR_HEAP_ALLOC, void *(*)(uint32_t, uint32_t))(
-            V71R7_SMP_STACK_BYTES + 16u, 0u);
+            stack_bytes + 16u, 0u);
         if (!stack_raw) {
             (void)SMP_FN(Z8_ADDR_SEM_DELETE, int32_t (*)(int32_t))(sem);
             continue;
@@ -360,7 +382,7 @@ int v71r7_smp_ensure_started(void)
             .entry       = (uintptr_t)smp_el1_worker_task,
             .priority    = (w->core == 1u) ? 31u : V71R7_SMP_PRIORITY,
             .reserved2   = 0u,
-            .stack_bytes = V71R7_SMP_STACK_BYTES,
+            .stack_bytes = stack_bytes,
             .stack       = stack_aligned,
             .processor   = w->core,
             .affinity    = 1u << (w->core - 1u)
@@ -462,7 +484,8 @@ static V71r7SmpJob *smp_pick_free_job_slot(V71r7SmpPool *pool, uint64_t gen)
         int pinned = 0;
         for (unsigned i = 0u; i < V71R7_SMP_HELPER_COUNT; ++i) {
             uint32_t ph = __atomic_load_n(&pool->helpers[i].phase, __ATOMIC_ACQUIRE) & V71R7_SMP_PHASE_MASK;
-            if (ph == V71R7_SMP_PHASE_QUARANTINED && pool->helpers[i].job == cand) {
+            if ((ph == V71R7_SMP_PHASE_QUEUED || ph == V71R7_SMP_PHASE_ACTIVE ||
+                 ph == V71R7_SMP_PHASE_QUARANTINED) && pool->helpers[i].job == cand) {
                 pinned = 1;
                 break;
             }
@@ -696,7 +719,7 @@ static int smp_run_stripes_internal(uint64_t helper_owner, uint32_t total_rows, 
 
     if (dispatched_mask != 0u) {
         uint64_t t_join_start = smp_now_us();
-        uint64_t timeout_us = (override_ms ? override_ms : (is_jpeg ? 50u : 200u)) * UINT64_C(1000);
+        uint64_t timeout_us = (override_ms ? override_ms : (is_jpeg ? 150u : 200u)) * UINT64_C(1000);
         while (dispatched_mask != 0u) {
             uint64_t now = smp_now_us();
             int expired = (now >= t_join_start && (now - t_join_start) >= timeout_us);
@@ -799,6 +822,135 @@ int v71r7_smp_run_stripes_copy(uint64_t helper_owner, uint32_t total_rows, uint3
 {
     return smp_run_stripes_internal(helper_owner, total_rows, stripe_rows, fn, ctx_src,
                                     ctx_bytes, caller_hb_slot);
+}
+
+SMP_NFSP_PIPE_TEXT uint64_t v71r7_smp_helper_bg_submit(V71r7SmpStripeFn fn, const void *ctx, size_t ctx_bytes)
+{
+    if (!fn || (!ctx && ctx_bytes) || ctx_bytes > V71R7_SMP_INLINE_CTX_BYTES) {
+        return 0u;
+    }
+    V71r7SmpPool *pool = v71r7_lut_core_smp_pool_peek();
+    if (!pool || __atomic_load_n(&pool->initialized, __ATOMIC_ACQUIRE) != 2u ||
+        __atomic_load_n(&pool->stopped, __ATOMIC_ACQUIRE) != 0u ||
+        v71r7_smp_is_pool_suspended()) {
+        return 0u;
+    }
+    /* helpers[1] is the CPU0 prio-31 helper. Keep the CPU1 prio-30 helper
+     * available for 45MP LUT SMP stripes while this callback runs. */
+    V71r7SmpHelper *w = &pool->helpers[1];
+    uint32_t st = __atomic_load_n(&w->phase, __ATOMIC_ACQUIRE);
+    if ((st & V71R7_SMP_PHASE_MASK) != V71R7_SMP_PHASE_PARKED) {
+        return 0u;
+    }
+    uint64_t gen = __atomic_fetch_add(&pool->generation, 1u, __ATOMIC_RELAXED) + 1u;
+    V71r7SmpJob *job = smp_pick_free_job_slot(pool, gen);
+    if (!job) {
+        return 0u;
+    }
+    __atomic_store_n(&job->next_row, 0u, __ATOMIC_RELAXED);
+    job->total_rows = 1u;
+    job->stripe_rows = 1u;
+    __atomic_store_n(&job->cancelled, 0u, __ATOMIC_RELAXED);
+    job->owner = 0u;
+    job->fn = fn;
+    if (ctx_bytes) {
+        memcpy(job->ctx_storage, ctx, ctx_bytes);
+        job->ctx = job->ctx_storage;
+    } else {
+        job->ctx = (void *)(uintptr_t)ctx;
+    }
+    __atomic_store_n(&job->generation, gen, __ATOMIC_RELEASE);
+    w->job = job;
+    w->job_gen = gen;
+    uint32_t queued = ((st & ~V71R7_SMP_PHASE_MASK) + V71R7_SMP_NEXT_GEN) |
+                      V71R7_SMP_PHASE_QUEUED;
+    if (!__atomic_compare_exchange_n(&w->phase, &st, queued, 0,
+                                     __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
+        return 0u;
+    }
+    if (!smp_wake_helper(w)) {
+        (void)smp_revoke_queued(w, queued);
+        return 0u;
+    }
+    return gen;
+}
+
+SMP_NFSP_PIPE_TEXT int v71r7_smp_helper_bg_wait(uint64_t token, uint32_t timeout_ms)
+{
+    if (!token) {
+        return 0;
+    }
+    V71r7SmpPool *pool = v71r7_lut_core_smp_pool_peek();
+    if (!pool || __atomic_load_n(&pool->initialized, __ATOMIC_ACQUIRE) != 2u) {
+        return 0;
+    }
+    V71r7SmpHelper *w = &pool->helpers[1];
+    uint64_t t0 = smp_now_us();
+    for (;;) {
+        if (__atomic_load_n(&w->job_gen, __ATOMIC_ACQUIRE) != token) {
+            return 1;
+        }
+        uint32_t ph = __atomic_load_n(&w->phase, __ATOMIC_ACQUIRE) & V71R7_SMP_PHASE_MASK;
+        if (ph == V71R7_SMP_PHASE_PARKED) {
+            V71r7SmpJob *job = w->job;
+            return (job && __atomic_load_n(&job->next_row, __ATOMIC_ACQUIRE) >= job->total_rows)
+                       ? 1 : 2;
+        }
+        if (ph == V71R7_SMP_PHASE_QUAR_DRAINED || ph == V71R7_SMP_PHASE_DEAD) {
+            return 2;
+        }
+        if (timeout_ms) {
+            uint64_t now = smp_now_us();
+            if (now >= t0 && (now - t0) >= (uint64_t)timeout_ms * UINT64_C(1000)) {
+                return 0;
+            }
+        }
+        if (v71r7_smp_is_pool_suspended()) {
+            return 0;
+        }
+        smp_delay_ms(0u);
+    }
+}
+
+SMP_NFSP_PIPE_TEXT void v71r7_smp_helper_bg_cancel(uint64_t token)
+{
+    if (!token) {
+        return;
+    }
+    V71r7SmpPool *pool = v71r7_lut_core_smp_pool_peek();
+    if (!pool || __atomic_load_n(&pool->initialized, __ATOMIC_ACQUIRE) != 2u) {
+        return;
+    }
+    V71r7SmpHelper *w = &pool->helpers[1];
+    if (__atomic_load_n(&w->job_gen, __ATOMIC_ACQUIRE) == token && w->job) {
+        __atomic_store_n(&w->job->cancelled, 1u, __ATOMIC_RELEASE);
+    }
+}
+
+SMP_NFSP_PIPE_TEXT void v71r7_smp_helper_bg_quarantine(uint64_t token)
+{
+    if (!token) {
+        return;
+    }
+    V71r7SmpPool *pool = v71r7_lut_core_smp_pool_peek();
+    if (!pool || __atomic_load_n(&pool->initialized, __ATOMIC_ACQUIRE) != 2u) {
+        return;
+    }
+    V71r7SmpHelper *w = &pool->helpers[1];
+    if (__atomic_load_n(&w->job_gen, __ATOMIC_ACQUIRE) != token || !w->job) {
+        return;
+    }
+    __atomic_store_n(&w->job->cancelled, 1u, __ATOMIC_RELEASE);
+    uint32_t st = __atomic_load_n(&w->phase, __ATOMIC_ACQUIRE);
+    if ((st & V71R7_SMP_PHASE_MASK) == V71R7_SMP_PHASE_ACTIVE) {
+        uint32_t quar = (st & ~V71R7_SMP_PHASE_MASK) | V71R7_SMP_PHASE_QUARANTINED;
+        if (__atomic_compare_exchange_n(&w->phase, &st, quar, 0,
+                                         __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            __atomic_fetch_add(&pool->quarantine_cnt, 1u, __ATOMIC_RELAXED);
+            v71r7_flight_record(FX_Z8_FLIGHT_SMP_QUARANTINE, (uint16_t)smp_current_core(),
+                                2u, w->core, (uint32_t)token);
+        }
+    }
 }
 
 void v71r7_smp_stop(void)

@@ -71,7 +71,8 @@ enum {
     JOB_PREPARE = 4u,
     JOB_SAVE = 5u,
     JOB_OUTPUT = 6u,
-    JOB_CLEAN_ERROR = 7u
+    JOB_CLEAN_ERROR = 7u,
+    JOB_WARM_EXACT = 8u
 };
 
 enum {
@@ -931,6 +932,39 @@ static void restore_from_journal(PhotoMenuCtx *ctx) {
     publish_status(ctx, PHOTO_QUEUED, FX_OK, 0u, 0u);
 }
 
+#if defined(__aarch64__) && defined(__ELF__) && !defined(V71R7_HOST_TEST)
+__attribute__((section(".face_ux.text.lut_warm"),noinline))
+#endif
+static void lut_warm_exact_step(PhotoMenuCtx *ctx) {
+    PhotoWorkerState *w = &ctx->worker;
+    if (!work_current(ctx)) {
+        deactivate_lut_core(ctx);
+        w->job = JOB_NONE;
+        return;
+    }
+    int ready = 0;
+    for (unsigned i = 0u; i < 4u; ++i) {
+        if (v71r7_lut_exact_step()) {
+            ready = 1;
+            break;
+        }
+    }
+    if (!ready && ++w->rear_wait < 1500u) {
+        return;
+    }
+    v71r7_layer0_notify_lut_changed(w->lut_generation, 1u);
+    (void)v71r7_layer0_rebuild_preview_cache(w->lut_generation);
+    uint32_t closed = w->ticket & ~1u;
+    if (work_current(ctx) &&
+        __atomic_compare_exchange_n(&v71r7_anchor()->output_permit, &closed, w->ticket, 0,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        publish_status(ctx, PHOTO_READY, FX_OK, 0u, 0u);
+        w->rear_presented = 0u;
+        w->save_result = FX_OK;
+        w->job = w->restore ? JOB_OUTPUT : JOB_SAVE;
+    }
+}
+
 static int step_job(PhotoMenuCtx *ctx) {
     PhotoWorkerState *w = &ctx->worker;
     PhotoFileIO io = make_file_io(ctx);
@@ -1086,20 +1120,15 @@ static int step_job(PhotoMenuCtx *ctx) {
         __atomic_store_n(&a->active_generation, next_gen, __ATOMIC_RELEASE);
         __atomic_fetch_or(&a->flags, V71R7_ANCHOR_FLAG_LUT_ACTIVE, __ATOMIC_ACQ_REL);
         w->lut_generation = next_gen;
-        v71r7_layer0_notify_lut_changed(next_gen, 1);
-
-        uint32_t closed = w->ticket & ~1u;
-        if (work_current(ctx) &&
-            __atomic_compare_exchange_n(&a->output_permit, &closed, w->ticket, 0,
-                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-            publish_status(ctx, PHOTO_READY, FX_OK, 0u, 0u);
-            w->rear_presented = 0u;
-            w->save_result = FX_OK;
-            w->job = w->restore ? JOB_OUTPUT : JOB_SAVE;
-            return 1;
-        }
+        w->rear_wait = 0u;
+        w->job = JOB_WARM_EXACT;
+        publish_status(ctx, PHOTO_PREPARING, FX_OK, 0u, 0u);
         break;
     }
+
+    case JOB_WARM_EXACT:
+        lut_warm_exact_step(ctx);
+        break;
 
     case JOB_SAVE:
         rc = photo_journal_save(&io, w->drive, w->name);
@@ -1117,7 +1146,7 @@ static int step_job(PhotoMenuCtx *ctx) {
 
     case JOB_OUTPUT: {
         uint32_t active_gen = 0u;
-        if (!v71r7_lut_is_active(&active_gen, NULL)) {
+        if (!v71r7_lut_is_active(&active_gen)) {
             fail_job(ctx, FX_STATE);
             break;
         }
@@ -1601,10 +1630,8 @@ int v71r7_lut_ipc_service_call(uint32_t op, const void *req, uint32_t req_bytes,
         st.active_drive = (uint8_t)((drv == 'B') ? 'B' : 'A');
 
         uint32_t gen = 0u;
-        int is_1d = 0;
-        int active = v71r7_lut_is_active(&gen, &is_1d);
+        int active = v71r7_lut_is_active(&gen);
         st.lut_active         = active ? 1u : 0u;
-        st.is_1d_separable    = is_1d ? 1u : 0u;
         st.generation         = gen;
         st.neon_allowed       = v71r7_neon_sentinel_is_allowed() ? 1u : 0u;
         st.smp_helpers_online = (uint8_t)v71r7_smp_online_helpers();
@@ -1685,7 +1712,7 @@ int v71r7_lut_ipc_service_call(uint32_t op, const void *req, uint32_t req_bytes,
                 v71r7_layer0_notify_lut_changed(gen, 0);
             } else {
                 uint32_t cur_gen = 0u;
-                if (v71r7_lut_is_active(&cur_gen, NULL)) {
+                if (v71r7_lut_is_active(&cur_gen)) {
                     v71r7_layer0_notify_lut_changed(cur_gen, 1);
                 }
             }

@@ -105,6 +105,27 @@ int z8_hdf_apply_styled(const z8_hdf_job *job, uint32_t style,
                         const z8_hdf_optics *optics,
                         void *workspace, size_t workspace_bytes);
 
+/* Opt-in for large private NV16 still images. If a helper is quarantined
+ * (Z8_HDF_HUNG_SMP), the owner must retain image and workspace until drain. */
+int z8_hdf_apply_styled_ex(const z8_hdf_job *job, uint32_t style,
+                           const z8_hdf_optics *optics,
+                           void *workspace, size_t workspace_bytes, int still_smp);
+
+/* Single-plane prepared still HDF path: prepare computes the whole-image
+ * sampling grid/pyramid without touching pixels; composite_rows then applies
+ * Stage 3 to arbitrary row bands using the same prepared grid. */
+typedef void (*z8_hdf_row_clean_fn)(void *ctx, uint8_t *y, uint32_t y_bytes,
+                                    uint8_t *c, uint32_t c_bytes);
+
+int z8_hdf_prepare_styled_ex(const z8_hdf_job *job, uint32_t style,
+                             const z8_hdf_optics *optics,
+                             void *workspace, size_t workspace_bytes, int still_smp);
+
+int z8_hdf_composite_rows(const z8_hdf_job *job, void *workspace, size_t workspace_bytes,
+                          uint32_t row_begin, uint32_t row_end,
+                          int still_smp, int dirty,
+                          z8_hdf_row_clean_fn clean_fn, void *clean_ctx);
+
 /* Live-specialized fast optical HDF for 1024x680 / 1024x682 NV12 frames
  * (LIVE_256_YC: 256x171/170 sigma-matched Q13 pyramid + Y + half-res Chroma).
  * OFF returns Z8_HDF_DISABLED without touching planes or workspace.

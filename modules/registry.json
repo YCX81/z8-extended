@@ -37,7 +37,7 @@
       { "name": "reserve_slot_d", "lo": "0x40B63000", "hi": "0x40B64000" },
       { "name": "feature_zone_trial", "lo": "0x412C2000", "hi": "0x412D0000", "purpose": "Second start address for tests of automatic placement" },
       { "name": "feature_tail_reserved", "lo": "0x412D0000", "hi": "0x41360000", "purpose": "Not available to modules" },
-      { "name": "feature_zone", "lo": "0x41360000", "hi": "0x41600000", "purpose": "Code and state of modules with a module.json, placed by the linker" }
+      { "name": "feature_zone", "lo": "0x41360000", "hi": "0x41600000", "purpose": "Code and state of modules with a module.json plus shared spill code, placed by the linker" }
     ]
   },
   "modules": {

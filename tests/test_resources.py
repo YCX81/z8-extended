@@ -34,7 +34,7 @@ TYPE_HEADERS = (
     'z8_ai_res_guard.h', 'z8_cv_thresh_abi.h', 'z8_ai_hub_abi.h', 'z8_route_b_loader.h', 'z8_l2_ring_trace_abi.h',
     'z8_subject_policy_abi.h', 'z8_c2_hd.h', 'z8_async_af_telem.h', 'z8_m1_u384_arm64.h', 'z8_face_c2_zoom.h',
     'z8_people_async_coord.h', 'z8_bodynp_abi.h', 'z8_face_vault.h', 'z8_enroll_hud_card.h', 'z8_p0_ux_bridge.h',
-    'z8_hdf_async.h', 'z8_photo_perf_telem.h', 'sq_engine.h', 'bird_link.h',
+    'z8_hdf_async.h', 'sq_engine.h', 'bird_link.h',
 )
 
 
@@ -57,7 +57,7 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(audit_resources(), [])
 
     def test_every_selection_has_disjoint_areas(self):
-        for kwargs in ({}, {'profile': 'core-no-lut'}, {'disable': ['bird-af']}, {'enable': ['usb-diag']},
+        for kwargs in ({}, {'profile': 'core-no-lut'}, {'disable': ['bird-af']}, {'enable': ['usb-diag']}, {'enable': ['card-wav']},
                        {'with_nfp': True, 'with_spaf': True}):
             self.assertEqual(audit_areas(areas_for_plan(build_plan(**kwargs))), [])
 

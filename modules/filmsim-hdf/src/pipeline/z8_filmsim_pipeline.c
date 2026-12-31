@@ -6,6 +6,14 @@
 #include "z8_filmsim_pipeline.h"
 #include "z8_filmsim_stages.h"
 
+#if !defined(FILMSIM_HOST_TEST) && !defined(V71R7_HOST_TEST) && \
+    __has_include("v71r7_lut_abi.h")
+#include "v71r7_lut_abi.h"
+#define FS_EFFECT_SPEED_GATE 1
+#else
+#define FS_EFFECT_SPEED_GATE 0
+#endif
+
 static void fs_zero(void *dst, size_t n)
 {
     uint8_t *p = (uint8_t *)dst;
@@ -153,6 +161,11 @@ void z8_filmsim_cfg_normalize(Z8FilmSimConfig *cfg)
 
 int z8_filmsim_cfg_needs_hdf(const Z8FilmSimConfig *cfg)
 {
+#if FS_EFFECT_SPEED_GATE
+    if (!v71r7_lut_cont_speed_allowed()) {
+        return 0;
+    }
+#endif
     return cfg && cfg->hdf_level >= Z8_HDF_WEAK && cfg->hdf_level <= Z8_HDF_STRONG;
 }
 
@@ -161,6 +174,11 @@ int z8_filmsim_cfg_needs_grain(const Z8FilmSimConfig *cfg)
     if (!cfg) {
         return 0;
     }
+#if FS_EFFECT_SPEED_GATE
+    if (!v71r7_lut_cont_speed_allowed()) {
+        return 0;
+    }
+#endif
     /* Legacy style=3 (FUJI_ZF) maps cleanly to Nikon Zf grain; style=2 (FUJI) maps to OFF. */
     if ((cfg->film_style == Z8_STYLE_NIKON_ZF ||
          cfg->film_style == Z8_STYLE_FUJI_ZF) &&
@@ -218,6 +236,12 @@ static void i420_deinterleave_uv(const uint8_t *cbcr, uint32_t c_stride,
 
 int z8_filmsim_apply_group(const z8_filmsim_job *job,
                            void *workspace, size_t workspace_bytes)
+{
+    return z8_filmsim_apply_group_ex(job, workspace, workspace_bytes, 0);
+}
+
+int z8_filmsim_apply_group_ex(const z8_filmsim_job *job, void *workspace,
+                              size_t workspace_bytes, int still_smp)
 {
     if (job && job->stages_applied_out) {
         *job->stages_applied_out = 0U;
@@ -367,13 +391,10 @@ int z8_filmsim_apply_group(const z8_filmsim_job *job,
             i420_interleaved = 1;
         }
 
-        int rc = z8_fs_stage_hdf_run(Z8_HDF_SPEC_PACK(job->cfg.hdf_level, job->cfg.hdf_style),
-                                     job->shot_id,
-                                     job->count,
-                                     job->analysis_index,
-                                     spl,
-                                     workspace, workspace_bytes,
-                                     job->cancelled, job->cancel_ctx);
+        int rc = z8_fs_stage_hdf_run_ex(Z8_HDF_SPEC_PACK(job->cfg.hdf_level, job->cfg.hdf_style),
+                                        job->shot_id, job->count, job->analysis_index,
+                                        spl, workspace, workspace_bytes,
+                                        job->cancelled, job->cancel_ctx, still_smp);
         if (rc == Z8_FS_INT_OK) {
             dirty = 1;
             stages |= Z8_FS_STAGE_HDF;
@@ -413,15 +434,11 @@ int z8_filmsim_apply_group(const z8_filmsim_job *job,
 
     /* --- Stage 2: Nikon Zf 18-level Silver-Halide Grain (z8_zf_grain) --- */
     if (run_grain) {
-        int rc = z8_fs_stage_grain_run(job->cfg.zf_intensity,
-                                       job->cfg.zf_size,
-                                       job->cfg.zf_blur_mode,
-                                       job->assets.zf_maps,
-                                       job->shot_id,
-                                       job->count,
-                                       spl,
-                                       workspace, workspace_bytes,
-                                       job->cancelled, job->cancel_ctx);
+        int rc = z8_fs_stage_grain_run_ex(job->cfg.zf_intensity, job->cfg.zf_size,
+                                          job->cfg.zf_blur_mode, job->assets.zf_maps,
+                                          job->shot_id, job->count, spl, workspace,
+                                          workspace_bytes, job->cancelled, job->cancel_ctx,
+                                          still_smp && want_hdf && !has_i420);
         if (rc == Z8_FS_INT_OK) {
             dirty = 1;
             stages |= Z8_FS_STAGE_GRAIN;

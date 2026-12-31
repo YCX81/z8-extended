@@ -16,6 +16,7 @@
  *       LIVE:  482,912 B (grid_r/g/b/y + r256/g256/b256 + edge masks)
  */
 #include "ricoh_hdf_xm6_v2.h"
+#include "zf_grain_xm6_ref.h"
 #include <string.h>
 
 /* ============================================================================
@@ -1472,6 +1473,7 @@ typedef union {
         uint32_t g_seed_jump[32];                      /*    128 B */
         uint32_t g_gf2_a[32];                          /*    128 B */
         uint32_t g_gf2_b[32];                          /*    128 B */
+        uint32_t g_jump_pow[XM6_ZF_PREP_CACHE_POWERS][32];
         uint8_t  g_out_row[Z8_XM6_HDF_MAX_WIDTH];      /*  8,256 B */
     } s3; /* ~144 KiB <= 192 KiB */
 } Xm6StillV2IdmWs;
@@ -1974,9 +1976,48 @@ static void g_build_xorshift_jump_matrix(uint32_t steps, uint32_t out_mat[32],
     }
 }
 
-static void still_grain_prepare_tables(Xm6StillV2IdmWs *idm,
-                                       const Z8Xm6StillSubParam *sub,
-                                       const HdfDmaCtx *dma)
+static int still_grain_cache_load(const HdfDmaCtx *dma, Xm6StillV2IdmWs *idm,
+                                  const Z8Xm6StillSubParam *sub,
+                                  uint32_t b32, int is_10bit)
+{
+    uint64_t addr = ((uint64_t)sub->reserved_30[2] << 32) |
+                    (uint64_t)sub->reserved_30[1];
+    if (sub->reserved_30[0] != XM6_ZF_PREP_CACHE_MAGIC ||
+        addr == 0ULL || (addr & 15ULL) != 0ULL) {
+        return 0;
+    }
+    Xm6GrainPrepCacheHeader *hdr =
+        (Xm6GrainPrepCacheHeader *)(void *)idm->s3.g_seed_jump;
+    hdf_dma_1d_r(dma, hdr, addr, XM6_ZF_PREP_CACHE_HEADER_BYTES);
+    if (!xm6_zf_prep_cache_hdr_matches_scalars(
+            hdr, sub->mapA_addr, sub->mapB_addr,
+            sub->map_dim, sub->map_dim, sub->map_dim,
+            sub->tile_period, sub->tile_step,
+            sub->tone_knee_lo, sub->tone_knee_hi,
+            sub->map_blend_weight, (uint32_t)(is_10bit != 0), b32)) {
+        return 0;
+    }
+    hdf_dma_1d_r(dma, idm->s3.g_jump_pow,
+                 addr + (uint64_t)XM6_ZF_PREP_CACHE_JUMP_OFFSET,
+                 (uint32_t)sizeof(idm->s3.g_jump_pow));
+    hdf_dma_1d_r(dma, idm->s3.g_idx_lut,
+                 addr + (uint64_t)XM6_ZF_PREP_CACHE_IDX_OFFSET,
+                 HDF_STILL_GRAIN_IDX_LEN);
+    hdf_dma_1d_r(dma, idm->s3.g_tone_lut,
+                 addr + (uint64_t)XM6_ZF_PREP_CACHE_TONE_OFFSET,
+                 (uint32_t)sizeof(idm->s3.g_tone_lut));
+    hdf_dma_1d_r(dma, idm->s3.grain_map,
+                 addr + (uint64_t)XM6_ZF_PREP_CACHE_MAP_OFFSET,
+                 XM6_ZF_PREP_CACHE_MAP_BYTES);
+    memcpy(idm->s3.g_seed_jump, idm->s3.g_jump_pow[0],
+           sizeof(idm->s3.g_seed_jump));
+    return 1;
+}
+
+static int still_grain_prepare_tables(Xm6StillV2IdmWs *idm,
+                                      const Z8Xm6StillSubParam *sub,
+                                      const HdfDmaCtx *dma,
+                                      uint32_t b32, int is_10bit)
 {
     uint32_t M = sub->map_dim;
     uint32_t P = sub->tile_period;
@@ -1985,6 +2026,10 @@ static void still_grain_prepare_tables(Xm6StillV2IdmWs *idm,
     uint32_t map_bytes = elems * 2U;
     int32_t w = (int32_t)sub->map_blend_weight;
     int32_t w_inv = 16 - w;
+
+    if (still_grain_cache_load(dma, idm, sub, b32, is_10bit)) {
+        return 1;
+    }
 
     if (sub->mapB_addr == 0ULL) {
         hdf_dma_1d_r(dma, idm->s3.grain_map, sub->mapA_addr, map_bytes);
@@ -2027,6 +2072,7 @@ static void still_grain_prepare_tables(Xm6StillV2IdmWs *idm,
         }
         idm->s3.g_tone_lut[yv] = (uint8_t)t;
     }
+    return 0;
 }
 
 static uint32_t still_grain_apply_row_slice(const uint8_t *src_y,
@@ -2152,6 +2198,7 @@ static int32_t run_still_general(const Z8Xm6HdfParams *in,
     uint32_t width   = (uint32_t)in->src.width;
     uint32_t height  = (uint32_t)in->src.height;
     uint32_t is_nv12 = (in->src.format == Z8_XM6_FMT_NV12) ? 1U : 0U;
+    uint32_t is_10bit = (in->src.format == Z8_XM6_FMT_HIF10_420) ? 1U : 0U;
     uint32_t mono    = in->monochrome ? 1U : 0U;
     uint32_t level   = in->level;
     uint32_t lvl_idx = (level >= 1U && level <= 3U) ? (level - 1U) : 0U;
@@ -2699,18 +2746,22 @@ static int32_t run_still_general(const Z8Xm6HdfParams *in,
             }
         } else {
             /* V71.7-r19 Single-Pass Fused Stage 3 HDF + Zf Grain (blur == 0 or blur == 3) */
-            still_grain_prepare_tables(idm, &sub, dma);
             uint32_t seed0 = (sub.prng_seed == 0U) ? UINT32_C(0x12345678) : sub.prng_seed;
             uint32_t b32   = (width + 31U) >> 5;
+            int grain_cached = still_grain_prepare_tables(idm, &sub, dma, b32, is_10bit);
             uint32_t blur  = sub.blur_kernel_size;
             int      sharp = (sub.z8_mode_flags != 0U) ? 1 : 0;
 
             if (blur == 0U) {
                 uint32_t s_row = seed0;
                 if (s3_row_start > 0U) {
-                    g_build_xorshift_jump_matrix(b32 * s3_row_start,
-                                                 idm->s3.g_seed_jump, idm->s3.g_gf2_a, idm->s3.g_gf2_b);
-                    s_row = g_gf2_mat_vec(idm->s3.g_seed_jump, seed0);
+                    if (grain_cached) {
+                        s_row = xm6_zf_seed_advance_powers(idm->s3.g_jump_pow, seed0, s3_row_start);
+                    } else {
+                        g_build_xorshift_jump_matrix(b32 * s3_row_start,
+                                                     idm->s3.g_seed_jump, idm->s3.g_gf2_a, idm->s3.g_gf2_b);
+                        s_row = g_gf2_mat_vec(idm->s3.g_seed_jump, seed0);
+                    }
                 }
                 for (uint32_t y = s3_row_start; y < s3_row_end; ++y) {
                     uint8_t *y_ptr = idm->s3.y_strip[0][0];
@@ -2797,11 +2848,15 @@ static int32_t run_still_general(const Z8Xm6HdfParams *in,
 
                     uint32_t seed_y0 = seed0;
                     if (y_in_start > 0U) {
-                        g_build_xorshift_jump_matrix(b32 * y_in_start,
-                                                     idm->s3.g_seed_jump, idm->s3.g_gf2_a, idm->s3.g_gf2_b);
-                        seed_y0 = g_gf2_mat_vec(idm->s3.g_seed_jump, seed0);
+                        if (grain_cached) {
+                            seed_y0 = xm6_zf_seed_advance_powers(idm->s3.g_jump_pow, seed0, y_in_start);
+                        } else {
+                            g_build_xorshift_jump_matrix(b32 * y_in_start,
+                                                         idm->s3.g_seed_jump, idm->s3.g_gf2_a, idm->s3.g_gf2_b);
+                            seed_y0 = g_gf2_mat_vec(idm->s3.g_seed_jump, seed0);
+                        }
                     }
-                    if (multi_col) {
+                    if (multi_col && !grain_cached) {
                         g_build_xorshift_jump_matrix(b32, idm->s3.g_seed_jump, idm->s3.g_gf2_a, idm->s3.g_gf2_b);
                     }
 

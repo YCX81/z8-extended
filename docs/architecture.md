@@ -92,11 +92,11 @@ In `C 4.71` (`04.71.p3`), **`+118.75 KiB`** of additional zero-collision ROM cap
 | `0x40BFB000..0x40C00000` | 20.0 KiB | `core` (`reserve_font_b`) | English `?` help strings (91 items) & HD crop helpers |
 | `0x412C2000..0x412D0000` | 56.0 KiB | `core` (`feature_zone_trial`) | Second place for the feature zone, for tests (`--zone-start 0x412C2000`). `bird-af` does not fit in there: such a build needs `--disable bird-af` |
 | `0x412D0000..0x41360000` | 576.0 KiB | `core` (`feature_tail_reserved`) | Kept free |
-| `0x41360000..0x41600000` | 2.625 MiB | `core` (`feature_zone`) | Modules with a `module.json`, and the code of `bird-af`; the linker places them in every build |
+| `0x41360000..0x41600000` | 2.625 MiB | `core` (`feature_zone`) | Modules with a `module.json`, `bird-af`, and shared NFSP/LUT/capture spill sections; the linker places them in every build |
 
 ## Feature Zone: Modules Without Fixed Addresses
 
-A module with a `modules/<name>/module.json` has no ROM bank and no DRAM block of its own. The linker places all enabled modules one after the other in the feature zone, code first and writable state on the pages behind it, so adding, removing or resizing one moves the others. Nothing has to be reserved in advance. `<output-dir>/zone.json` lists the addresses of a build. `hs-rate`, `burst-precapture`, `video-dual-card` and `dx-fx` work this way.
+A module with a `modules/<name>/module.json` has no ROM bank and no DRAM block of its own. The linker places all enabled modules one after the other in the feature zone, code first and writable state on the pages behind it, so adding, removing or resizing one moves the others. Nothing has to be reserved in advance. Shared sections that outgrow their fixed banks are placed in the same zone. `<output-dir>/zone.json` lists the addresses of a build. `hs-rate`, `burst-precapture`, `video-dual-card` and `dx-fx` work this way.
 
 [docs/modules.md](modules.md) explains the manifest, the rules for the code, settings, menu rows and events. Shared code does not name a module with a manifest: the build generates its tables from the manifests of the selected modules (`core/pipeline/features.py`), and `core/runtime/features/` works from them.
 

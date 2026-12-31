@@ -89,7 +89,7 @@ typedef struct V71r7SmpPool {
     uint32_t sync_yields;
     uint32_t helper_stripes[V71R7_SMP_HELPER_COUNT];
     uint64_t generation;
-    uint64_t join_timeout_ms_override; /* 0 = default (50ms JPEG / 200ms Rear) */
+    uint64_t join_timeout_ms_override; /* 0 = default (150ms JPEG / 200ms Rear) */
     V71r7SmpJob    job_ring[V71R7_SMP_JOB_SLOTS];
     V71r7SmpHelper helpers[V71R7_SMP_HELPER_COUNT];
 } V71r7SmpPool;
@@ -114,6 +114,15 @@ void v71r7_smp_get_stats(V71r7SmpStats *out);
 int  v71r7_smp_is_pool_suspended(void);
 int  v71r7_smp_quarantine_drained(void);
 void v71r7_smp_set_join_timeout_ms(uint64_t ms);
+
+/* Run one background callback on the CPU0 helper (helpers[1]) while it is
+ * parked, and join it without involving the caller's core. Used by the photo
+ * worker to keep auxiliary ARM planes off the XM6 critical path. */
+uint64_t v71r7_smp_helper_bg_submit(V71r7SmpStripeFn fn, const void *ctx, size_t ctx_bytes);
+/* 1 = callback ran, 2 = helper parked/exited without running it, 0 = timeout. */
+int      v71r7_smp_helper_bg_wait(uint64_t token, uint32_t timeout_ms);
+void     v71r7_smp_helper_bg_cancel(uint64_t token);
+void     v71r7_smp_helper_bg_quarantine(uint64_t token);
 
 /* Internal pool getters implemented in lut_runtime.c (returns &LutCoreCtx->smp) */
 V71r7SmpPool *v71r7_lut_core_smp_pool(void);

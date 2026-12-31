@@ -12,7 +12,6 @@
 #include "z8_filmsim_pipeline.h"
 #include "z8_hdf_async.h"
 #include "z8_native_filmsim_photo.h"
-#include "z8_photo_perf_telem.h"
 
 /* Production symbols under test in modules/filmsim-hdf/src/photo/photo_hooks.c */
 typedef struct {
@@ -36,7 +35,7 @@ extern uint32_t z8_np_hook_mn_inject(void *emitter, const void *meta_src,
 /* ---- Controllable mocks for photo_hooks.c wait & Auto Review tests ---- */
 static uint64_t g_hook_clock_us = 1000000ULL;
 static uint32_t g_hook_play_seq = 0u;
-static struct z8_native_filmsim_photo *g_hook_slots[2] = { 0, 0 };
+static struct z8_native_filmsim_photo *g_hook_slots[4] = { 0, 0, 0, 0 };
 static int      g_review_wait_ticks = 0;
 static int      g_review_wait_calls = 0;
 static int      g_review_begin_ret = 0;
@@ -52,7 +51,14 @@ static int      g_photo_cfg_active = 0;
 static Z8FilmSimConfig g_photo_cfg;
 static int      g_nfsp_begin_calls = 0;
 static int      g_nfsp_begin_ret = 0;
+static int      g_nfsp_retire_calls = 0;
+static int      g_nfsp_retire_ret = 0;
+static int      g_nfsp_cancel_calls = 0;
+static int      g_photo_cfg_calls_until_off = -1;
+static int      g_still_lut_active = 0;
 static int      g_s0_free_at_tick = 0;
+static int      g_s2_free_at_tick = 0;
+static int      g_s3_free_at_tick = 0;
 static int      g_hook_yield_ticks = 0;
 static Z8HdfAsyncEngine *g_mock_hda = 0;
 static uint32_t g_mock_swap_seq = 0u;
@@ -60,6 +66,11 @@ static int      g_mock_orig_review_ret = 0;
 static int      g_mock_orig_review_bumps_swap = 0;
 static int      g_mock_post_grade_calls = 0;
 static int      g_hda_on_resize_calls = 0;
+static int      g_hda_deferred_calls = 0;
+static int      g_mock_note_output_calls = 0;
+static int      g_engine_begin_calls = 0;
+static int      g_engine_requires_ready = 0;
+static int      g_s0_ready_at_tick = 0;
 static int      g_mock_post_grade_last_hdf = -1;
 static int      g_mock_post_grade_last_grain = -1;
 
@@ -70,6 +81,15 @@ static void hook_mock_yield(void *ctx)
     ++g_hook_yield_ticks;
     if (g_s0_free_at_tick > 0 && g_hook_yield_ticks >= g_s0_free_at_tick && g_hook_slots[0]) {
         __atomic_store_n(&g_hook_slots[0]->phase, Z8_NFSP_IDLE, __ATOMIC_RELEASE);
+    }
+    if (g_s2_free_at_tick > 0 && g_hook_yield_ticks >= g_s2_free_at_tick && g_hook_slots[2]) {
+        __atomic_store_n(&g_hook_slots[2]->phase, Z8_NFSP_IDLE, __ATOMIC_RELEASE);
+    }
+    if (g_s3_free_at_tick > 0 && g_hook_yield_ticks >= g_s3_free_at_tick && g_hook_slots[3]) {
+        __atomic_store_n(&g_hook_slots[3]->phase, Z8_NFSP_IDLE, __ATOMIC_RELEASE);
+    }
+    if (g_s0_ready_at_tick > 0 && g_hook_yield_ticks >= g_s0_ready_at_tick && g_hook_slots[0]) {
+        __atomic_store_n(&g_hook_slots[0]->phase, Z8_NFSP_READY, __ATOMIC_RELEASE);
     }
     if (g_review_wait_ticks > 0) {
         --g_review_wait_ticks;
@@ -105,6 +125,13 @@ void live_exposure_confirm_notify(void) {}
 uint64_t filmsim_host_jpeg_engine(uint64_t e, void *p) { (void)e; (void)p; return 1u; }
 int filmsim_runtime_photo_config(Z8FilmSimConfig *o, uint32_t *s)
 {
+    if (g_photo_cfg_calls_until_off == 0) {
+        g_photo_cfg_active = 0;
+        return 0;
+    }
+    if (g_photo_cfg_calls_until_off > 0) {
+        --g_photo_cfg_calls_until_off;
+    }
     if (!g_photo_cfg_active) {
         return 0;
     }
@@ -113,7 +140,7 @@ int filmsim_runtime_photo_config(Z8FilmSimConfig *o, uint32_t *s)
     return 1;
 }
 struct z8_native_filmsim_photo *filmsim_runtime_photo_slot(unsigned idx)
-{ return idx < 2u ? g_hook_slots[idx] : 0; }
+{ return idx < 4u ? g_hook_slots[idx] : 0; }
 uint64_t filmsim_runtime_time_us(void) { return g_hook_clock_us; }
 uint32_t filmsim_play_sequence(void) { return g_hook_play_seq; }
 int z8_filmsim_cfg_needs_hdf(const Z8FilmSimConfig *c) { return c && c->hdf_level > 0u; }
@@ -124,7 +151,11 @@ int z8_nfsp_begin(struct z8_native_filmsim_photo *p, uint64_t ctx, const Z8FilmS
     ++g_nfsp_begin_calls;
     return g_nfsp_begin_ret;
 }
-void z8_nfsp_cancel(struct z8_native_filmsim_photo *p) { (void)p; }
+void z8_nfsp_cancel(struct z8_native_filmsim_photo *p)
+{
+    (void)p;
+    ++g_nfsp_cancel_calls;
+}
 int z8_nfsp_poll_generation(struct z8_native_filmsim_photo *p, uint64_t g)
 { (void)p; (void)g; return g_poll_ticks_until_ready <= 0; }
 int z8_nfsp_yield_pending_hdf(struct z8_native_filmsim_photo *p, uint64_t g, uint32_t pl, int bl)
@@ -148,8 +179,25 @@ void z8_nfsp_wait_return(struct z8_native_filmsim_photo *p, uint64_t o, uint32_t
 void z8_nfsp_thumbnail_return(struct z8_native_filmsim_photo *p, uint64_t o, uint64_t r)
 { (void)p; (void)o; (void)r; }
 int z8_nfsp_engine_begin_ex(struct z8_native_filmsim_photo *p, uint64_t o, const void *pa, void *lo, void *de, uint32_t sl)
-{ (void)p; (void)o; (void)pa; (void)lo; (void)de; (void)sl; return 0; }
+{
+    (void)o; (void)pa; (void)lo; (void)de; (void)sl;
+    ++g_engine_begin_calls;
+    if (g_engine_requires_ready) {
+        return p && p->phase == Z8_NFSP_READY;
+    }
+    return 0;
+}
 void z8_nfsp_engine_end(struct z8_native_filmsim_photo *p, uint64_t r) { (void)p; (void)r; }
+int z8_nfsp_retire_encoded(struct z8_native_filmsim_photo *p, uint32_t next_seq)
+{
+    (void)next_seq;
+    ++g_nfsp_retire_calls;
+    if (g_nfsp_retire_ret && p) {
+        __atomic_store_n(&p->phase, Z8_NFSP_IDLE, __ATOMIC_RELEASE);
+    }
+    return g_nfsp_retire_ret;
+}
+int filmsim_runtime_still_lut_active(void) { return g_still_lut_active; }
 int z8_nfsp_review_should_wait(struct z8_native_filmsim_photo *p, uint64_t o)
 {
     (void)o;
@@ -176,6 +224,9 @@ void z8_hdf_async_release_if_dormant(Z8HdfAsyncEngine *e) { (void)e; }
 void z8_hdf_async_on_resize(Z8HdfAsyncEngine *e, uint64_t c, const Z8FilmSimConfig *cfg,
                             uint32_t s, int l, int h, int g)
 { (void)e; (void)c; (void)cfg; (void)s; (void)l; (void)h; (void)g; ++g_hda_on_resize_calls; }
+void z8_hdf_async_on_resize_deferred(Z8HdfAsyncEngine *e, uint64_t c, const Z8FilmSimConfig *cfg,
+                                     uint32_t s, int l, int h, int g)
+{ (void)e; (void)c; (void)cfg; (void)s; (void)l; (void)h; (void)g; ++g_hda_deferred_calls; }
 int z8_hdf_async_on_thumbnail(Z8HdfAsyncEngine *e, uint64_t c) { (void)e; (void)c; return 0; }
 void z8_hdf_async_on_cleanup(Z8HdfAsyncEngine *e, uint64_t o) { (void)e; (void)o; }
 void z8_hdf_async_on_wait(Z8HdfAsyncEngine *e, uint64_t o, uint32_t ev, uint64_t r)
@@ -191,6 +242,9 @@ int z8_hdf_async_review_begin(Z8HdfAsyncEngine *e, uint64_t o, const void *op, v
 void z8_hdf_async_review_end(Z8HdfAsyncEngine *e, uint32_t ji) { (void)e; (void)ji; }
 uint32_t z8_hdf_async_review_swap_seq(const Z8HdfAsyncEngine *e) { (void)e; return g_mock_swap_seq; }
 void z8_hdf_async_review_note_scaler_swap(Z8HdfAsyncEngine *e) { (void)e; ++g_mock_swap_seq; }
+void z8_hdf_async_review_note_output(Z8HdfAsyncEngine *e, uint64_t c,
+                                     const Z8FilmSimConfig *cfg, int h, int g)
+{ (void)e; (void)c; (void)cfg; (void)h; (void)g; ++g_mock_note_output_calls; }
 int z8_hdf_async_review_post_grade(Z8HdfAsyncEngine *e, uint64_t c, const Z8FilmSimConfig *cfg,
                                    int h, int g)
 {
@@ -558,12 +612,12 @@ static void test_review_scaler_bounded_wait_and_burst_deadline(void)
     assert(g_review_wait_ticks == 0 && g_review_wait_calls >= 6);
     assert(g_review_scaler_swapped == 1 && g_review_end_calls == 1);
 
-    /* 2. Auto Review wait caps cleanly at 800 ms and passes through stock without deadlock */
+    /* 2. Auto Review wait caps cleanly at 3000 ms and passes through stock without deadlock */
     g_hook_clock_us = 2000000ULL;
-    g_review_wait_ticks = 200; /* 2000 ms > 800 ms cap */
+    g_review_wait_ticks = 500; /* 5000 ms > 3000 ms cap */
     g_review_scaler_swapped = 0;
     assert(z8_np_hook_review_scaler(params, UINT64_C(0x1000)) == 1u);
-    assert(g_hook_clock_us - 2000000ULL == 800000ULL);
+    assert(g_hook_clock_us - 2000000ULL == 3000000ULL);
     assert(g_review_scaler_swapped == 0);
 
     /* 3. Auto Review wait aborts immediately when physical PLAY is pressed */
@@ -574,17 +628,21 @@ static void test_review_scaler_bounded_wait_and_burst_deadline(void)
     assert(g_hook_clock_us == 3000000ULL); /* 0 ms wait when PLAY pressed */
     g_hook_play_seq = 0u;
 
-    /* 4. Burst z8_np_wait_nfsp: s0=READY, s1=PENDING finishing at 350 ms MUST NOT bypass at 100 ms! */
+    /* 4. Burst z8_np_wait_nfsp: s0=READY, s1=PENDING finishing at 350 ms MUST NOT bypass,
+     * even when the final shot's play target is shot_seq+1! */
     g_hook_clock_us = 4000000ULL;
     s0.phase = Z8_NFSP_READY;
     s0.generation = 0u;
     s1.phase = Z8_NFSP_PENDING;
     s1.generation = 77u;
+    s1.shot_seq = 77u;
+    g_hook_play_seq = 78u;
     g_poll_ticks_until_ready = 35; /* 350 ms > old 100 ms bug, < new 1200 ms guard */
     g_yield_calls = 0;
     g_yield_last_blocked = -1;
     assert(z8_np_hook_thumbnail(UINT64_C(0x2000)) == 0u);
     assert(g_yield_calls == 0 && g_poll_ticks_until_ready == 0);
+    g_hook_play_seq = 0u;
 
     /* 5. Safety-net blocked deadline still triggers cleanly at >= 1200 ms if genuinely stuck */
     g_hook_clock_us = 5000000ULL;
@@ -598,6 +656,7 @@ static void test_review_scaler_bounded_wait_and_burst_deadline(void)
 
     g_hook_slots[0] = 0;
     g_hook_slots[1] = 0;
+    g_hook_slots[2] = 0;
     printf("PASS: test_review_scaler_bounded_wait_and_burst_deadline\n");
 }
 
@@ -614,13 +673,19 @@ static int mock_ram_read(void *opaque, uint64_t addr, void *dst, size_t n)
 
 static void test_fix3_begin_nfsp_wait_and_fix4_review_func(void)
 {
-    struct z8_native_filmsim_photo s0, s1;
+    struct z8_native_filmsim_photo s0, s1, s2, s3;
     memset(&s0, 0, sizeof(s0));
     memset(&s1, 0, sizeof(s1));
+    memset(&s2, 0, sizeof(s2));
+    memset(&s3, 0, sizeof(s3));
     s0.ops.yield = hook_mock_yield;
     s1.ops.yield = hook_mock_yield;
+    s2.ops.yield = hook_mock_yield;
     s0.ops.read = mock_ram_read;
     s1.ops.read = mock_ram_read;
+    s2.ops.read = mock_ram_read;
+    s3.ops.yield = hook_mock_yield;
+    s3.ops.read = mock_ram_read;
     g_hook_slots[0] = &s0;
     g_hook_slots[1] = &s1;
 
@@ -657,8 +722,29 @@ static void test_fix3_begin_nfsp_wait_and_fix4_review_func(void)
     assert(z8_np_hook_resize((uint64_t)(uintptr_t)ctx_buf) == (uint64_t)(uintptr_t)ctx_buf);
     assert(g_nfsp_begin_calls == 1 && s0.photos_bypassed == 0u && g_hook_yield_ticks == 5);
 
-    /* Fix #3b: Non-draining slots (COLLECT + QUARANTINE) break in 0 ms (deadlock-free)! */
+    /* Fix #3b: NFSP-only waits for a COLLECT slot instead of bypassing the LUT.
+     * s1 is QUARANTINE (never waitable), but s0 advances to IDLE at tick 3. */
     s0.phase = Z8_NFSP_COLLECT;
+    s1.phase = Z8_NFSP_QUARANTINE;
+    s0.photos_bypassed = 0u;
+    g_hook_yield_ticks = 0;
+    g_s0_free_at_tick = 3;
+    g_nfsp_begin_calls = 0;
+    assert(z8_np_hook_resize((uint64_t)(uintptr_t)ctx_buf) == (uint64_t)(uintptr_t)ctx_buf);
+    assert(g_nfsp_begin_calls == 1 && s0.photos_bypassed == 0u && g_hook_yield_ticks == 3);
+
+    /* Fix #3b2: PREPARE is also a transient in-flight state and must be waited on. */
+    s0.phase = Z8_NFSP_PREPARE;
+    s1.phase = Z8_NFSP_CLAIM;
+    s0.photos_bypassed = 0u;
+    g_hook_yield_ticks = 0;
+    g_s0_free_at_tick = 2;
+    g_nfsp_begin_calls = 0;
+    assert(z8_np_hook_resize((uint64_t)(uintptr_t)ctx_buf) == (uint64_t)(uintptr_t)ctx_buf);
+    assert(g_nfsp_begin_calls == 1 && s0.photos_bypassed == 0u && g_hook_yield_ticks == 2);
+
+    /* Fix #3b3: only a slot that can never drain (QUARANTINE) bypasses immediately. */
+    s0.phase = Z8_NFSP_QUARANTINE;
     s1.phase = Z8_NFSP_QUARANTINE;
     s0.photos_bypassed = 0u;
     g_hook_yield_ticks = 0;
@@ -667,14 +753,74 @@ static void test_fix3_begin_nfsp_wait_and_fix4_review_func(void)
     assert(z8_np_hook_resize((uint64_t)(uintptr_t)ctx_buf) == (uint64_t)(uintptr_t)ctx_buf);
     assert(g_nfsp_begin_calls == 0 && s0.photos_bypassed == 1u && g_hook_yield_ticks == 0);
 
-    /* Fix #3c: Playback press breaks in 0 ms even when s0=READY, s1=PROCESS! */
+    /* Third slot: s2=IDLE is claimed immediately even while s0/s1 are busy. */
+    g_hook_slots[2] = &s2;
+    s0.phase = Z8_NFSP_READY;
+    s1.phase = Z8_NFSP_READY;
+    s2.phase = Z8_NFSP_IDLE;
+    s2.photos_bypassed = 0u;
+    g_hook_yield_ticks = 0;
+    g_s0_free_at_tick = 0;
+    g_s2_free_at_tick = 0;
+    g_nfsp_begin_calls = 0;
+    g_nfsp_begin_ret = 1;
+    assert(z8_np_hook_resize((uint64_t)(uintptr_t)ctx_buf) == (uint64_t)(uintptr_t)ctx_buf);
+    assert(g_nfsp_begin_calls == 1 && g_hook_yield_ticks == 0 && s2.photos_bypassed == 0u);
+
+    /* All three busy: wait for slot 2 to drain at tick 2 instead of bypassing. */
+    s0.phase = Z8_NFSP_READY;
+    s1.phase = Z8_NFSP_COLLECT;
+    s2.phase = Z8_NFSP_PREPARE;
+    s2.photos_bypassed = 0u;
+    g_hook_yield_ticks = 0;
+    g_s2_free_at_tick = 2;
+    g_nfsp_begin_calls = 0;
+    assert(z8_np_hook_resize((uint64_t)(uintptr_t)ctx_buf) == (uint64_t)(uintptr_t)ctx_buf);
+    assert(g_nfsp_begin_calls == 1 && g_hook_yield_ticks == 2 && s2.photos_bypassed == 0u);
+    g_s2_free_at_tick = 0;
+    g_hook_slots[2] = 0;
+
+    /* Fourth slot: s3=IDLE is claimed immediately even while s0/s1/s2 are busy. */
+    g_hook_slots[3] = &s3;
+    s0.phase = Z8_NFSP_READY;
+    s1.phase = Z8_NFSP_READY;
+    s2.phase = Z8_NFSP_READY;
+    s3.phase = Z8_NFSP_IDLE;
+    s3.photos_bypassed = 0u;
+    g_hook_yield_ticks = 0;
+    g_s0_free_at_tick = 0;
+    g_s3_free_at_tick = 0;
+    g_nfsp_begin_calls = 0;
+    g_nfsp_begin_ret = 1;
+    assert(z8_np_hook_resize((uint64_t)(uintptr_t)ctx_buf) == (uint64_t)(uintptr_t)ctx_buf);
+    assert(g_nfsp_begin_calls == 1 && g_hook_yield_ticks == 0 && s3.photos_bypassed == 0u);
+
+    /* All four busy: wait for slot 3 to drain at tick 2 instead of bypassing. */
+    s0.phase = Z8_NFSP_READY;
+    s1.phase = Z8_NFSP_COLLECT;
+    s2.phase = Z8_NFSP_PREPARE;
+    s3.phase = Z8_NFSP_PROCESS;
+    s3.photos_bypassed = 0u;
+    g_hook_yield_ticks = 0;
+    g_s3_free_at_tick = 2;
+    g_nfsp_begin_calls = 0;
+    assert(z8_np_hook_resize((uint64_t)(uintptr_t)ctx_buf) == (uint64_t)(uintptr_t)ctx_buf);
+    assert(g_nfsp_begin_calls == 1 && g_hook_yield_ticks == 2 && s3.photos_bypassed == 0u);
+    g_s3_free_at_tick = 0;
+    g_hook_slots[3] = 0;
+
+    /* Fix #3c: Playback alone no longer bypasses a new shot while a slot is
+     * self-draining; it starts as soon as s0 frees, preserving the last shot. */
     s0.phase = Z8_NFSP_READY;
     s1.phase = Z8_NFSP_PROCESS;
     s0.photos_bypassed = 0u;
     g_hook_play_seq = 9u;
     g_hook_yield_ticks = 0;
+    g_s0_free_at_tick = 5;
+    g_nfsp_begin_calls = 0;
     assert(z8_np_hook_resize((uint64_t)(uintptr_t)ctx_buf) == (uint64_t)(uintptr_t)ctx_buf);
-    assert(s0.photos_bypassed == 1u && g_hook_yield_ticks == 0);
+    assert(g_nfsp_begin_calls == 1 && s0.photos_bypassed == 0u && g_hook_yield_ticks == 5);
+    g_s0_free_at_tick = 0;
     g_hook_play_seq = 0u;
 
     /* Fix #4a: FUN_40eade18 RAW quick-develop (no 0x40eae0e4 swap) -> triggers review_post_grade! */
@@ -686,14 +832,18 @@ static void test_fix3_begin_nfsp_wait_and_fix4_review_func(void)
     g_mock_orig_review_ret = 0;
     g_mock_orig_review_bumps_swap = 0;
     g_mock_post_grade_calls = 0;
+    g_mock_note_output_calls = 0;
     assert(z8_np_hook_review_func((uint64_t)(uintptr_t)ctx_buf) == 0u);
     assert(g_mock_post_grade_calls == 1 && g_mock_post_grade_last_hdf == 1 && g_mock_post_grade_last_grain == 1);
+    assert(g_mock_note_output_calls == 0);
 
     /* Fix #4b: 0x40eae0e4 already swapped -> ZERO double-grading! */
     g_mock_orig_review_bumps_swap = 1;
     g_mock_post_grade_calls = 0;
+    g_mock_note_output_calls = 0;
     assert(z8_np_hook_review_func((uint64_t)(uintptr_t)ctx_buf) == 0u);
     assert(g_mock_post_grade_calls == 0);
+    assert(g_mock_note_output_calls == 1);
     g_mock_orig_review_bumps_swap = 0;
 
     /* Fix #4c: RAW-only (quality=1, container=0) respects raw_apply (HDF_ONLY -> hdf=1, grain=0; OFF -> skip)! */
@@ -713,6 +863,8 @@ static void test_fix3_begin_nfsp_wait_and_fix4_review_func(void)
     g_mock_hda = 0;
     g_hook_slots[0] = 0;
     g_hook_slots[1] = 0;
+    g_hook_slots[2] = 0;
+    g_hook_slots[2] = 0;
     printf("PASS: test_fix3_begin_nfsp_wait_and_fix4_review_func\n");
 }
 
@@ -749,11 +901,6 @@ static void test_v71_8_nfsp_primary_and_hda_overflow_routing(void)
     g_hook_play_seq = 0u;
     g_hook_clock_us = 10000000ULL;
 
-    volatile Z8PhotoPerfTelem *fpt = z8_photo_perf_telem();
-    uint32_t prev_jpg = fpt->route_nfsp_jpg_only;
-    uint32_t prev_rj  = fpt->route_nfsp_rawjpg_off;
-    uint32_t prev_ovf = fpt->route_hda_overflow;
-
     /* 1. Single-JPG (quality=3, container=0) with NFSP free -> NFSP-primary, 0 HDA1! */
     uint32_t q_jpg = 3u, cont_8 = 0u;
     memcpy(meta_buf + 0x294u, &q_jpg, 4u);
@@ -764,7 +911,18 @@ static void test_v71_8_nfsp_primary_and_hda_overflow_routing(void)
     g_nfsp_begin_calls = 0; g_nfsp_begin_ret = 1; g_hda_on_resize_calls = 0;
     assert(z8_np_hook_resize((uint64_t)(uintptr_t)ctx_buf) == (uint64_t)(uintptr_t)ctx_buf);
     assert(g_nfsp_begin_calls == 1 && g_hda_on_resize_calls == 0 && s0.photos_bypassed == 0u);
-    assert(fpt->route_nfsp_jpg_only == prev_jpg + 1u);
+
+    /* 1b. If config turns dormant after NFSP claims a slot, cancel it without
+     * falling through to HDA1 for the same shot. */
+    g_nfsp_begin_calls = 0; g_nfsp_begin_ret = 1; g_nfsp_cancel_calls = 0;
+    g_hda_on_resize_calls = 0; g_hda_deferred_calls = 0;
+    g_photo_cfg_active = 1;
+    g_photo_cfg_calls_until_off = 1;
+    assert(z8_np_hook_resize((uint64_t)(uintptr_t)ctx_buf) == (uint64_t)(uintptr_t)ctx_buf);
+    assert(g_nfsp_begin_calls == 1 && g_nfsp_cancel_calls == 1);
+    assert(g_hda_on_resize_calls == 0 && g_hda_deferred_calls == 0);
+    g_photo_cfg_calls_until_off = -1;
+    g_photo_cfg_active = 1;
 
     /* 2. RAW+JPG with raw_apply=OFF (quality=0, container=0) -> NFSP-primary, 0 HDA1! */
     uint32_t q_rj = 0u;
@@ -772,31 +930,79 @@ static void test_v71_8_nfsp_primary_and_hda_overflow_routing(void)
     g_nfsp_begin_calls = 0; g_hda_on_resize_calls = 0;
     assert(z8_np_hook_resize((uint64_t)(uintptr_t)ctx_buf) == (uint64_t)(uintptr_t)ctx_buf);
     assert(g_nfsp_begin_calls == 1 && g_hda_on_resize_calls == 0 && s0.photos_bypassed == 0u);
-    assert(fpt->route_nfsp_rawjpg_off == prev_rj + 1u);
 
     /* 3. NFSP saturated (COLLECT + QUARANTINE) on Single-JPG -> overflows cleanly to HDA1 with 0 bogus bypass! */
     memcpy(meta_buf + 0x294u, &q_jpg, 4u);
     s0.phase = Z8_NFSP_COLLECT;
     s1.phase = Z8_NFSP_QUARANTINE;
     s0.photos_bypassed = 0u;
-    g_nfsp_begin_calls = 0; g_hda_on_resize_calls = 0;
+    g_nfsp_begin_calls = 0; g_hda_on_resize_calls = 0; g_hda_deferred_calls = 0;
     assert(z8_np_hook_resize((uint64_t)(uintptr_t)ctx_buf) == (uint64_t)(uintptr_t)ctx_buf);
-    assert(g_nfsp_begin_calls == 0 && g_hda_on_resize_calls == 1 && s0.photos_bypassed == 0u);
-    assert(fpt->route_hda_overflow == prev_ovf + 1u);
+    assert(g_nfsp_begin_calls == 0 && g_hda_on_resize_calls == 0 &&
+           g_hda_deferred_calls == 1 && s0.photos_bypassed == 0u);
 
     /* 4. NFSP saturated on RAW+JPG (raw_apply=OFF) -> also overflows cleanly to HDA1! */
     memcpy(meta_buf + 0x294u, &q_rj, 4u);
-    g_nfsp_begin_calls = 0; g_hda_on_resize_calls = 0;
+    g_nfsp_begin_calls = 0; g_hda_on_resize_calls = 0; g_hda_deferred_calls = 0;
     assert(z8_np_hook_resize((uint64_t)(uintptr_t)ctx_buf) == (uint64_t)(uintptr_t)ctx_buf);
-    assert(g_nfsp_begin_calls == 0 && g_hda_on_resize_calls == 1 && s0.photos_bypassed == 0u);
-    assert(fpt->route_hda_overflow == prev_ovf + 2u);
+    assert(g_nfsp_begin_calls == 0 && g_hda_on_resize_calls == 0 &&
+           g_hda_deferred_calls == 1 && s0.photos_bypassed == 0u);
+
+    /* 4b. Both NFSP slots busy and self-draining -> HDA1 overflow immediately
+     * (0 wait) so C20 burst frames cannot be dropped by a capture-hook stall. */
+    memcpy(meta_buf + 0x294u, &q_rj, 4u);
+    s0.phase = Z8_NFSP_READY;
+    s1.phase = Z8_NFSP_PROCESS;
+    s0.photos_bypassed = 0u;
+    g_hook_yield_ticks = 0;
+    g_s0_free_at_tick = 0;
+    g_nfsp_begin_calls = 0;
+    g_hda_on_resize_calls = 0;
+    g_hda_deferred_calls = 0;
+    assert(z8_np_hook_resize((uint64_t)(uintptr_t)ctx_buf) == (uint64_t)(uintptr_t)ctx_buf);
+    assert(g_nfsp_begin_calls == 0 && g_hda_on_resize_calls == 0 &&
+           g_hda_deferred_calls == 1);
+    assert(g_hook_yield_ticks == 0 && s0.photos_bypassed == 0u);
+
+    /* 4c. A retireable pure-LUT slot is handed off before overflowing to HDA1. */
+    memcpy(meta_buf + 0x294u, &q_jpg, 4u);
+    g_photo_cfg.hdf_level = 0u;
+    g_photo_cfg.zf_intensity = 0u;
+    g_still_lut_active = 1;
+    s0.phase = Z8_NFSP_READY;
+    s1.phase = Z8_NFSP_PROCESS;
+    g_nfsp_begin_calls = 0; g_nfsp_begin_ret = 1;
+    g_nfsp_retire_calls = 0; g_nfsp_retire_ret = 1;
+    g_hda_deferred_calls = 0;
+    assert(z8_np_hook_resize((uint64_t)(uintptr_t)ctx_buf) == (uint64_t)(uintptr_t)ctx_buf);
+    assert(g_nfsp_retire_calls > 0 && g_nfsp_begin_calls == 1 && g_hda_deferred_calls == 0);
+    g_nfsp_retire_ret = 0;
+    g_still_lut_active = 0;
+    g_photo_cfg.hdf_level = 3u;
+    g_photo_cfg.zf_intensity = 6u;
+
+    /* 4d. While the HDA worker drains a deferred backlog, new C20 frames go
+     * straight to the zero-RAM defer queue instead of blocking on an NFSP wait. */
+    s0.phase = Z8_NFSP_IDLE;
+    s1.phase = Z8_NFSP_IDLE;
+    mock_eng.worker_active = 1u;
+    mock_eng.defer_count = 1u;
+    g_nfsp_begin_calls = 0; g_hda_on_resize_calls = 0; g_hda_deferred_calls = 0;
+    g_hook_yield_ticks = 0;
+    assert(z8_np_hook_resize((uint64_t)(uintptr_t)ctx_buf) == (uint64_t)(uintptr_t)ctx_buf);
+    assert(g_nfsp_begin_calls == 0 && g_hda_on_resize_calls == 0 &&
+           g_hda_deferred_calls == 1 && g_hook_yield_ticks == 0);
+    mock_eng.worker_active = 0u;
+    mock_eng.defer_count = 0u;
 
     /* 5. HIF10 (container=1) saturated -> stays NFSP-only (never overflows to 8-bit HDA1)! */
     uint32_t cont_10 = 1u;
     memcpy(meta_buf + 0x294u, &q_jpg, 4u);
     memcpy(meta_buf + 0x2fcu, &cont_10, 4u);
+    s0.phase = Z8_NFSP_COLLECT;
+    s1.phase = Z8_NFSP_QUARANTINE;
     s0.photos_bypassed = 0u;
-    g_nfsp_begin_calls = 0; g_hda_on_resize_calls = 0;
+    g_nfsp_begin_calls = 0; g_hda_on_resize_calls = 0; g_hda_deferred_calls = 0;
     assert(z8_np_hook_resize((uint64_t)(uintptr_t)ctx_buf) == (uint64_t)(uintptr_t)ctx_buf);
     assert(g_nfsp_begin_calls == 0 && g_hda_on_resize_calls == 0 && s0.photos_bypassed == 1u);
 
@@ -804,7 +1010,81 @@ static void test_v71_8_nfsp_primary_and_hda_overflow_routing(void)
     g_mock_hda = 0;
     g_hook_slots[0] = 0;
     g_hook_slots[1] = 0;
+    g_hook_slots[2] = 0;
     printf("PASS: test_v71_8_nfsp_primary_and_hda_overflow_routing\n");
+}
+
+static void test_pure_lut_slot_wait_retire(void)
+{
+    struct z8_native_filmsim_photo s0, s1;
+    memset(&s0, 0, sizeof(s0));
+    memset(&s1, 0, sizeof(s1));
+    s0.ops.yield = hook_mock_yield;
+    s1.ops.yield = hook_mock_yield;
+    s0.ops.read = mock_ram_read;
+    s1.ops.read = mock_ram_read;
+    g_hook_slots[0] = &s0;
+    g_hook_slots[1] = &s1;
+    uint8_t ctx_buf[0x40], outer_buf[0x800], meta_buf[0x320];
+    memset(ctx_buf, 0, sizeof(ctx_buf));
+    memset(outer_buf, 0, sizeof(outer_buf));
+    memset(meta_buf, 0, sizeof(meta_buf));
+    uint64_t p_outer = (uint64_t)(uintptr_t)outer_buf;
+    uint64_t p_meta = (uint64_t)(uintptr_t)meta_buf;
+    uint32_t q_jpg = 3u, cont_8 = 0u;
+    memcpy(ctx_buf + 0x18u, &p_outer, 8u);
+    memcpy(outer_buf + 0x790u, &p_meta, 8u);
+    memcpy(meta_buf + 0x294u, &q_jpg, 4u);
+    memcpy(meta_buf + 0x2fcu, &cont_8, 4u);
+    memset(&g_photo_cfg, 0, sizeof(g_photo_cfg));
+    g_photo_cfg.raw_apply = Z8_RAW_APPLY_OFF;
+    g_photo_cfg_active = 1;
+    g_still_lut_active = 1;
+    g_mock_hda = 0;
+    s0.phase = Z8_NFSP_READY;
+    s1.phase = Z8_NFSP_PROCESS;
+    g_hook_clock_us = 1000000ULL;
+    g_hook_yield_ticks = 0;
+    g_s0_free_at_tick = 5;
+    g_nfsp_begin_calls = 0;
+    g_nfsp_begin_ret = 1;
+    g_nfsp_retire_calls = 0;
+    g_nfsp_retire_ret = 0;
+    assert(z8_np_hook_resize((uint64_t)(uintptr_t)ctx_buf) == (uint64_t)(uintptr_t)ctx_buf);
+    assert(g_nfsp_begin_calls == 1 && g_nfsp_retire_calls > 0 && g_hook_yield_ticks == 5);
+    g_still_lut_active = 0;
+    g_photo_cfg_active = 0;
+    g_hook_slots[0] = 0;
+    g_hook_slots[1] = 0;
+    g_hook_slots[2] = 0;
+    printf("PASS: pure LUT burst wait invokes early encoded-slot retire\n");
+}
+
+static void test_engine_wait_for_nfsp_ready(void)
+{
+    extern uint64_t z8_np_hook_engine(uint64_t engine, void *params, uint64_t outer);
+    struct z8_native_filmsim_photo s0;
+    memset(&s0, 0, sizeof(s0));
+    s0.phase = Z8_NFSP_PROCESS;
+    s0.outer = UINT64_C(0x1000);
+    s0.generation = 7u;
+    s0.ops.yield = hook_mock_yield;
+    g_hook_slots[0] = &s0;
+    g_hook_slots[1] = 0;
+    g_hook_clock_us = 1000000ULL;
+    g_hook_yield_ticks = 0;
+    g_s0_ready_at_tick = 3;
+    g_engine_begin_calls = 0;
+    g_engine_requires_ready = 1;
+    uint8_t params[0x50];
+    memset(params, 0, sizeof(params));
+    assert(z8_np_hook_engine(0u, params, UINT64_C(0x1000)) == 1u);
+    assert(g_engine_begin_calls >= 2 && g_hook_yield_ticks >= 3);
+    g_engine_requires_ready = 0;
+    g_s0_ready_at_tick = 0;
+    g_hook_slots[0] = 0;
+    g_hook_slots[2] = 0;
+    printf("PASS: JPEG engine waits for in-flight NFSP slot to become READY\n");
 }
 
 int main(void)
@@ -815,6 +1095,8 @@ int main(void)
     test_review_scaler_bounded_wait_and_burst_deadline();
     test_fix3_begin_nfsp_wait_and_fix4_review_func();
     test_v71_8_nfsp_primary_and_hda_overflow_routing();
+    test_pure_lut_slot_wait_retire();
+    test_engine_wait_for_nfsp_ready();
     printf("ALL MAKERNOTE 0x006B + PHOTO HOOKS HOST TESTS PASSED!\n");
     return 0;
 }

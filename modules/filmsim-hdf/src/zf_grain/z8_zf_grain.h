@@ -8,7 +8,8 @@
  * Properties:
  *   - Pure integer math: 0 floating-point instructions anywhere.
  *   - Zero malloc, zero writable .data/.bss, <= 1024 B static stack frame.
- *   - Caller-owned scratch workspace: 80 KiB (<= 96 KiB budget, 16-byte aligned).
+ *   - Caller-owned scratch workspace: 80 KiB for the serial API. Optional
+ *     still helpers reuse the 512 KiB photo workspace after HDF completes.
  *   - Operates strictly on 8-bit luma Plane 0 (Y); Cb/Cr are never touched.
  *   - Supports in-place (NV16 / NV12 / I420 Y) and out-of-place (Live copy+grain).
  *   - Dual blur mode: Zf Exact (0-diff vs CEVA-XM6 DSP) & Sharp (delta-only blur).
@@ -80,6 +81,7 @@ enum z8_zf_grain_result {
     Z8_ZF_GRAIN_DISABLED        =   1, /* Full bypass: 0 bytes of planes/workspace touched */
     Z8_ZF_GRAIN_CANCELLED       =   2, /* Cancelled before any pixel write */
     Z8_ZF_GRAIN_CANCELLED_DIRTY =   3, /* Cancelled mid-frame; partial writes occurred */
+    Z8_ZF_GRAIN_HUNG_SMP        =   4, /* Keep plane and scratch pinned until helpers drain */
     Z8_ZF_GRAIN_E_ARGUMENT      =  -1,
     Z8_ZF_GRAIN_E_FORMAT        =  -2,
     Z8_ZF_GRAIN_E_CAPACITY      =  -3,
@@ -228,6 +230,11 @@ int z8_zf_grain_process_plane(const z8_zf_grain_plane_job *job,
  */
 int z8_zf_grain_apply_group(const z8_zf_grain_group_job *job,
                             void *workspace, size_t workspace_bytes);
+
+/* Only opt in for private still planes that can be quarantined on timeout.
+ * A serial job, or a job with only the normal 80 KiB, never queues helpers. */
+int z8_zf_grain_apply_group_ex(const z8_zf_grain_group_job *job,
+                               void *workspace, size_t workspace_bytes, int still_smp);
 
 /* Pre-bake a 512x256 seamless twisted-torus int8 grain delta tile (twist_dx=192)
  * matching preset using ZF_GRAIN.BIN maps, xorshift32 PRNG, and exact

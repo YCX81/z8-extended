@@ -12,6 +12,7 @@
 #define HDF_GRID_N1_CAP    19200U
 #define HDF_GRID_N2_CAP     6144U
 #define HDF_VROW_PAD         40U
+#define HDF_PREP_MAGIC  UINT32_C(0x50464448) /* 'HDFP' */
 
 typedef struct {
     uintptr_t first, end;
@@ -87,11 +88,38 @@ static inline uint32_t hdf_calc_quad_inv_span(uint32_t knee_q16) {
 }
 
 typedef struct {
+    uint16_t _Alignas(16) vrow_r[HDF_GRID_MAX_STRIDE + HDF_VROW_PAD];
+    uint16_t _Alignas(16) vrow_g[HDF_GRID_MAX_STRIDE + HDF_VROW_PAD];
+    uint16_t _Alignas(16) vrow_b[HDF_GRID_MAX_STRIDE + HDF_VROW_PAD];
+    uint8_t  _Alignas(16) tile_scratch[HDF_STILL_TILE_SCRATCH_BYTES];
+} HdfRowScratch;
+
+/* The grid has at most 344 columns. A block covers B input columns.
+ * For B <= 5 we sample all columns, for 6..11 every second, otherwise
+ * every fourth. Three independent lines fit in the old scratch union. */
+#define HDF_SAMPLE_WIDTH (Z8_HDF_MAX_WIDTH / 4U)
+_Static_assert(5U * HDF_GRID_MAX_DIM <= HDF_SAMPLE_WIDTH, "full HDF row");
+_Static_assert(11U * HDF_GRID_MAX_DIM <= 2U * HDF_SAMPLE_WIDTH, "half HDF row");
+typedef struct {
+    uint8_t  _Alignas(16) r_row[HDF_SAMPLE_WIDTH];
+    uint8_t  _Alignas(16) g_row[HDF_SAMPLE_WIDTH];
+    uint8_t  _Alignas(16) b_row[HDF_SAMPLE_WIDTH];
+    uint16_t _Alignas(16) lr_row[HDF_SAMPLE_WIDTH];
+    uint16_t _Alignas(16) lg_row[HDF_SAMPLE_WIDTH];
+    uint16_t _Alignas(16) lb_row[HDF_SAMPLE_WIDTH];
+    uint32_t _Alignas(16) acc_r[HDF_GRID_MAX_STRIDE];
+    uint32_t _Alignas(16) acc_g[HDF_GRID_MAX_STRIDE];
+    uint32_t _Alignas(16) acc_b[HDF_GRID_MAX_STRIDE];
+} HdfSampleScratch;
+
+typedef struct {
     uint32_t block_size;
     uint32_t gw, gh, gws;
     uint32_t gw1, gh1, gws1;
     uint32_t gw2, gh2, gws2;
     uint32_t source_index;
+    uint32_t completed, cancelled;
+    uint32_t prep_magic;
     uint32_t k_q12;
     uint32_t w1, w2, w3;
     uint32_t white_scale_q8[3];
@@ -104,17 +132,7 @@ typedef struct {
 
     /* Disjoint per-stage scratch union */
     union {
-        struct {
-            uint8_t  _Alignas(16) r_row[Z8_HDF_MAX_WIDTH];
-            uint8_t  _Alignas(16) g_row[Z8_HDF_MAX_WIDTH];
-            uint8_t  _Alignas(16) b_row[Z8_HDF_MAX_WIDTH];
-            uint16_t _Alignas(16) lr_row[Z8_HDF_MAX_WIDTH];
-            uint16_t _Alignas(16) lg_row[Z8_HDF_MAX_WIDTH];
-            uint16_t _Alignas(16) lb_row[Z8_HDF_MAX_WIDTH];
-            uint32_t _Alignas(16) acc_r[HDF_GRID_MAX_STRIDE];
-            uint32_t _Alignas(16) acc_g[HDF_GRID_MAX_STRIDE];
-            uint32_t _Alignas(16) acc_b[HDF_GRID_MAX_STRIDE];
-        } s1;
+        HdfSampleScratch s1[3];
 
         struct {
             uint16_t _Alignas(16) lvl1[HDF_GRID_N1_CAP];
@@ -134,10 +152,8 @@ typedef struct {
         struct {
             uint16_t _Alignas(16) gx_arr[Z8_HDF_MAX_WIDTH];
             uint8_t  _Alignas(16) fx_arr[Z8_HDF_MAX_WIDTH];
-            uint16_t _Alignas(16) vrow_r[HDF_GRID_MAX_STRIDE + HDF_VROW_PAD];
-            uint16_t _Alignas(16) vrow_g[HDF_GRID_MAX_STRIDE + HDF_VROW_PAD];
-            uint16_t _Alignas(16) vrow_b[HDF_GRID_MAX_STRIDE + HDF_VROW_PAD];
-            uint8_t  _Alignas(16) tile_scratch[HDF_STILL_TILE_SCRATCH_BYTES];
+            hdf_still_window plan[(Z8_HDF_MAX_WIDTH + 127U) / 128U];
+            HdfRowScratch rows[3]; /* caller plus the two JPEG helpers */
             int16_t  _Alignas(16) dcb_stash[Z8_HDF_MAX_WIDTH / 2U];
             int16_t  _Alignas(16) dcr_stash[Z8_HDF_MAX_WIDTH / 2U];
         } s3;
@@ -401,19 +417,315 @@ static int build_channel_pyramid(HdfWorkspace *ws, uint16_t *grid0,
     return Z8_HDF_OK;
 }
 
+typedef void (*Z8HdfSmpStripeFn)(void *ctx, uint32_t row_begin, uint32_t row_end, unsigned worker_idx);
+
+/* Weak default stubs for standalone host builds; strongly overridden by lut_core/smp.c in EL1 */
+__attribute__((weak)) int v71r7_smp_ensure_started(void)
+{
+    return 0;
+}
+
+__attribute__((weak)) int v71r7_smp_run_stripes_copy(uint64_t helper_owner, uint32_t total_rows,
+                                                     uint32_t stripe_rows, Z8HdfSmpStripeFn fn,
+                                                     const void *ctx_src, size_t ctx_bytes,
+                                                     unsigned caller_hb_slot)
+{
+    (void)helper_owner;
+    (void)stripe_rows;
+    (void)ctx_bytes;
+    (void)caller_hb_slot;
+    if (fn && total_rows > 0U) {
+        fn((void *)(uintptr_t)ctx_src, 0U, total_rows, 0U);
+    }
+    return 0;
+}
+
+/* The dispatcher can return with a late helper. Copy all plane metadata,
+ * never a pointer to a stack job. Only lane 0 calls the cancellation
+ * callback. The other lanes use the arena's atomic stop flag. */
+typedef struct {
+    uint8_t *y, *c;
+    uint32_t width, height, y_stride, c_stride, format;
+} StillHdfPlane;
+
+typedef struct {
+    HdfWorkspace *ws;
+    StillHdfPlane plane;
+    uint32_t level, monochrome, dirty;
+    int (*cancelled)(void *);
+    void *cancel_context;
+    uint32_t row_base;
+    z8_hdf_row_clean_fn clean_fn;
+    void *clean_ctx;
+} StillHdfStripe;
+
+_Static_assert(sizeof(StillHdfStripe) <= 128U, "SMP inline context limit");
+
+static __attribute__((noinline)) void hdf_stripe_clean(const StillHdfStripe *j,
+                                                       const StillHdfPlane *p,
+                                                       uint32_t first, uint32_t done)
+{
+    if (done <= first) return;
+    uint32_t y0 = j->row_base + first;
+    uint32_t n = done - first;
+    uint32_t y_bytes = (n - 1U) * p->y_stride + p->width;
+    uint8_t *yp = p->y + (size_t)y0 * p->y_stride;
+    uint8_t *cp = 0;
+    uint32_t c_bytes = 0U;
+    if (p->c) {
+        uint32_t c0 = (p->format == Z8_HDF_YCBCR420) ? (y0 >> 1) : y0;
+        uint32_t last = y0 + n - 1U;
+        uint32_t c1 = (p->format == Z8_HDF_YCBCR420) ? (last >> 1) : last;
+        uint32_t cn = c1 - c0 + 1U;
+        cp = p->c + (size_t)c0 * p->c_stride;
+        c_bytes = (cn - 1U) * p->c_stride + p->width;
+    }
+    j->clean_fn(j->clean_ctx, yp, y_bytes, cp, c_bytes);
+}
+
+__attribute__((noinline))
+static void still_composite_rows(void *opaque, uint32_t first, uint32_t end, unsigned lane)
+{
+    const StillHdfStripe *j = (const StillHdfStripe *)opaque;
+    HdfWorkspace *ws = j->ws;
+    if (lane >= 3U) return; /* completion count will reject a partial image */
+    HdfRowScratch *scratch = &ws->u.s3.rows[lane];
+    const StillHdfPlane *p = &j->plane;
+    uint32_t gw = ws->gw, gh = ws->gh, gws = ws->gws;
+    uint32_t r = first;
+    for (; r < end; ++r) {
+        uint32_t y = j->row_base + r;
+        if (__atomic_load_n(&ws->cancelled, __ATOMIC_ACQUIRE)) break;
+        if (lane == 0U && (y || j->dirty) && j->cancelled && j->cancelled(j->cancel_context)) {
+            __atomic_store_n(&ws->cancelled, 1U, __ATOMIC_RELEASE);
+            break;
+        }
+        uint32_t gy0, gy1, fy_q8;
+        vcoord_map(y, p->height, gh, &gy0, &gy1, &fy_q8);
+
+        hdf_vlerp_row_u16(ws->grid_r + (size_t)gy0 * gws,
+                          ws->grid_r + (size_t)gy1 * gws,
+                          scratch->vrow_r, gw, fy_q8, HDF_VROW_PAD);
+        if (!j->monochrome) {
+            hdf_vlerp_row_u16(ws->grid_g + (size_t)gy0 * gws,
+                              ws->grid_g + (size_t)gy1 * gws,
+                              scratch->vrow_g, gw, fy_q8, HDF_VROW_PAD);
+            hdf_vlerp_row_u16(ws->grid_b + (size_t)gy0 * gws,
+                              ws->grid_b + (size_t)gy1 * gws,
+                              scratch->vrow_b, gw, fy_q8, HDF_VROW_PAD);
+        }
+
+        uint8_t *y_row = p->y + (size_t)y * p->y_stride;
+        uint32_t cy = p->format == Z8_HDF_YCBCR420 ? (y >> 1) : y;
+        uint8_t *c_row = p->c + (size_t)cy * p->c_stride;
+
+        uint32_t cmode = HDF_CHROMA_422_DIRECT;
+        if (p->format == Z8_HDF_YCBCR420) {
+            if ((y & 1U) == 0U) {
+                cmode = (y + 1U < p->height) ? HDF_CHROMA_420_EVEN : HDF_CHROMA_422_DIRECT;
+            } else {
+                cmode = HDF_CHROMA_420_ODD;
+            }
+        }
+
+        hdf_still_composite_row_planned(y_row, c_row,
+                                     scratch->vrow_r, scratch->vrow_g, scratch->vrow_b,
+                                     ws->u.s3.gx_arr, ws->u.s3.fx_arr,
+                                     ws->u.s3.dcb_stash, ws->u.s3.dcr_stash,
+                                     scratch->tile_scratch, p->width,
+                                     j->level, j->monochrome, cmode, ws->u.s3.plan);
+    }
+    if (j->clean_fn) hdf_stripe_clean(j, p, first, r);
+    if (r == end) {
+        __atomic_fetch_add(&ws->completed, end - first, __ATOMIC_RELEASE);
+    }
+}
+
+static void still_sample_rows(void *opaque, uint32_t first, uint32_t end, unsigned lane)
+{
+    const StillHdfStripe *j = (const StillHdfStripe *)opaque;
+    if (lane >= 3U) return;
+    HdfWorkspace *ws = j->ws;
+    HdfSampleScratch *sc = &ws->u.s1[lane];
+    const StillHdfPlane *src = &j->plane;
+    uint32_t b = ws->block_size, gw = ws->gw, gws = ws->gws;
+
+    /* ---- Stage 1: Strided (4x4 / 2x2) or Full Area-Integrating Downsample */
+    uint32_t s1_step  = (b >= 12U) ? 4U : ((b >= 6U) ? 2U : 1U);
+    uint32_t s1_sh    = (s1_step == 4U) ? 2U : ((s1_step == 2U) ? 1U : 0U);
+    uint32_t s1_mask  = s1_step - 1U;
+    uint32_t s1_sub_w = src->width >> s1_sh;
+
+    for (uint32_t gy = first; gy < end; ++gy) {
+        uint32_t y_start = gy * b;
+        uint32_t y_end = y_start + b;
+        if (y_end > src->height) y_end = src->height;
+        uint32_t bh = y_end - y_start;
+
+        for (uint32_t gx = 0; gx < gws; ++gx) {
+            sc->acc_r[gx] = 0U;
+            sc->acc_g[gx] = 0U;
+            sc->acc_b[gx] = 0U;
+        }
+
+        uint32_t n_rows = 0U;
+        uint32_t y0 = y_start + ((bh >= s1_step) ? (s1_step >> 1) : 0U);
+        for (uint32_t y = y0; y < y_end; y += s1_step) {
+            if (__atomic_load_n(&ws->cancelled, __ATOMIC_ACQUIRE)) return;
+            if (!lane && j->cancelled && j->cancelled(j->cancel_context)) {
+                __atomic_store_n(&ws->cancelled, 1U, __ATOMIC_RELEASE);
+                return;
+            }
+            const uint8_t *y_row = src->y + (size_t)y * src->y_stride;
+            uint32_t cy = src->format == Z8_HDF_YCBCR420 ? (y >> 1) : y;
+            const uint8_t *c_row = src->c + (size_t)cy * src->c_stride;
+            if (s1_step > 1U) {
+                hdf_s1_subsample_ycc_to_rgb_row(y_row, c_row, sc->r_row, sc->g_row, sc->b_row,
+                                                src->width, s1_step, j->monochrome);
+            } else {
+                hdf_ycc_to_rgb_row(y_row, c_row, sc->r_row, sc->g_row, sc->b_row,
+                                   src->width, j->monochrome);
+            }
+            hdf_srgb_to_lin_row(sc->r_row, sc->lr_row, s1_sub_w);
+            hdf_srgb_to_lin_row(sc->g_row, sc->lg_row, s1_sub_w);
+            hdf_srgb_to_lin_row(sc->b_row, sc->lb_row, s1_sub_w);
+            hdf_extract_energy_row(sc->lr_row, sc->lg_row, sc->lb_row,
+                                   sc->lr_row, sc->lg_row, sc->lb_row,
+                                   s1_sub_w, &ws->extract);
+            if (s1_step > 1U) {
+                hdf_accum_blocks_row_sub(sc->lr_row, sc->lg_row, sc->lb_row,
+                                         sc->acc_r, sc->acc_g, sc->acc_b, src->width, b, s1_step);
+            } else {
+                hdf_accum_blocks_row(sc->lr_row, sc->lg_row, sc->lb_row,
+                                     sc->acc_r, sc->acc_g, sc->acc_b, src->width, b);
+            }
+            ++n_rows;
+        }
+
+        uint16_t *gr = ws->grid_r + (size_t)gy * gws;
+        uint16_t *gg = ws->grid_g + (size_t)gy * gws;
+        uint16_t *gb = ws->grid_b + (size_t)gy * gws;
+        for (uint32_t gx = 0; gx < gw; ++gx) {
+            uint32_t x0 = gx * b;
+            uint32_t x1 = x0 + b;
+            if (x1 > src->width) x1 = src->width;
+            uint32_t k0 = (x0 + s1_mask) >> s1_sh;
+            uint32_t k1 = (x1 + s1_mask) >> s1_sh;
+            uint32_t area = ((k1 > k0) ? k1 - k0 : 1U) * n_rows;
+            if (area == 1U) {
+                gr[gx] = (uint16_t)sc->acc_r[gx];
+                gg[gx] = (uint16_t)sc->acc_g[gx];
+                gb[gx] = (uint16_t)sc->acc_b[gx];
+            } else {
+                uint32_t half = area >> 1;
+                uint32_t mul = (uint32_t)((1ULL << 32) / area + 1ULL);
+                gr[gx] = (uint16_t)(((uint64_t)(sc->acc_r[gx] + half) * mul) >> 32);
+                gg[gx] = (uint16_t)(((uint64_t)(sc->acc_g[gx] + half) * mul) >> 32);
+                gb[gx] = (uint16_t)(((uint64_t)(sc->acc_b[gx] + half) * mul) >> 32);
+            }
+        }
+        for (uint32_t gx = gw; gx < gws; ++gx) {
+            gr[gx] = gr[gw - 1U];
+            gg[gx] = gg[gw - 1U];
+            gb[gx] = gb[gw - 1U];
+        }
+    }
+    __atomic_fetch_add(&ws->completed, end - first, __ATOMIC_RELEASE);
+}
+
+static __attribute__((noinline)) int still_dispatch(const z8_hdf_job *job, HdfWorkspace *ws,
+        const z8_hdf_plane *p, int still_smp, uint32_t dirty, int sample)
+{
+    StillHdfStripe stripe = {
+        .ws = ws,
+        .plane = {p->y, p->c, p->width, p->height, p->y_stride, p->c_stride, p->format},
+        .level = job->level,
+        .monochrome = job->monochrome,
+        .dirty = dirty,
+        .cancelled = job->cancelled,
+        .cancel_context = job->cancel_context,
+        .row_base = 0U,
+        .clean_fn = 0,
+        .clean_ctx = 0
+    };
+    Z8HdfSmpStripeFn fn = sample ? still_sample_rows : still_composite_rows;
+    uint32_t rows = sample ? ws->gh : p->height;
+    __atomic_store_n(&ws->completed, 0U, __ATOMIC_RELAXED);
+    __atomic_store_n(&ws->cancelled, 0U, __ATOMIC_RELAXED);
+    /* Only private NV16 still planes allow delayed helper retirement.
+     * A sampling timeout must also quarantine the workspace, even though
+     * its pixels have not yet been modified. NV12 retains the serial path. */
+    if (still_smp && p->format == Z8_HDF_YCBCR422 &&
+        p->width >= 1024U && p->height >= 256U &&
+        !(((uintptr_t)p->y | (uintptr_t)p->c | p->y_stride | p->c_stride) & 63U)) {
+        (void)v71r7_smp_ensure_started();
+        if (v71r7_smp_run_stripes_copy(UINT64_C(0x01000000), rows, sample ? 4U : 16U,
+                                       fn, &stripe, sizeof(stripe), 0U)) {
+            __atomic_store_n(&ws->cancelled, 1U, __ATOMIC_RELEASE);
+            return Z8_HDF_HUNG_SMP;
+        }
+    } else {
+        fn(&stripe, 0U, rows, 0U);
+    }
+    if (__atomic_load_n(&ws->completed, __ATOMIC_ACQUIRE) != rows)
+        return sample ? Z8_HDF_CANCELLED : Z8_HDF_CANCELLED_DIRTY;
+    return Z8_HDF_OK;
+}
+
+static __attribute__((noinline)) int still_dispatch_rows(
+        const z8_hdf_job *job, HdfWorkspace *ws, const z8_hdf_plane *p,
+        int still_smp, uint32_t dirty, uint32_t row_begin, uint32_t row_end,
+        z8_hdf_row_clean_fn clean_fn, void *clean_ctx)
+{
+    StillHdfStripe stripe = {
+        .ws = ws,
+        .plane = {p->y, p->c, p->width, p->height, p->y_stride, p->c_stride, p->format},
+        .level = job->level,
+        .monochrome = job->monochrome,
+        .dirty = dirty,
+        .cancelled = job->cancelled,
+        .cancel_context = job->cancel_context,
+        .row_base = row_begin,
+        .clean_fn = clean_fn,
+        .clean_ctx = clean_ctx
+    };
+    uint32_t rows = row_end - row_begin;
+    __atomic_store_n(&ws->completed, 0U, __ATOMIC_RELAXED);
+    __atomic_store_n(&ws->cancelled, 0U, __ATOMIC_RELAXED);
+    if (still_smp && p->format == Z8_HDF_YCBCR422 &&
+        p->width >= 1024U && p->height >= 256U &&
+        !(((uintptr_t)p->y | (uintptr_t)p->c | p->y_stride | p->c_stride) & 63U)) {
+        (void)v71r7_smp_ensure_started();
+        if (v71r7_smp_run_stripes_copy(UINT64_C(0x01000000), rows, 16U,
+                                       still_composite_rows, &stripe, sizeof(stripe), 0U)) {
+            __atomic_store_n(&ws->cancelled, 1U, __ATOMIC_RELEASE);
+            return Z8_HDF_HUNG_SMP;
+        }
+    } else {
+        still_composite_rows(&stripe, 0U, rows, 0U);
+    }
+    if (__atomic_load_n(&ws->completed, __ATOMIC_ACQUIRE) != rows)
+        return Z8_HDF_CANCELLED_DIRTY;
+    return Z8_HDF_OK;
+}
+
 int z8_hdf_apply_styled(const z8_hdf_job *job, uint32_t style,
                         const z8_hdf_optics *optics,
                         void *workspace, size_t workspace_bytes) {
-    if (!job) return Z8_HDF_E_ARGUMENT;
-    if (job->level == Z8_HDF_OFF) return Z8_HDF_DISABLED;
-    if (style >= Z8_HDF_STYLE_COUNT) return Z8_HDF_E_ARGUMENT;
+    return z8_hdf_apply_styled_ex(job, style, optics, workspace, workspace_bytes, 0);
+}
 
+static int hdf_prepare_common(const z8_hdf_job *job, uint32_t style,
+                              const z8_hdf_optics *optics,
+                              void *workspace, size_t workspace_bytes,
+                              int still_smp, uint32_t *source_idx_out) {
+    HdfWorkspace *ws = (HdfWorkspace *)workspace;
     uint32_t source_idx = 0;
     int rc = validate_job(job, optics, workspace, workspace_bytes, &source_idx);
     if (rc != Z8_HDF_OK) return rc;
+    ws->prep_magic = 0U;
     if (is_cancelled(job)) return Z8_HDF_CANCELLED;
 
-    HdfWorkspace *ws = (HdfWorkspace *)workspace;
     const z8_hdf_plane *src = &job->planes[source_idx];
 
     /* Choose smallest integer block size B >= 1 fitting inside HDF_GRID_N0_CAP */
@@ -473,108 +785,8 @@ int z8_hdf_apply_styled(const z8_hdf_job *job, uint32_t style,
     ws->extract.ev_gain_q8 = ev_gain_q8;
     ws->extract.neutrality_q8 = optics ? optics->neutrality_q8 : (uint32_t)sp->neutrality_q8;
 
-    /* ---- Stage 1: Strided (4x4 / 2x2) or Full Area-Integrating Downsample */
-    uint32_t s1_step  = (b >= 12U) ? 4U : ((b >= 6U) ? 2U : 1U);
-    uint32_t s1_sh    = (s1_step == 4U) ? 2U : ((s1_step == 2U) ? 1U : 0U);
-    uint32_t s1_mask  = s1_step - 1U;
-    uint32_t s1_sub_w = src->width >> s1_sh;
-
-    for (uint32_t gy = 0; gy < gh; ++gy) {
-        uint32_t y_start = gy * b;
-        uint32_t y_end = y_start + b;
-        if (y_end > src->height) y_end = src->height;
-        uint32_t bh = y_end - y_start;
-
-        for (uint32_t gx = 0; gx < gws; ++gx) {
-            ws->u.s1.acc_r[gx] = 0U;
-            ws->u.s1.acc_g[gx] = 0U;
-            ws->u.s1.acc_b[gx] = 0U;
-        }
-
-        uint32_t n_rows = 0U;
-        if (s1_step > 1U) {
-            uint32_t y0 = y_start + ((bh >= s1_step) ? (s1_step >> 1) : 0U);
-            for (uint32_t y = y0; y < y_end; y += s1_step) {
-                if (is_cancelled(job)) return Z8_HDF_CANCELLED;
-                const uint8_t *y_row = src->y + (size_t)y * src->y_stride;
-                uint32_t cy = src->format == Z8_HDF_YCBCR420 ? (y >> 1) : y;
-                const uint8_t *c_row = src->c + (size_t)cy * src->c_stride;
-
-                hdf_s1_subsample_ycc_to_rgb_row(y_row, c_row,
-                                                ws->u.s1.r_row, ws->u.s1.g_row, ws->u.s1.b_row,
-                                                src->width, s1_step, job->monochrome);
-                hdf_srgb_to_lin_row(ws->u.s1.r_row, ws->u.s1.lr_row, s1_sub_w);
-                hdf_srgb_to_lin_row(ws->u.s1.g_row, ws->u.s1.lg_row, s1_sub_w);
-                hdf_srgb_to_lin_row(ws->u.s1.b_row, ws->u.s1.lb_row, s1_sub_w);
-
-                hdf_extract_energy_row(ws->u.s1.lr_row, ws->u.s1.lg_row, ws->u.s1.lb_row,
-                                       ws->u.s1.lr_row, ws->u.s1.lg_row, ws->u.s1.lb_row,
-                                       s1_sub_w, &ws->extract);
-                hdf_accum_blocks_row_sub(ws->u.s1.lr_row, ws->u.s1.lg_row, ws->u.s1.lb_row,
-                                         ws->u.s1.acc_r, ws->u.s1.acc_g, ws->u.s1.acc_b,
-                                         src->width, b, s1_step);
-                ++n_rows;
-            }
-        } else {
-            for (uint32_t y = y_start; y < y_end; ++y) {
-                if (is_cancelled(job)) return Z8_HDF_CANCELLED;
-                const uint8_t *y_row = src->y + (size_t)y * src->y_stride;
-                uint32_t cy = src->format == Z8_HDF_YCBCR420 ? (y >> 1) : y;
-                const uint8_t *c_row = src->c + (size_t)cy * src->c_stride;
-
-                hdf_ycc_to_rgb_row(y_row, c_row,
-                                   ws->u.s1.r_row, ws->u.s1.g_row, ws->u.s1.b_row,
-                                   src->width, job->monochrome);
-                hdf_srgb_to_lin_row(ws->u.s1.r_row, ws->u.s1.lr_row, src->width);
-                hdf_srgb_to_lin_row(ws->u.s1.g_row, ws->u.s1.lg_row, src->width);
-                hdf_srgb_to_lin_row(ws->u.s1.b_row, ws->u.s1.lb_row, src->width);
-
-                hdf_extract_energy_row(ws->u.s1.lr_row, ws->u.s1.lg_row, ws->u.s1.lb_row,
-                                       ws->u.s1.lr_row, ws->u.s1.lg_row, ws->u.s1.lb_row,
-                                       src->width, &ws->extract);
-                hdf_accum_blocks_row(ws->u.s1.lr_row, ws->u.s1.lg_row, ws->u.s1.lb_row,
-                                     ws->u.s1.acc_r, ws->u.s1.acc_g, ws->u.s1.acc_b,
-                                     src->width, b);
-            }
-            n_rows = bh;
-        }
-
-        uint16_t *gr = ws->grid_r + (size_t)gy * gws;
-        uint16_t *gg = ws->grid_g + (size_t)gy * gws;
-        uint16_t *gb = ws->grid_b + (size_t)gy * gws;
-        for (uint32_t gx = 0; gx < gw; ++gx) {
-            uint32_t area;
-            if (s1_step > 1U) {
-                uint32_t x0 = gx * b;
-                uint32_t x1 = x0 + b;
-                if (x1 > src->width) x1 = src->width;
-                uint32_t k0 = (x0 + s1_mask) >> s1_sh;
-                uint32_t k1 = (x1 + s1_mask) >> s1_sh;
-                uint32_t cnt_x = (k1 > k0) ? (k1 - k0) : 1U;
-                area = cnt_x * n_rows;
-            } else {
-                uint32_t bw = src->width - gx * b;
-                if (bw > b) bw = b;
-                area = bw * bh;
-            }
-            if (area == 1U) {
-                gr[gx] = (uint16_t)ws->u.s1.acc_r[gx];
-                gg[gx] = (uint16_t)ws->u.s1.acc_g[gx];
-                gb[gx] = (uint16_t)ws->u.s1.acc_b[gx];
-            } else {
-                uint32_t half = area >> 1;
-                uint32_t mul = (uint32_t)((1ULL << 32) / area + 1ULL);
-                gr[gx] = (uint16_t)(((uint64_t)(ws->u.s1.acc_r[gx] + half) * mul) >> 32);
-                gg[gx] = (uint16_t)(((uint64_t)(ws->u.s1.acc_g[gx] + half) * mul) >> 32);
-                gb[gx] = (uint16_t)(((uint64_t)(ws->u.s1.acc_b[gx] + half) * mul) >> 32);
-            }
-        }
-        for (uint32_t gx = gw; gx < gws; ++gx) {
-            gr[gx] = gr[gw - 1U];
-            gg[gx] = gg[gw - 1U];
-            gb[gx] = gb[gw - 1U];
-        }
-    }
+    rc = still_dispatch(job, ws, src, still_smp, 0U, 1);
+    if (rc != Z8_HDF_OK) return rc;
 
     /* ---- Stage 2: 3-Scale Separable Optical Pyramid --------------------- */
     uint32_t max_g = gw > gh ? gw : gh;
@@ -598,55 +810,82 @@ int z8_hdf_apply_styled(const z8_hdf_job *job, uint32_t style,
 
     if (is_cancelled(job)) return Z8_HDF_CANCELLED;
 
+    *source_idx_out = source_idx;
+    return Z8_HDF_OK;
+}
+
+int z8_hdf_apply_styled_ex(const z8_hdf_job *job, uint32_t style,
+                           const z8_hdf_optics *optics,
+                           void *workspace, size_t workspace_bytes, int still_smp) {
+    if (!job) return Z8_HDF_E_ARGUMENT;
+    if (job->level == Z8_HDF_OFF) return Z8_HDF_DISABLED;
+    if (style >= Z8_HDF_STYLE_COUNT) return Z8_HDF_E_ARGUMENT;
+
+    uint32_t source_idx = 0;
+    int rc = hdf_prepare_common(job, style, optics, workspace, workspace_bytes,
+                                still_smp, &source_idx);
+    if (rc != Z8_HDF_OK) return rc;
+    HdfWorkspace *ws = (HdfWorkspace *)workspace;
+    (void)source_idx;
+
     /* ---- Stage 3: Fused L1-Tiled Bilinear Upsample & Shoulder Composite - */
     int dirty = 0;
     for (uint32_t pi = 0; pi < job->count; ++pi) {
         const z8_hdf_plane *p = &job->planes[pi];
-        build_upsample_map(p->width, gw, ws->u.s3.gx_arr, ws->u.s3.fx_arr);
+        build_upsample_map(p->width, ws->gw, ws->u.s3.gx_arr, ws->u.s3.fx_arr);
+        if (!job->monochrome)
+            hdf_still_plan_row(ws->u.s3.plan, p->width, ws->u.s3.gx_arr, ws->u.s3.fx_arr);
 
-        for (uint32_t y = 0; y < p->height; ++y) {
-            if (dirty && is_cancelled(job)) {
-                return Z8_HDF_CANCELLED_DIRTY;
-            }
-            uint32_t gy0, gy1, fy_q8;
-            vcoord_map(y, p->height, gh, &gy0, &gy1, &fy_q8);
-
-            hdf_vlerp_row_u16(ws->grid_r + (size_t)gy0 * gws,
-                              ws->grid_r + (size_t)gy1 * gws,
-                              ws->u.s3.vrow_r, gw, fy_q8, HDF_VROW_PAD);
-            if (!job->monochrome) {
-                hdf_vlerp_row_u16(ws->grid_g + (size_t)gy0 * gws,
-                                  ws->grid_g + (size_t)gy1 * gws,
-                                  ws->u.s3.vrow_g, gw, fy_q8, HDF_VROW_PAD);
-                hdf_vlerp_row_u16(ws->grid_b + (size_t)gy0 * gws,
-                                  ws->grid_b + (size_t)gy1 * gws,
-                                  ws->u.s3.vrow_b, gw, fy_q8, HDF_VROW_PAD);
-            }
-
-            uint8_t *y_row = p->y + (size_t)y * p->y_stride;
-            uint32_t cy = p->format == Z8_HDF_YCBCR420 ? (y >> 1) : y;
-            uint8_t *c_row = p->c + (size_t)cy * p->c_stride;
-
-            uint32_t cmode = HDF_CHROMA_422_DIRECT;
-            if (p->format == Z8_HDF_YCBCR420) {
-                if ((y & 1U) == 0U) {
-                    cmode = (y + 1U < p->height) ? HDF_CHROMA_420_EVEN : HDF_CHROMA_422_DIRECT;
-                } else {
-                    cmode = HDF_CHROMA_420_ODD;
-                }
-            }
-
-            hdf_still_composite_row_fast(y_row, c_row,
-                                         ws->u.s3.vrow_r, ws->u.s3.vrow_g, ws->u.s3.vrow_b,
-                                         ws->u.s3.gx_arr, ws->u.s3.fx_arr,
-                                         ws->u.s3.dcb_stash, ws->u.s3.dcr_stash,
-                                         ws->u.s3.tile_scratch, p->width,
-                                         job->level, job->monochrome, cmode);
-            dirty = 1;
-        }
+        rc = still_dispatch(job, ws, p, still_smp, (uint32_t)dirty, 0);
+        if (rc != Z8_HDF_OK) return rc;
+        dirty = 1;
     }
 
     return Z8_HDF_OK;
+}
+
+int z8_hdf_prepare_styled_ex(const z8_hdf_job *job, uint32_t style,
+                             const z8_hdf_optics *optics,
+                             void *workspace, size_t workspace_bytes, int still_smp) {
+    if (!job || job->count != 1U || job->analysis_index != 0U)
+        return Z8_HDF_E_ARGUMENT;
+    if (job->level == Z8_HDF_OFF) return Z8_HDF_DISABLED;
+    if (style >= Z8_HDF_STYLE_COUNT) return Z8_HDF_E_ARGUMENT;
+
+    uint32_t source_idx = 0;
+    int rc = hdf_prepare_common(job, style, optics, workspace, workspace_bytes,
+                                still_smp, &source_idx);
+    if (rc != Z8_HDF_OK) return rc;
+    HdfWorkspace *ws = (HdfWorkspace *)workspace;
+    const z8_hdf_plane *p = &job->planes[0];
+    build_upsample_map(p->width, ws->gw, ws->u.s3.gx_arr, ws->u.s3.fx_arr);
+    if (!job->monochrome) {
+        hdf_still_plan_row(ws->u.s3.plan, p->width, ws->u.s3.gx_arr, ws->u.s3.fx_arr);
+    }
+    ws->prep_magic = HDF_PREP_MAGIC;
+    (void)source_idx;
+    return Z8_HDF_OK;
+}
+
+int z8_hdf_composite_rows(const z8_hdf_job *job, void *workspace, size_t workspace_bytes,
+                          uint32_t row_begin, uint32_t row_end,
+                          int still_smp, int dirty,
+                          z8_hdf_row_clean_fn clean_fn, void *clean_ctx) {
+    if (!job || job->count != 1U || job->analysis_index != 0U)
+        return Z8_HDF_E_ARGUMENT;
+    if (job->level == Z8_HDF_OFF) return Z8_HDF_DISABLED;
+
+    uint32_t source_idx = 0;
+    int rc = validate_job(job, NULL, workspace, workspace_bytes, &source_idx);
+    if (rc != Z8_HDF_OK) return rc;
+    HdfWorkspace *ws = (HdfWorkspace *)workspace;
+    if (ws->prep_magic != HDF_PREP_MAGIC) return Z8_HDF_E_ARGUMENT;
+    const z8_hdf_plane *p = &job->planes[0];
+    if (row_begin >= row_end || row_end > p->height) return Z8_HDF_E_ARGUMENT;
+    if (is_cancelled(job)) return Z8_HDF_CANCELLED;
+    (void)source_idx;
+    return still_dispatch_rows(job, ws, p, still_smp, (uint32_t)(dirty != 0),
+                               row_begin, row_end, clean_fn, clean_ctx);
 }
 
 int z8_hdf_apply_ex(const z8_hdf_job *job, const z8_hdf_optics *optics,
@@ -1051,28 +1290,6 @@ int z8_hdf_live_nv12_1024_ex(uint8_t *y, uint32_t y_stride,
 
 /* ---- V71.7-r4/r5 EVF Fast Optical HDF (1280x{850,852,854,856} NV12) ----- */
 
-typedef void (*Z8HdfSmpStripeFn)(void *ctx, uint32_t row_begin, uint32_t row_end, unsigned worker_idx);
-
-/* Weak default stubs for standalone host builds; strongly overridden by lut_core/smp.c in EL1 */
-__attribute__((weak)) int v71r7_smp_ensure_started(void)
-{
-    return 0;
-}
-
-__attribute__((weak)) int v71r7_smp_run_stripes_copy(uint64_t helper_owner, uint32_t total_rows,
-                                                     uint32_t stripe_rows, Z8HdfSmpStripeFn fn,
-                                                     const void *ctx_src, size_t ctx_bytes,
-                                                     unsigned caller_hb_slot)
-{
-    (void)helper_owner;
-    (void)stripe_rows;
-    (void)ctx_bytes;
-    (void)caller_hb_slot;
-    if (fn && total_rows > 0U) {
-        fn((void *)(uintptr_t)ctx_src, 0U, total_rows, 0U);
-    }
-    return 0;
-}
 
 /* Closed-form exact equivalent of live_vcoord_next() for arbitrary row index cy (0-diff) */
 static inline void live_vcoord_at(uint32_t cy, uint32_t dst_h, uint32_t src_h,

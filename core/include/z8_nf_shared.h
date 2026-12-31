@@ -43,7 +43,6 @@
  *   0xA1171FC00..0xA1171FCFF : Z8P0DcfCapMbox (256 B, 'P0DC' Shoot-Photo DCF write-complete mbox)
  *   0xA1171FD00..0xA1171FD3F : Z8FpF2State (64 B, 256 B slot -> FDFF, 'FPF2' Native Photo f2 bindings)
  *   0xA1171FE00..0xA1171FEFF : Core 2 loader (C2L3)
- *   0xA1171FF00..0xA1171FFFF : Photo performance (FPT1)
  *   0xA11720000..0xA117243FF : AF mailboxes and rings, not general scratch
  *   0xA11724400..0xA117244FF : Z8HilCtrlState (256 B, 'HIL1' USB HIL controller)
  *   0xA11724500..0xA117245FF : Z8UiSharedState (256 B, 'Z8U1' Z8UI active_ctx + shared LVGL host)

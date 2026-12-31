@@ -40,6 +40,7 @@ static int map_grain_rc(int rc)
     case Z8_ZF_GRAIN_DISABLED:        return Z8_FS_INT_BYPASS;
     case Z8_ZF_GRAIN_CANCELLED:       return Z8_FS_INT_CANCELLED;
     case Z8_ZF_GRAIN_CANCELLED_DIRTY: return Z8_FS_INT_CANCELLED_DIRTY;
+    case Z8_ZF_GRAIN_HUNG_SMP:        return Z8_FS_INT_HUNG_SMP;
     case Z8_ZF_GRAIN_E_FORMAT:        return Z8_FS_INT_E_FORMAT;
     case Z8_ZF_GRAIN_E_CAPACITY:      return Z8_FS_INT_E_CAPACITY;
     case Z8_ZF_GRAIN_E_ALIAS:         return Z8_FS_INT_E_ALIAS;
@@ -59,6 +60,17 @@ int z8_fs_stage_grain_run(uint32_t zf_intensity,
                           const z8_fs_stage_plane *planes,
                           void *workspace, size_t workspace_bytes,
                           int (*cancelled)(void *), void *cancel_ctx)
+{
+    return z8_fs_stage_grain_run_ex(zf_intensity, zf_size, zf_blur_mode, zf_maps,
+                                    shot_id, count, planes, workspace, workspace_bytes,
+                                    cancelled, cancel_ctx, 0);
+}
+
+int z8_fs_stage_grain_run_ex(uint32_t zf_intensity, uint32_t zf_size, uint32_t zf_blur_mode,
+                             const void *zf_maps, uint64_t shot_id, uint32_t count,
+                             const z8_fs_stage_plane *planes,
+                             void *workspace, size_t workspace_bytes,
+                             int (*cancelled)(void *), void *cancel_ctx, int still_smp)
 {
     if (!planes || count == 0U || count > Z8_ZF_GRAIN_MAX_PLANES || shot_id == 0U) {
         return Z8_FS_INT_E_ARGUMENT;
@@ -88,6 +100,7 @@ int z8_fs_stage_grain_run(uint32_t zf_intensity,
 
     for (uint32_t i = 0U; i < count; ++i) {
         const z8_fs_stage_plane *sp = &planes[i];
+        if (sp->format != Z8_FS_INT_FMT_NV16) still_smp = 0;
         z8_zf_grain_plane *dp = &job.planes[i];
         dp->y = sp->y;
         dp->y_bytes = sp->y_bytes;
@@ -100,7 +113,7 @@ int z8_fs_stage_grain_run(uint32_t zf_intensity,
         dp->reserved[2] = 0U;
     }
 
-    int rc = z8_zf_grain_apply_group(&job, workspace, workspace_bytes);
+    int rc = z8_zf_grain_apply_group_ex(&job, workspace, workspace_bytes, still_smp);
     return map_grain_rc(rc);
 }
 

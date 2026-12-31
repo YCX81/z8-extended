@@ -41,6 +41,7 @@
 
 typedef struct {
     uint8_t *buf;
+    uint64_t dma;
     uint32_t size;
     int      freed;
 } MockAllocRec;
@@ -131,6 +132,7 @@ static int mock_allocate(void *ctx, uint32_t requested, struct z8_nfsp_allocatio
     memset(ptr, 0xCC, sz);
     uint32_t idx = m->alloc_count++;
     m->allocs[idx].buf = (uint8_t *)ptr;
+    m->allocs[idx].dma = m->next_dma;
     m->allocs[idx].size = sz;
     m->allocs[idx].freed = 0;
 
@@ -159,6 +161,21 @@ static void mock_release(void *ctx, struct z8_nfsp_allocation *blk)
     m->release_count++;
     memset(blk, 0, sizeof(*blk));
     pthread_mutex_unlock(&m->alloc_mu);
+}
+
+static uint8_t *mock_cpu_for_dma(MockCam *m, uint64_t dma, uint32_t bytes)
+{
+    if (!m) {
+        return NULL;
+    }
+    for (uint32_t i = 0U; i < m->alloc_count; ++i) {
+        MockAllocRec *rec = &m->allocs[i];
+        if (!rec->freed && rec->buf && dma >= rec->dma &&
+            dma - rec->dma <= rec->size && bytes <= rec->size - (dma - rec->dma)) {
+            return rec->buf + (dma - rec->dma);
+        }
+    }
+    return NULL;
 }
 
 static const uint8_t *mock_map_source(void *ctx, uint64_t dma, uint32_t bytes)
@@ -929,6 +946,52 @@ static void test_arena_alloc_no_512m_window_straddle(void)
     printf("[PASS] Test 8: arena_alloc 512 MiB XM6 IOMMU window straddle avoidance (3 split positions)\n");
 }
 
+static void test_cleanup_active_waits_for_worker_ready(void)
+{
+    MockCam m;
+    mock_cam_init(&m);
+    struct z8_nfsp_ops ops;
+    make_ops(&m, &ops);
+    struct z8_native_filmsim_photo p;
+    z8_nfsp_init(&p, &ops);
+    Z8FilmSimConfig cfg;
+    make_hdf_cfg(&cfg);
+
+    assert(z8_nfsp_begin(&p, m.ctx_va, &cfg, 200u) == 1);
+    z8_nfsp_wait_return(&p, m.outer_va, 0x80000u, 1u);
+    z8_nfsp_wait_return(&p, m.outer_va, 0x40000u, 1u);
+    z8_nfsp_wait_return(&p, m.outer_va, 0x200000u, 1u);
+    z8_nfsp_wait_return(&p, m.outer_va, 0x40u, 1u);
+    z8_nfsp_thumbnail_return(&p, m.outer_va, 1u);
+    uint64_t g = z8_nfsp_context_generation(&p, m.ctx_va);
+    assert(g && z8_nfsp_prepare_generation(&p, m.ctx_va, g, 1000u, 30000000u));
+    assert(p.phase == Z8_NFSP_PENDING);
+
+    uint64_t cg = z8_nfsp_cleanup_begin(&p, m.outer_va);
+    assert(cg != 0u);
+    assert(p.phase == Z8_NFSP_PENDING && !p.cancel && !p.retire);
+    assert(!z8_nfsp_cleanup_poll(&p, cg));
+
+    z8_nfsp_worker(&p);
+    assert(p.phase == Z8_NFSP_READY && p.reason == Z8_NFSP_NONE);
+    assert(z8_nfsp_cleanup_poll(&p, cg) == 1);
+    z8_nfsp_cleanup_end(&p, cg);
+    assert(p.phase == Z8_NFSP_READY && p.block_count > 0u && !p.retire);
+
+    uint8_t hw[0x50] = {0}, params[sizeof(hw)], desc[Z8_PHOTO_DESCRIPTOR_BYTES];
+    w64(hw + 8u, m.res_main_va + 0x30u);
+    assert(z8_nfsp_engine_begin(&p, m.outer_va, hw, params, desc));
+    z8_nfsp_engine_end(&p, 1u);
+
+    uint64_t cg2 = z8_nfsp_cleanup_begin(&p, m.outer_va);
+    assert(cg2 != 0u && z8_nfsp_cleanup_poll(&p, cg2) == 1);
+    z8_nfsp_cleanup_end(&p, cg2);
+    assert(p.phase == Z8_NFSP_IDLE && p.block_count == 0u);
+    assert(m.release_count == m.alloc_count);
+    mock_cam_destroy(&m);
+    printf("[PASS] Test 9: early cleanup waits for active worker without cancelling graded output\n");
+}
+
 int main(void)
 {
     test_review_swap_both_scalers();
@@ -939,6 +1002,7 @@ int main(void)
     test_grain_only_y_only_review_swap();
     test_review_commits_against_soft_cancel();
     test_arena_alloc_no_512m_window_straddle();
-    printf("ALL 8 AUTO IMAGE REVIEW + 512M WINDOW HOST TESTS PASSED!\n");
+    test_cleanup_active_waits_for_worker_ready();
+    printf("ALL 9 AUTO IMAGE REVIEW + 512M WINDOW HOST TESTS PASSED!\n");
     return 0;
 }

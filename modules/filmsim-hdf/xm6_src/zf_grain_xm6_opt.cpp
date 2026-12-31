@@ -332,6 +332,8 @@ typedef struct {
     uint32_t row_seed_jump[32];                                                               /*    128 B */
     uint32_t gf2_a[32];                                                                       /*    128 B */
     uint32_t gf2_b[32];                                                                       /*    128 B */
+    uint32_t jump_pow[XM6_ZF_PREP_CACHE_POWERS][32] __attribute__((aligned(32)));              /*  1,792 B */
+    uint32_t prep_hdr[XM6_ZF_PREP_CACHE_HEADER_BYTES / 4U] __attribute__((aligned(32)));       /*    128 B */
     int32_t  std_tone_32_223;                                                                 /*      4 B */
     int32_t  gm_small_127;                                                                    /*      4 B */
     int32_t  gm_small_511;                                                                    /*      4 B */
@@ -1490,6 +1492,49 @@ static XM6_COLD void fill_x_idx_chunk(uint8_t *dst, uint32_t x_start, uint32_t l
     }
 }
 
+static XM6_COLD int prep_cache_load(Xm6ZfIdmScratch *sc,
+                                    const TFilmGrainInputParam *in,
+                                    uint64_t cache_addr, uint32_t b32,
+                                    int is_10bit, const Xm6DmaOps *dma)
+{
+    Xm6GrainPrepCacheHeader *hdr =
+        (Xm6GrainPrepCacheHeader *)(void *)sc->prep_hdr;
+    dma->dma_ext_to_idm(sc->prep_hdr, cache_addr, XM6_ZF_PREP_CACHE_HEADER_BYTES);
+    if (!xm6_zf_prep_cache_header_matches(hdr, in, b32, is_10bit)) {
+        return 0;
+    }
+    dma->dma_ext_to_idm(sc->jump_pow,
+                        cache_addr + (uint64_t)XM6_ZF_PREP_CACHE_JUMP_OFFSET,
+                        (uint32_t)sizeof(sc->jump_pow));
+    dma->dma_ext_to_idm(sc->idx_lut,
+                        cache_addr + (uint64_t)XM6_ZF_PREP_CACHE_IDX_OFFSET,
+                        (uint32_t)sizeof(sc->idx_lut));
+    dma->dma_ext_to_idm(sc->tone_lut,
+                        cache_addr + (uint64_t)XM6_ZF_PREP_CACHE_TONE_OFFSET,
+                        (uint32_t)sizeof(sc->tone_lut));
+    dma->dma_ext_to_idm(sc->grain_map,
+                        cache_addr + (uint64_t)XM6_ZF_PREP_CACHE_MAP_OFFSET,
+                        XM6_ZF_PREP_CACHE_MAP_BYTES);
+    sc->gm_small_127 = hdr->gm_small_127;
+    sc->gm_small_511 = hdr->gm_small_511;
+    sc->gm_small_16383 = hdr->gm_small_16383;
+    sc->std_tone_32_223 = hdr->std_tone_32_223;
+    xm6_vpu_memcpy(sc->row_seed_jump, sc->jump_pow[0],
+                   (uint32_t)sizeof(sc->row_seed_jump));
+    return 1;
+}
+
+static XM6_COLD uint32_t prep_seed_advance(const Xm6ZfIdmScratch *sc,
+                                           uint32_t seed, uint32_t rows)
+{
+    for (uint32_t bit = 0U; rows != 0U && bit < XM6_ZF_PREP_CACHE_POWERS; ++bit, rows >>= 1) {
+        if ((rows & 1U) != 0U) {
+            seed = zf_xm6_gf2_mat_vec(sc->jump_pow[bit], seed);
+        }
+    }
+    return seed;
+}
+
 extern "C" XM6_MINSIZE int32_t zf_grain_xm6_run(const TFilmGrainInputParam *in,
                                     const TFilmGrainOutputParam *out,
                                     void *idm_workspace,
@@ -1517,6 +1562,7 @@ extern "C" XM6_MINSIZE int32_t zf_grain_xm6_run(const TFilmGrainInputParam *in,
     }
     uint32_t w = (uint32_t)in->src.width;
     uint32_t h = (uint32_t)in->src.height;
+    uint32_t b32 = (w + 31U) >> 5;
     int is_10bit = (in->src.format == XM6_ZF_FMT_Y10_3IN4 || in->src.format == XM6_ZF_FMT_HIF10_420) ? 1 : 0;
     uint32_t min_stride = is_10bit ? (zf_udiv32(w + 2U, 3U) * 4U) : w;
     if (h > ZF_MAX_HEIGHT || (uint32_t)in->src.stride[0] < min_stride || (uint32_t)out->stride[0] < min_stride) {
@@ -1590,7 +1636,17 @@ extern "C" XM6_MINSIZE int32_t zf_grain_xm6_run(const TFilmGrainInputParam *in,
 #endif
 
     Xm6ZfIdmScratch *sc = (Xm6ZfIdmScratch *)idm_workspace;
-    prepare_tables(sc, in, dma, is_10bit);
+    uint64_t prep_cache_addr = ((uint64_t)in->reserved_7c << 32) |
+                               (uint64_t)in->reserved_6c;
+    int prep_cache = (in->reserved_5c == XM6_ZF_PREP_CACHE_MAGIC &&
+                      prep_cache_addr != 0ULL && (prep_cache_addr & 15ULL) == 0ULL);
+    int prep_cached = 0;
+    if (prep_cache) {
+        prep_cached = prep_cache_load(sc, in, prep_cache_addr, b32, is_10bit, dma);
+    }
+    if (!prep_cached) {
+        prepare_tables(sc, in, dma, is_10bit);
+    }
 
     uint32_t seed0 = (in->prng_seed == 0U) ? XM6_ZF_DEFAULT_SEED : in->prng_seed;
     int sharp = (is_10bit || (in->z8_mode_flags & XM6_ZF_MODE_SHARP)) ? 1 : 0;
@@ -1603,7 +1659,6 @@ extern "C" XM6_MINSIZE int32_t zf_grain_xm6_run(const TFilmGrainInputParam *in,
     uint32_t S = in->tile_step;
     uint32_t period = M * P;
     int fast_idx = (period <= ZF_IDX_BUF_LEN && period + ZF_TILE_W + 16U <= ZF_IDX_BUF_LEN);
-    uint32_t b32 = (w + 31U) >> 5;
 
     uint64_t src_base = in->src.plane_addr[0];
     uint64_t dst_base = out->plane_addr[0];
@@ -1613,7 +1668,9 @@ extern "C" XM6_MINSIZE int32_t zf_grain_xm6_run(const TFilmGrainInputParam *in,
     /* Fast path: blur == 0 */
     if (r1 == 0U && r2 == 0U) {
         uint32_t state = seed0;
-        if (row_start > 0U) {
+        if (prep_cached) {
+            state = prep_seed_advance(sc, seed0, row_start);
+        } else if (row_start > 0U) {
             zf_xm6_build_xorshift_jump_matrix(b32 * row_start, sc->row_seed_jump, sc->gf2_a, sc->gf2_b);
             state = zf_xm6_gf2_mat_vec(sc->row_seed_jump, state);
         }
@@ -1681,12 +1738,14 @@ extern "C" XM6_MINSIZE int32_t zf_grain_xm6_run(const TFilmGrainInputParam *in,
     }
 
     uint32_t seed_y0 = seed0;
-    if (y_in_start > 0U) {
+    if (prep_cached) {
+        seed_y0 = prep_seed_advance(sc, seed0, y_in_start);
+    } else if (y_in_start > 0U) {
         zf_xm6_build_xorshift_jump_matrix(b32 * y_in_start, sc->row_seed_jump, sc->gf2_a, sc->gf2_b);
         seed_y0 = zf_xm6_gf2_mat_vec(sc->row_seed_jump, seed0);
     }
 
-    if (multi_strip) {
+    if (!prep_cached && multi_strip) {
         zf_xm6_build_xorshift_jump_matrix(b32, sc->row_seed_jump, sc->gf2_a, sc->gf2_b);
     }
 

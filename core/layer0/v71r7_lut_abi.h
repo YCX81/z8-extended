@@ -24,6 +24,7 @@
 #define V71R7_DRAM_IO_GATE_VA       UINT64_C(0xA11640040)
 #ifdef V71R7_HOST_TEST
 #define V71R7_DRAM_HOST_MOD_VA      UINT64_C(0xA11640048) /* 4B host mock: 0=loaded, 1=disabled */
+#define V71R7_DRAM_HOST_RELEASE_VA  UINT64_C(0xA1164004C) /* 4B host mock: release mode */
 #endif
 #define V71R7_DRAM_PV_TELEM_VA      UINT64_C(0xA11640180) /* 128 B 'PVTR' preview tear/jelly TLV  */
 #define V71R7_DRAM_PV_SCRATCH_VA    UINT64_C(0xA11640200) /* 224 B ring-dist & VSync flip scratch */
@@ -42,6 +43,7 @@
 #define V71R7_WLM_INFLIGHT_VA       UINT64_C(0xA1171B054)
 #define V71R7_PB_IO_INFLIGHT_VA     UINT64_C(0xA1171B058)
 #define V71R7_STANDBY_EPOCH_VA      UINT64_C(0xA1171B05C)
+#define V71R7_CONT_MODE_VA          UINT64_C(0xA03D7C7A4) /* 0=S,1=CH(H),2=CL(L),3=C30,4=C120,5=C60,6=C15 */
 
 /* Host-testable pointer indirection (on EL1 AArch64 compiles to fixed DRAM VA) */
 #ifdef V71R7_HOST_TEST
@@ -368,7 +370,7 @@ static inline int fx_z8_lut_path(const char *path) {
 typedef struct {
     uint32_t magic;               /* +0:  V71R7_ANCHOR_MAGIC */
     uint32_t flags;               /* +4:  bit0: neon_disabled, bit1: pool_suspended, bit2: lut_active, bit3: wysiwyg_active */
-    void    *lut_core_ctx;        /* +8:  Heap-allocated compiled LUT + SMP + active 3D/1D table */
+    void    *lut_core_ctx;        /* +8:  Heap-allocated compiled LUT + SMP + active 3D table */
     void    *layer0_ctx;          /* +16: Heap-allocated Layer 0 provider + photo_workspace state */
     void    *menu_ctx;            /* +24: Heap-allocated Photo Menu + catalog + journal + worker state */
     uint32_t output_permit;       /* +32: Atomic permit counter for FxZ8LutOutput */
@@ -488,6 +490,30 @@ static inline void v71r7_host_set_lut_module_loaded(int loaded) {
 }
 #endif
 
+static inline uint32_t v71r7_lut_release_mode(void) {
+#ifdef V71R7_HOST_TEST
+    return __atomic_load_n(V71R7_DRAM_PTR(uint32_t, V71R7_DRAM_HOST_RELEASE_VA),
+                           __ATOMIC_ACQUIRE);
+#else
+    return __atomic_load_n((const volatile uint32_t *)(uintptr_t)V71R7_CONT_MODE_VA,
+                           __ATOMIC_ACQUIRE);
+#endif
+}
+
+/* LUT is available only for Single (0) and Low-speed continuous CL (2).
+ * Continuous High CH (1) and C15/C30/C60/C120 (3..6) exceed 10 fps and are hard-gated. */
+static inline int v71r7_lut_cont_speed_allowed(void) {
+    uint32_t mode = v71r7_lut_release_mode() & 0xFFu;
+    return mode == 0u || mode == 2u;
+}
+
+#ifdef V71R7_HOST_TEST
+static inline void v71r7_host_set_lut_release_mode(uint32_t mode) {
+    __atomic_store_n(V71R7_DRAM_PTR(uint32_t, V71R7_DRAM_HOST_RELEASE_VA),
+                     mode, __ATOMIC_RELEASE);
+}
+#endif
+
 static inline uint8_t v71r7_lut_effective_master_on(void) {
     const V71r7DramAnchor *a = v71r7_anchor();
     if (__atomic_load_n(&a->magic, __ATOMIC_ACQUIRE) != V71R7_ANCHOR_MAGIC) {
@@ -511,7 +537,8 @@ static inline uint8_t v71r7_lut_effective_stage_mask(void) {
 }
 
 static inline int v71r7_lut_is_enabled_for(uint32_t stage_bit) {
-    return v71r7_lut_is_module_loaded() &&
+    return v71r7_lut_cont_speed_allowed() &&
+           v71r7_lut_is_module_loaded() &&
            v71r7_lut_effective_master_on() != 0u &&
            ((v71r7_lut_effective_stage_mask() & stage_bit) != 0u);
 }
@@ -557,7 +584,7 @@ typedef struct {
     uint8_t  still_on;           /* +10:  0/1 */
     uint8_t  live_on;            /* +11:  0/1 */
     uint8_t  active_drive;       /* +12:  'A' or 'B' from CSL1 */
-    uint8_t  is_1d_separable;    /* +13:  0/1 */
+    uint8_t  reserved_13;        /* +13:  reserved, 0 */
     uint8_t  neon_allowed;       /* +14:  0/1 */
     uint8_t  quarantined;        /* +15:  0/1 */
     uint8_t  lut_active;         /* +16:  0/1 */
@@ -762,7 +789,7 @@ uint32_t v71r7_smp_online_helpers(void);
 void     v71r7_smp_get_helper_sentinels(uint32_t out[3]);
 
 /* --- Active .cube LUT runtime API (work/lut_core/lut_runtime.c) --- */
-/* Prepare/compile a .cube file from buffer (1D separable XM6 curves + 3D cube table) */
+/* Prepare/compile a .cube file from buffer (all inputs use the 3D cube path) */
 int v71r7_lut_prepare_from_buffer(const uint8_t *buf, uint32_t bytes, const char *path,
                                   uint32_t generation, FxZ8LutProgress *prog_out);
 /* Streaming .cube parser (V71.7-r6: ~213 KiB peak heap vs 3 MiB doubling buffer, 0 OOM on 33^3 .cube) */
@@ -773,9 +800,13 @@ int   v71r7_lut_stream_commit(void *stream_handle, const char *path, uint32_t ge
                               FxZ8LutProgress *prog_out);
 void  v71r7_lut_stream_abort(void *stream_handle);
 void v71r7_lut_clear_active(void);
-int v71r7_lut_is_active(uint32_t *gen_out, int *is_1d_separable_out);
-int v71r7_lut_is_active_for(uint32_t stage_bit, uint32_t *gen_out, int *is_1d_separable_out);
-/* Apply active LUT Stage 0 to Still NV16 plane (XM6 Op12 if 1D separable, else SMP+NEON 3D) */
+/* Each step builds a bounded slice of the optional exact still table.
+ * Returns 1 only for a complete table. Release returns 1 once unpinned. */
+int v71r7_lut_exact_step(void);
+int v71r7_lut_exact_release(void);
+int v71r7_lut_is_active(uint32_t *gen_out);
+int v71r7_lut_is_active_for(uint32_t stage_bit, uint32_t *gen_out);
+/* Apply active LUT Stage 0 to Still NV16 plane via the 3D table/cache path */
 int v71r7_lut_apply_still_nv16(uint8_t *y, uint8_t *uv, uint32_t width, uint32_t height,
                                uint32_t y_stride, uint32_t uv_stride,
                                uint32_t *cache_words_4mib, uint32_t *cache_gen_inout);
@@ -797,6 +828,17 @@ int v71r7_lut_apply_nv12_rows(uint8_t *y, uint8_t *uv,
                               uint32_t *cache_4mib, uint32_t *cache_gen_inout,
                               uint32_t first_row, uint32_t end_row,
                               int use_smp);
+/* V71.8 fused Stage 0 LUT + Stage 2 live film-grain overlay on NV12.
+ * grain_tile512x256 points to the pre-baked 512x256 int8 twisted-torus view.
+ * Bit-identical to v71r7_lut_apply_nv12_rows() followed by the live grain pass.
+ * Y rows are dc cvac-cleaned inline and completed with DSB before return. */
+int v71r7_lut_apply_nv12_rows_grain(uint8_t *y, uint8_t *uv,
+                                    uint32_t width, uint32_t height,
+                                    uint32_t y_stride, uint32_t uv_stride,
+                                    uint32_t *cache_4mib, uint32_t *cache_gen_inout,
+                                    uint32_t first_row, uint32_t end_row,
+                                    int use_smp,
+                                    const int8_t *grain_tile512x256);
 /* V71.7-r7 fast L2-resident 528 KiB pre-baked 64x64x33 YCbCr 3D LUT NV12 path
  * (lazily bakes 64 Cr slices across 2 SMP cores on generation change, 0 cache misses!). */
 int v71r7_lut_apply_nv12_baked(uint8_t *y, uint8_t *uv, uint32_t width, uint32_t height,
@@ -816,6 +858,7 @@ void      v71r7_layer0_pool_resume(void);  /* Re-arm workspace lazily when retur
 void      v71r7_layer0_power_off_sync(void);
 void      v71r7_layer0_power_cancel_sync(void);
 void      v71r7_layer0_notify_lut_changed(uint32_t generation, int active);
+int       v71r7_layer0_rebuild_preview_cache(uint32_t generation);
 void      v71r7_layer0_cache_invalidate_before_swap(void);
 uint32_t  v71r7_layer0_worker_step(void);
 void      v71r7_layer0_get_metrics(FxZ8RearFlightMetrics *out);

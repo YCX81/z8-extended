@@ -16,3 +16,10 @@ ZF_GRAIN.BIN
 *.cube
 /modules/sq-video/src/sq_native_ro_tables.c
 /modules/sq-video/src/sq_native_tables.json
+/modules/filmsim-hdf/tests/run_lut_burst.sh
+/modules/filmsim-hdf/tests/run_lut_capture.sh
+/modules/filmsim-hdf/tests/run_xm6_gcc.sh
+/modules/filmsim-hdf/tests/test_lut_burst.c
+/modules/filmsim-hdf/tests/test_lut_capture_host.c
+/modules/filmsim-hdf/tests/test_lut_exact.c
+/modules/filmsim-hdf/tests/test_lut_paced.h

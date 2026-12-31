@@ -307,6 +307,7 @@ typedef struct {
     void    *(*font_record_ptr)(void *user, uint32_t font);
     void    *(*text_record_ptr)(void *user, uint32_t index);
     void    *(*disabled_flags_ptr)(void *user);
+    void     (*parent_disable)(void *user, uint32_t disable);
 } PhotoMenuPlatOps;
 #endif
 
@@ -382,6 +383,8 @@ typedef struct {
     uint32_t rear_retiring;
     uint32_t rear_presented;
     uint32_t media_fault;
+    uintptr_t parent_gate_container;
+    uint32_t parent_gate_disabled;
     uint32_t lut_generation;
     FxResult save_result;
     char     drive;
@@ -468,6 +471,7 @@ int  photo_catalog_scan_directory(const char *category, int32_t direction, const
 uint32_t photo_text_lookup(int32_t language, int32_t id, const uint16_t **text, uint32_t *bytes);
 int      v71r7_photo_menu_lookup_text(int32_t language, uint32_t text_id,
                                       const uint16_t **text_out, uint32_t *bytes_out);
+void     photo_ui_sync_parent_gate(void);
 /* Declared in v71r7_lut_abi.h:
  *   int v71r7_photo_menu_resolve_text(uint32_t text_id, uint16_t *dst_utf16, uint32_t max_chars); */
 void     photo_ui_deactivate(void);
@@ -476,6 +480,7 @@ void     photo_lut_timer(void);
 int      photo_lut_entry(void *page);
 int      photo_lut_exit(void *page);
 int      photo_lut_refresh(void *page);
+int      photo_lut_parent_activate(void *action);
 int      photo_lut_activate(void *action);
 int      photo_lut_back_action(void *action);
 

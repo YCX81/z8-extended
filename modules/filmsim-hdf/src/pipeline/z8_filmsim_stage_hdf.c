@@ -5,6 +5,7 @@
  */
 #include "z8_filmsim_stages.h"
 #include "z8_hdf.h"
+#include <string.h>
 
 static int map_hdf_rc(int rc)
 {
@@ -31,6 +32,15 @@ int z8_fs_stage_hdf_run(uint32_t hdf_level,
                         const z8_fs_stage_plane *planes,
                         void *workspace, size_t workspace_bytes,
                         int (*cancelled)(void *), void *cancel_ctx)
+{
+    return z8_fs_stage_hdf_run_ex(hdf_level, shot_id, count, analysis_index, planes,
+                                  workspace, workspace_bytes, cancelled, cancel_ctx, 0);
+}
+
+int z8_fs_stage_hdf_run_ex(uint32_t hdf_level, uint64_t shot_id, uint32_t count,
+                           uint32_t analysis_index, const z8_fs_stage_plane *planes,
+                           void *workspace, size_t workspace_bytes,
+                           int (*cancelled)(void *), void *cancel_ctx, int still_smp)
 {
     uint32_t lvl = hdf_level & 0x0FU;
     uint32_t sty = (hdf_level >> 4U) & 0x0FU;
@@ -111,6 +121,84 @@ int z8_fs_stage_hdf_run(uint32_t hdf_level,
         dp->shot_id = shot_id;
     }
 
-    int rc = z8_hdf_apply_styled(&job, sty, NULL, workspace, workspace_bytes);
+    int rc = z8_hdf_apply_styled_ex(&job, sty, NULL, workspace, workspace_bytes, still_smp);
+    return map_hdf_rc(rc);
+}
+
+static int stage_hdf_single_job(z8_hdf_job *job, uint32_t hdf_level, uint64_t shot_id,
+                                const z8_fs_stage_plane *plane,
+                                int (*cancelled)(void *), void *cancel_ctx)
+{
+    uint32_t lvl = hdf_level & 0x0FU;
+    uint32_t sty = (hdf_level >> 4U) & 0x0FU;
+    if ((hdf_level & ~0xFFU) != 0U || lvl > Z8_HDF_STRONG || sty >= Z8_HDF_STYLE_COUNT)
+        return Z8_FS_INT_E_ARGUMENT;
+    if (!plane) return Z8_FS_INT_E_ARGUMENT;
+    if (plane->format != Z8_FS_INT_FMT_NV16 && plane->format != Z8_FS_INT_FMT_NV12)
+        return Z8_FS_INT_E_FORMAT;
+    memset(job, 0, sizeof(*job));
+    job->abi = Z8_HDF_ABI;
+    job->level = lvl;
+    job->count = 1U;
+    job->analysis_index = 0U;
+    job->shot_id = shot_id;
+    job->monochrome = 0U;
+    job->exposure_known = 0U;
+    job->scene_ev256 = 0;
+    job->white[0] = 255U;
+    job->white[1] = 255U;
+    job->white[2] = 255U;
+    job->cancelled = cancelled;
+    job->cancel_context = cancel_ctx;
+    z8_hdf_plane *dp = &job->planes[0];
+    dp->y = plane->y;
+    dp->c = plane->c;
+    dp->y_bytes = plane->y_bytes;
+    dp->c_bytes = plane->c_bytes;
+    dp->width = plane->width;
+    dp->height = plane->height;
+    dp->y_stride = plane->y_stride;
+    dp->c_stride = plane->c_stride;
+    dp->format = (plane->format == Z8_FS_INT_FMT_NV12)
+                     ? Z8_HDF_YCBCR420 : Z8_HDF_YCBCR422;
+    dp->shot_id = shot_id;
+    return Z8_FS_INT_OK;
+}
+
+int z8_fs_stage_hdf_prepare(uint32_t hdf_level, uint64_t shot_id,
+                            const z8_fs_stage_plane *plane,
+                            void *workspace, size_t workspace_bytes,
+                            int (*cancelled)(void *), void *cancel_ctx,
+                            int still_smp)
+{
+    uint32_t lvl = hdf_level & 0x0FU;
+    uint32_t sty = (hdf_level >> 4U) & 0x0FU;
+    if ((hdf_level & ~0xFFU) == 0U && lvl == Z8_HDF_OFF) return Z8_FS_INT_BYPASS;
+    if (!workspace || workspace_bytes < Z8_HDF_WORKSPACE_BYTES)
+        return Z8_FS_INT_E_WORKSPACE;
+    z8_hdf_job job;
+    int rc = stage_hdf_single_job(&job, hdf_level, shot_id, plane, cancelled, cancel_ctx);
+    if (rc != Z8_FS_INT_OK) return rc;
+    rc = z8_hdf_prepare_styled_ex(&job, sty, NULL, workspace, workspace_bytes, still_smp);
+    return map_hdf_rc(rc);
+}
+
+int z8_fs_stage_hdf_composite_rows(uint32_t hdf_level, uint64_t shot_id,
+                                   const z8_fs_stage_plane *plane,
+                                   void *workspace, size_t workspace_bytes,
+                                   uint32_t row_begin, uint32_t row_end,
+                                   int (*cancelled)(void *), void *cancel_ctx,
+                                   int still_smp, int dirty,
+                                   z8_fs_hdf_clean_fn clean_fn, void *clean_ctx)
+{
+    uint32_t lvl = hdf_level & 0x0FU;
+    if ((hdf_level & ~0xFFU) == 0U && lvl == Z8_HDF_OFF) return Z8_FS_INT_BYPASS;
+    if (!workspace || workspace_bytes < Z8_HDF_WORKSPACE_BYTES)
+        return Z8_FS_INT_E_WORKSPACE;
+    z8_hdf_job job;
+    int rc = stage_hdf_single_job(&job, hdf_level, shot_id, plane, cancelled, cancel_ctx);
+    if (rc != Z8_FS_INT_OK) return rc;
+    rc = z8_hdf_composite_rows(&job, workspace, workspace_bytes, row_begin, row_end,
+                               still_smp, dirty, (z8_hdf_row_clean_fn)clean_fn, clean_ctx);
     return map_hdf_rc(rc);
 }

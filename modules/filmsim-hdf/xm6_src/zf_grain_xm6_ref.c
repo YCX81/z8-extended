@@ -167,6 +167,7 @@ typedef struct {
     uint32_t row_seed_jump[32];                                  /*    128 B */
     uint32_t gf2_a[32];                                          /*    128 B */
     uint32_t gf2_b[32];                                          /*    128 B */
+    uint32_t prep_hdr[XM6_ZF_PREP_CACHE_HEADER_BYTES / 4U];      /*    128 B */
 } Xm6ZfIdmScratch;
 
 /* Note: total sizeof(Xm6ZfIdmScratch) ~ 98,992 B if map=128x128, or 80,000 B if map=83x83.
@@ -503,6 +504,32 @@ static void prepare_tables(Xm6ZfIdmScratch *sc, const TFilmGrainInputParam *in, 
     }
 }
 
+static int prep_cache_load(Xm6ZfIdmScratch *sc, const TFilmGrainInputParam *in,
+                           uint64_t cache_addr, uint32_t b32, const Xm6DmaOps *dma)
+{
+    Xm6GrainPrepCacheHeader *hdr = (Xm6GrainPrepCacheHeader *)(void *)sc->prep_hdr;
+    dma->dma_ext_to_idm(sc->prep_hdr, cache_addr, XM6_ZF_PREP_CACHE_HEADER_BYTES);
+    if (in->mapB_addr != 0ULL ||
+        !xm6_zf_prep_cache_hdr_matches_scalars(
+            hdr, hdr->mapA_addr, hdr->mapB_addr,
+            in->map_dim, in->mapA_dim, in->mapB_dim,
+            in->tile_period, in->tile_step,
+            in->tone_knee_lo, in->tone_knee_hi,
+            in->map_blend_weight, 0U, b32)) {
+        return 0;
+    }
+    dma->dma_ext_to_idm(sc->idx_lut,
+                        cache_addr + (uint64_t)XM6_ZF_PREP_CACHE_IDX_OFFSET,
+                        ZF_IDX_BUF_LEN);
+    dma->dma_ext_to_idm(sc->tone_lut,
+                        cache_addr + (uint64_t)XM6_ZF_PREP_CACHE_TONE_OFFSET,
+                        (uint32_t)sizeof(sc->tone_lut));
+    dma->dma_ext_to_idm(sc->grain_map,
+                        cache_addr + (uint64_t)XM6_ZF_PREP_CACHE_MAP_OFFSET,
+                        XM6_ZF_PREP_CACHE_MAP_BYTES);
+    return 1;
+}
+
 static void fill_x_idx_chunk(uint8_t *dst, uint32_t x_start, uint32_t len,
                              uint32_t M, uint32_t P, uint32_t S)
 {
@@ -539,6 +566,7 @@ int32_t zf_grain_xm6_run(const TFilmGrainInputParam *in,
     }
     uint32_t w = (uint32_t)in->src.width;
     uint32_t h = (uint32_t)in->src.height;
+    uint32_t b32 = (w + 31U) >> 5;
     if (h > ZF_MAX_HEIGHT || (uint32_t)in->src.stride[0] < w || (uint32_t)out->stride[0] < w) {
         return XM6_DSP_ERR_INVALID_PARAM;
     }
@@ -549,7 +577,18 @@ int32_t zf_grain_xm6_run(const TFilmGrainInputParam *in,
     const Xm6DmaOps *dma = dma_ops ? dma_ops : &default_ops;
 
     Xm6ZfIdmScratch *sc = (Xm6ZfIdmScratch *)idm_workspace;
-    prepare_tables(sc, in, dma);
+    uint64_t prep_cache_addr = ((uint64_t)in->reserved_7c << 32) |
+                               (uint64_t)in->reserved_6c;
+    int is_10bit = (in->src.format == XM6_ZF_FMT_Y10_3IN4 ||
+                    in->src.format == XM6_ZF_FMT_HIF10_420) ? 1 : 0;
+    int prep_cached = 0;
+    if (in->reserved_5c == XM6_ZF_PREP_CACHE_MAGIC &&
+        prep_cache_addr != 0ULL && (prep_cache_addr & 15ULL) == 0ULL && !is_10bit) {
+        prep_cached = prep_cache_load(sc, in, prep_cache_addr, b32, dma);
+    }
+    if (!prep_cached) {
+        prepare_tables(sc, in, dma);
+    }
 
     uint32_t seed0 = (in->prng_seed == 0U) ? XM6_ZF_DEFAULT_SEED : in->prng_seed;
     int sharp = (in->z8_mode_flags & XM6_ZF_MODE_SHARP) ? 1 : 0;

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-only
-# Standalone freestanding AArch64 builder for the 16 FilmSim/HDF EL1 units
+# Standalone freestanding AArch64 builder for the 15 FilmSim/HDF EL1 units
 # (Nikon Zf Film Grain + 3-Style Optical HDF + HDA1 Async + CEVA-XM6 Core 0 Bridge).
-# Compiles 14 non-kernel units strictly scalar (-mgeneral-regs-only) and ONLY
+# Compiles 13 non-kernel units strictly scalar (-mgeneral-regs-only) and ONLY
 # the 2 CPU2 worker kernel units with AArch64 NEON (0 FP, 0 .data/.bss).
 set -euo pipefail
 
@@ -67,7 +67,6 @@ SCALAR_UNITS=(
   "06:zf_grain/z8_zf_grain.c"
   "08:pipeline/z8_filmsim_pipeline.c"
   "09:pipeline/z8_filmsim_stage_hdf.c"
-  "10:photo/z8_hdf_async.c"
   "11:pipeline/z8_filmsim_stage_grain.c"
   "12:pipeline/z8_filmsim_assets.c"
   "13:photo/z8_photo_source.c"
@@ -113,4 +112,4 @@ if [[ "$fail" -ne 0 ]]; then
   exit 1
 fi
 
-echo "Built 16 FilmSim/HDF EL1 objects in $OUT (14 scalar + 2 selective-NEON)"
+echo "Built 15 FilmSim/HDF EL1 objects in $OUT (13 scalar + 2 selective-NEON)"

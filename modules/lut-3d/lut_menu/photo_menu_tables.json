@@ -38,8 +38,8 @@
   },
   "generated_c": {
     "path": "modules/lut-3d/lut_menu/photo_menu_ro_tables.c",
-    "bytes": 32192,
-    "sha256": "3ad2177d0a59d935dcf7486ea592506ff6351620fd57431a6b859fedf723450e"
+    "bytes": 32092,
+    "sha256": "bd2c694fff137e73cddefb835b0fbe326084af87d9dc2ad851b41be1650a1d74"
   },
   "ram_init_patch_spec": {
     "count": 2,

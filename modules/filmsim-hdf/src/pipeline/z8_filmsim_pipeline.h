@@ -132,6 +132,11 @@ int      z8_filmsim_cfg_needs_grain(const Z8FilmSimConfig *cfg);
 int z8_filmsim_apply_group(const z8_filmsim_job *job,
                            void *workspace, size_t workspace_bytes);
 
+/* Only a caller that owns the image and workspace until all helpers drain
+ * may opt in. Z8_FS_HUNG_SMP requires quarantine, never normal cleanup. */
+int z8_filmsim_apply_group_ex(const z8_filmsim_job *job, void *workspace,
+                              size_t workspace_bytes, int still_smp);
+
 /* Convenience helper for single contiguous Live I420 frame (Y + U + V, width/2 chroma).
  * Always uses reduced-res grain profile (is_full_res = 0). */
 int z8_filmsim_apply_live_i420(uint8_t *i420,

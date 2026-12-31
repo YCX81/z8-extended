@@ -45,6 +45,22 @@ void layer0_grade_nv12_planes(const JpegCube *cube, uint32_t *cache,
 void layer0_grade_nv12_planes_neon(const JpegCube *cube, uint32_t *cache,
                                    const Layer0Frame *frame, unsigned first, unsigned end);
 
+/* V71.8 fused Stage 0 LUT + Stage 2 live film-grain overlay (Y-only).
+ * grain_tile512x256 is the pre-baked 512x256 int8 twisted-torus view; the LUT
+ * direct-table high byte carries min(Y, 255-Y, 32), so the fused kernel is
+ * bit-identical to applying the 4 MiB LUT followed by the live grain pass. */
+void layer0_grade_nv12_planes_grain(const JpegCube *cube, uint32_t *cache,
+                                    const Layer0Frame *frame,
+                                    unsigned first, unsigned end,
+                                    const int8_t *grain_tile512x256);
+void layer0_grade_nv12_planes_neon_grain(const JpegCube *cube, uint32_t *cache,
+                                         const Layer0Frame *frame,
+                                         unsigned first, unsigned end,
+                                         const int8_t *grain_tile512x256);
+void layer0_lut_dcache_clean_y_rows(const uint8_t *y, uint32_t y_stride,
+                                    uint32_t width,
+                                    unsigned first_row, unsigned end_row);
+
 /* Packed 1024x682 NV12 convenience wrapper (scalar) */
 int  layer0_grade_nv12_rows(const JpegCube *cube, uint32_t *cache,
                             const uint8_t *src_nv12, size_t src_bytes,

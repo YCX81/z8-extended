@@ -28,7 +28,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "z8_photo_perf_telem.h"
 
 /* Include filmsim_runtime.c directly under FILMSIM_HOST_TEST so we exercise the exact
  * production runtime context, service calls, and Live Mode 2 worker step with zero edits
@@ -153,6 +152,14 @@ static int             g_module_loaded = 1;
 static uint32_t        g_active_pc_sel = 0U;
 static const char     *g_zf_grain_host_path = NULL;
 static uint64_t        g_plat_clock_us = 1000000ULL;
+static uint32_t        g_playback_chunks;
+static uint64_t        g_playback_available_us;
+
+uint32_t z8_fs_plat_class24_free_chunks(uint32_t bytes)
+{
+    assert(bytes == Z8_HDF_PLAYBACK_RESERVE_BYTES);
+    return g_plat_clock_us >= g_playback_available_us ? g_playback_chunks : 0u;
+}
 
 /* Host-backed Class 0x24 simulated DRAM pool (placed in Core 0 IOMMU window 0x2c) */
 #define HOST_DRAM_SIZE         (16U * 1024U * 1024U) /* 16 MiB */
@@ -315,9 +322,11 @@ void live_native_file_ops(live_file_ops *ops, live_native_file_context *ctx)
     ops->close = host_file_close;
 }
 
+static int g_host_pool_valid = 1;
+
 int z8_fs_plat_pool_valid(void)
 {
-    return 1;
+    return g_host_pool_valid;
 }
 
 int z8_fs_plat_alloc_class24(uint32_t requested, struct z8_nfsp_allocation *out)
@@ -432,7 +441,6 @@ typedef struct {
     /* Telemetry & verification counters */
     uint64_t        clock_us;
     uint32_t        submit_calls;
-    uint32_t        sync_submit_calls;
     uint32_t        alloc_calls;
     uint32_t        cancel_calls;
     uint32_t        sleep_calls;
@@ -742,6 +750,16 @@ static uint32_t mock_execute_real_dsp(MockXm6Env *e, Z8Xm6DspReq *req)
             flat_in.mapB_addr = gin_w->mapB_addr
                                     ? (uint64_t)(uintptr_t)mock_dsp_to_host(e, gin_w->mapB_addr, map_bytes)
                                     : 0ULL;
+            if (flat_in.reserved_5c == XM6_ZF_PREP_CACHE_MAGIC) {
+                uint64_t cache_va = ((uint64_t)flat_in.reserved_7c << 32) |
+                                    (uint64_t)flat_in.reserved_6c;
+                if (cache_va != 0ULL) {
+                    uint8_t *cache_host = mock_dsp_to_host(e, cache_va,
+                                                          XM6_ZF_PREP_CACHE_BYTES);
+                    flat_in.reserved_6c = (uint32_t)((uintptr_t)cache_host & UINT32_MAX);
+                    flat_in.reserved_7c = (uint32_t)((uintptr_t)cache_host >> 32);
+                }
+            }
 
             TFilmGrainOutputParam flat_out;
             memcpy(&flat_out, gout_w, sizeof(flat_out));
@@ -993,21 +1011,6 @@ static int mock_alloc_c24(void *ctx, uint32_t req, struct z8_nfsp_allocation *ou
     return z8_fs_plat_alloc_class24(req, out);
 }
 
-static uint32_t mock_sync_submit(void *ctx, Z8Xm6RgblutJob *job, uint64_t job_dma, uint32_t lock_arg)
-{
-    MockXm6Env *e = (MockXm6Env *)ctx;
-    (void)job_dma;
-    (void)lock_arg;
-    if (e) {
-        ++e->sync_submit_calls;
-        e->clock_us += 1500ULL;
-    }
-    if (job) {
-        job->status = Z8_XM6_DSP_OK;
-    }
-    return 1U;
-}
-
 static void mock_release_c24(void *ctx, struct z8_nfsp_allocation *blk)
 {
     (void)ctx;
@@ -1057,7 +1060,6 @@ static Z8Xm6HwOps mock_hw_ops(MockXm6Env *e)
     ops.alloc_class24      = mock_alloc_c24;
     ops.release_class24    = mock_release_c24;
     ops.read_mailbox_words = mock_read_mailbox_words;
-    ops.sync_submit        = mock_sync_submit;
     ops.ctx                = e;
     return ops;
 }
@@ -1427,6 +1429,26 @@ static void test_group_a_hw_gate_and_qemu_fallback(const uint8_t *zf_raw,
     assert(z8_xm6_core0_hw_ready(b, Z8_XM6_MODE_AUTO) == 1);
     assert(z8_xm6_core0_hw_ready(b, Z8_XM6_MODE_ARM_ONLY) == 0);
 
+    /* Review admission must not wait for an existing job or even poll
+     * the mailbox. Submission still synchronizes with that owner. */
+    uint32_t prior_reads = env.mailbox_read_calls;
+    env.mailbox_busy_countdown = 2U;
+    assert(z8_xm6_core0_present(b, Z8_XM6_MODE_AUTO) == 1);
+    b->xm6_busy = 1U;
+    assert(z8_xm6_core0_present(b, Z8_XM6_MODE_AUTO) == 1);
+    b->xm6_busy = 0U;
+    assert(env.mailbox_read_calls == prior_reads && env.sleep_calls == 0U);
+    env.mailbox_busy_countdown = 0U;
+    assert(!z8_xm6_core0_present(b, Z8_XM6_MODE_ARM_ONLY));
+    assert(!z8_xm6_core0_present(NULL, Z8_XM6_MODE_AUTO));
+    b->breaker_tripped = 1U;
+    assert(!z8_xm6_core0_present(b, Z8_XM6_MODE_AUTO));
+    b->breaker_tripped = 0U;
+    z8_xm6_set_pool_suspended(b, 1U);
+    assert(!z8_xm6_core0_present(b, Z8_XM6_MODE_AUTO));
+    z8_xm6_set_pool_suspended(b, 0U);
+    assert(z8_xm6_core0_present(b, Z8_XM6_MODE_AUTO) == 1);
+
     /* QEMU: state=0 or state=1 -> hw_ready==0 */
     env.core0_state = 0U;
     assert(z8_xm6_core0_hw_ready(b, Z8_XM6_MODE_AUTO) == 0);
@@ -1714,7 +1736,7 @@ static void test_group_c_timeout_cancel_breaker_reset(const uint8_t *zf_raw,
     psim_build_shot(&psim, &sp, 1U);
     struct z8_native_filmsim_photo ph_async;
     run_nfsp_shot(&ph_async, &psim, &cfg, 99U);
-    assert(env.submit_calls == 1U && env.sleep_calls >= 3U); /* V71.8: size=2 blur=5 fused in 1 submit! */
+    assert(env.submit_calls == 2U && env.sleep_calls >= 3U); /* Main still splits HDF + Grain */
     assert(rt->xm6.still_ok == 1U && rt->xm6.breaker_tripped == 0U);
     assert(memcmp(ph_async.planes[0].y, gold_y, y_b) == 0);
     assert(memcmp(ph_async.planes[0].uv, gold_c, c_b) == 0);
@@ -1789,11 +1811,11 @@ static void test_group_c_timeout_cancel_breaker_reset(const uint8_t *zf_raw,
     assert((st.xm6_runtime_flags & Z8_XM6_FLAG_BREAKER_TRIPPED) == 0U);
     assert(st.xm6_last_err == Z8_XM6_ERR_OK);
 
-    /* Shot after reset resumes XM6 hardware acceleration cleanly (1 fused submit) */
+    /* Shot after reset resumes XM6 hardware acceleration cleanly (HDF + Grain) */
     env.submit_calls = 0U;
     struct z8_native_filmsim_photo ph_recovered;
     run_nfsp_shot(&ph_recovered, &psim, &cfg, 99U);
-    assert(env.submit_calls == 1U && rt->xm6.still_ok == 1U);
+    assert(env.submit_calls == 2U && rt->xm6.still_ok == 1U);
     assert(memcmp(ph_recovered.planes[0].y, gold_y, y_b) == 0);
     assert(memcmp(ph_recovered.planes[0].uv, gold_c, c_b) == 0);
     z8_nfsp_retire(&ph_recovered, psim.outer_addr);
@@ -1937,6 +1959,12 @@ static void test_group_d_still_hdf_grain_0diff(const uint8_t *zf_raw,
 
         struct z8_native_filmsim_photo ph_x, ph_a;
         run_nfsp_shot(&ph_x, &psim_x, &cfg_xm6, (uint32_t)(100U + ci));
+        assert((ph_x.last_stages_applied & Z8_FS_STAGE_GRAIN) != 0U);
+        if (cases[ci].hdf != Z8_HDF_OFF) {
+            assert((ph_x.last_stages_applied & Z8_FS_STAGE_HDF) != 0U);
+        } else {
+            assert((ph_x.last_stages_applied & Z8_FS_STAGE_HDF) == 0U);
+        }
         /* Full-frame XM6 MUST skip copy_rows (0 map_source_calls) and skip CPU D-Cache clean (0 clean_calls)! */
         assert(psim_x.map_source_calls == 0U);
         assert(psim_x.clean_calls == 0U);
@@ -2255,13 +2283,11 @@ static void test_group_e_live_mode2_hdf_0diff(void)
 
         /* V71.8 WYSIWYG burst arbitration:
          *   - is_preview (z8_xm6_preview_hdf_nv12) during still_in_flight==1 -> 0 ms fast-skip
-         *     (0 sleeps, 0 submits, 0 waiters, bumps FPT1 wysiwyg_burst_skips) so Still never stalls!
+         *     (0 sleeps, 0 submits, 0 waiters) so Still never stalls!
          *   - Live Photo (z8_xm6_live_hdf_nv12, is_preview==0) during still_in_flight==1 ->
          *     waits up to Z8_XM6_LIVE_WAIT_MS (26 ms), succeeds on mid-wait Still yield at 19 ms,
          *     and falls back cleanly after 26 ms with 0 waiter leak if held!
          *   - Busy Core 0 WITH still_in_flight==0 -> preview waits up to Z8_XM6_PREVIEW_WAIT_MS (16 ms). */
-        volatile Z8PhotoPerfTelem *fpt = z8_photo_perf_telem();
-        uint32_t prev_skips = fpt->wysiwyg_burst_skips;
         __atomic_store_n(&rt->xm6.xm6_busy, 0U, __ATOMIC_RELEASE);
         __atomic_store_n(&rt->xm6.still_in_flight, 1U, __ATOMIC_RELEASE);
         uint32_t prev_sleeps = env.sleep_calls;
@@ -2270,7 +2296,6 @@ static void test_group_e_live_mode2_hdf_0diff(void)
                                        xm6_y, xm6_c, y_alias, c_alias,
                                        w, h, w, w, Z8_HDF_MEDIUM) == Z8_XM6_LIVE_FALLBACK);
         assert(env.submit_calls == 0U && env.sleep_calls == prev_sleeps && rt->xm6.waiters == 0U);
-        assert(fpt->wysiwyg_burst_skips == prev_skips + 1U);
 
         /* Also fast-skips in 0 ms when BOTH xm6_busy==1 and still_in_flight==1 */
         __atomic_store_n(&rt->xm6.xm6_busy, 1U, __ATOMIC_RELEASE);
@@ -2278,7 +2303,6 @@ static void test_group_e_live_mode2_hdf_0diff(void)
                                        xm6_y, xm6_c, y_alias, c_alias,
                                        w, h, w, w, Z8_HDF_MEDIUM) == Z8_XM6_LIVE_FALLBACK);
         assert(env.submit_calls == 0U && env.sleep_calls == prev_sleeps && rt->xm6.waiters == 0U);
-        assert(fpt->wysiwyg_burst_skips == prev_skips + 2U);
 
         /* Live Photo (is_preview==0) while still_in_flight==1: waits up to 26 ms and succeeds on yield at 19 ms */
         env.release_busy_bridge = &rt->xm6;
@@ -3368,10 +3392,21 @@ static void test_group_i_v71r7_r7_fluency_fixes(const uint8_t *zf_raw,
         atomic_store_explicit(&rt->lv_tb_state, fs_tb_set(old_tb, 0u, FS_TB_CPU2_GRADING), memory_order_release);
         assert(filmsim_photo_should_defer(rt, UINT64_MAX) == 1);
         assert(filmsim_photo_should_defer(rt, st_us) == 1);
+        filmsim_play_pressed();
+        assert(atomic_load_explicit(&rt->pending_play, memory_order_acquire) != 0u);
+        assert(__atomic_load_n(&rt->reserved_lut_pad1, __ATOMIC_ACQUIRE) == 1u);
+        assert(filmsim_photo_should_defer(rt, st_us) == 0);
+        assert(filmsim_photo_should_defer(rt, UINT64_MAX) == 1);
+        atomic_store_explicit(&rt->pending_play, 0u, memory_order_release);
+        __atomic_store_n(&rt->reserved_lut_pad1, 0u, __ATOMIC_RELEASE);
+        filmsim_host_sleep_ms(1600U);
+        filmsim_runtime_playback_exit();
+        st_us = g_plat_clock_us;
+        assert(filmsim_photo_should_defer(rt, st_us) == 1);
         g_plat_clock_us = st_us + 45000ULL;
         assert(filmsim_photo_should_defer(rt, st_us) == 0);
         atomic_store_explicit(&rt->lv_tb_state, old_tb, memory_order_release);
-        /* V71.7-r28: filmsim_runtime_photo_active() covers PENDING/COPY/PROCESS on both slots */
+        /* V71.7-r28: filmsim_runtime_photo_active() covers PENDING/COPY/PROCESS on all slots */
         __atomic_store_n(&rt->photo.phase, Z8_NFSP_COPY, __ATOMIC_RELEASE);
         __atomic_store_n(&rt->photo_slot1.phase, Z8_NFSP_PENDING, __ATOMIC_RELEASE);
         assert(filmsim_runtime_photo_active() == 1);
@@ -3858,8 +3893,8 @@ static void test_group_k_v71r9_still_wait_and_fresh_lbuf(const uint8_t *zf_raw,
     mock_env_bind_host_win(&env, 0x28U, rt, (uint32_t)sizeof(*rt), 0x41000000U);
     mock_env_bind_host_win(&env, 0x29U, (void *)zf_raw, FS_ZF_BUF_BYTES, 0x42000000U);
 
-    /* (k0) ABI layout invariants: exact 9544 B size & unchanged telemetry offsets */
-    assert(sizeof(struct filmsim_runtime_context) == 9544U);
+    /* (k0) ABI layout invariants: exact 31096 B size & unchanged telemetry offsets */
+    assert(sizeof(struct filmsim_runtime_context) == 31096U);
     assert(offsetof(struct filmsim_runtime_context, l0_feed_last_consume_us_lo) == 9444U);
     assert(offsetof(struct filmsim_runtime_context, lcd_shared) == 9448U);
     assert(offsetof(struct filmsim_runtime_context, l0_feed_last_push_us) == 9528U);
@@ -3875,17 +3910,8 @@ static void test_group_k_v71r9_still_wait_and_fresh_lbuf(const uint8_t *zf_raw,
         uint64_t dc = dy + y_b;
         fill_scene_nv(g_host_dram, g_host_dram + y_b, w, h, w, w, 0, 131U);
 
-        Z8Xm6RgblutCurves curves;
-        memset(&curves, 0, sizeof(curves));
-        curves.source[0] = 0U; curves.source[1] = 1U; curves.source[2] = 2U;
-        for (unsigned c = 0U; c < 3U; ++c) {
-            for (unsigned i = 0U; i < 256U; ++i) {
-                curves.values[c][i] = (uint16_t)((i * 32768U) / 255U);
-            }
-        }
-
         /* 1a. Transient pre-busy mailbox (recovers in 2 polls while xm6_busy == 0):
-         *     z8_xm6_still_hdf, z8_xm6_still_grain, z8_xm6_rgblut_nv16 ALL succeed cleanly! */
+         *     z8_xm6_still_hdf and z8_xm6_still_grain succeed cleanly! */
         uint32_t fb0 = rt->xm6.fallback_cnt;
         env.mailbox_busy_countdown = 2U;
         env.submit_calls = 0U;
@@ -3901,17 +3927,9 @@ static void test_group_k_v71r9_still_wait_and_fresh_lbuf(const uint8_t *zf_raw,
                == Z8_XM6_STILL_OK);
         assert(env.mailbox_busy_countdown == 0U && env.submit_calls == 1U && rt->xm6.fallback_cnt == fb0);
 
-        env.mailbox_busy_countdown = 2U;
-        env.sync_submit_calls = 0U;
-        assert(z8_xm6_rgblut_nv16(&rt->xm6, Z8_XM6_MODE_AUTO, &curves,
-                                  g_host_dram, g_host_dram + y_b, sy, sc,
-                                  g_host_dram + 2U * y_b, g_host_dram + 3U * y_b, dy, dc,
-                                  w, h, w, NULL) == Z8_XM6_STILL_OK);
-        assert(env.mailbox_busy_countdown == 0U && env.sync_submit_calls == 1U && rt->xm6.fallback_cnt == fb0);
-
         /* 1b. Active EVF peer (xm6_busy == 1 + mailbox non-idle, releases after 4 sleeps):
-         *     z8_xm6_core0_hw_ready()==1, still_hdf/rgblut_nv16 & end-to-end z8_nfsp_worker wait
-         *     cleanly and finish on XM6 with ZERO ERR_NOT_READY fallbacks! */
+         *     z8_xm6_core0_hw_ready()==1 and end-to-end z8_nfsp_worker wait cleanly
+         *     and finish on XM6 with ZERO ERR_NOT_READY fallbacks! */
         __atomic_store_n(&rt->xm6.xm6_busy, 1U, __ATOMIC_RELEASE);
         env.mailbox_forced_busy = 1;
         assert(z8_xm6_core0_hw_ready(&rt->xm6, Z8_XM6_MODE_AUTO) == 1);
@@ -3923,19 +3941,6 @@ static void test_group_k_v71r9_still_wait_and_fresh_lbuf(const uint8_t *zf_raw,
                                 w, h, w, w, y_b, c_b, Z8_HDF_MEDIUM, Z8_XM6_FMT_NV16, NULL)
                == Z8_XM6_STILL_OK);
         assert(env.sleep_calls == 4U && rt->xm6.fallback_cnt == fb0);
-
-        __atomic_store_n(&rt->xm6.xm6_busy, 1U, __ATOMIC_RELEASE);
-        env.mailbox_forced_busy = 1;
-        env.release_busy_bridge = &rt->xm6;
-        env.release_busy_after_sleeps = 4U;
-        env.clear_mbox_busy_on_release = 1;
-        env.sleep_calls = 0U;
-        env.sync_submit_calls = 0U;
-        assert(z8_xm6_rgblut_nv16(&rt->xm6, Z8_XM6_MODE_AUTO, &curves,
-                                  g_host_dram, g_host_dram + y_b, sy, sc,
-                                  g_host_dram + 2U * y_b, g_host_dram + 3U * y_b, dy, dc,
-                                  w, h, w, NULL) == Z8_XM6_STILL_OK);
-        assert(env.sleep_calls == 4U && env.sync_submit_calls == 1U && rt->xm6.fallback_cnt == fb0);
 
         /* End-to-end z8_nfsp_worker while EVF holds xm6_busy == 1 + mailbox non-idle! */
         PhotoPlaneSpec sp = {
@@ -3971,13 +3976,6 @@ static void test_group_k_v71r9_still_wait_and_fresh_lbuf(const uint8_t *zf_raw,
         env.mailbox_forced_busy = 1;
         env.alloc_calls = 0U;
         env.submit_calls = 0U;
-        env.sync_submit_calls = 0U;
-        assert(z8_xm6_rgblut_nv16(&rt->xm6, Z8_XM6_MODE_AUTO, &curves,
-                                  g_host_dram, g_host_dram + y_b, sy, sc,
-                                  g_host_dram + 2U * y_b, g_host_dram + 3U * y_b, dy, dc,
-                                  w, h, w, NULL) == Z8_XM6_STILL_FALLBACK_CLEAN);
-        assert(env.alloc_calls == 0U && env.sync_submit_calls == 0U);
-        assert(rt->xm6.last_err == Z8_XM6_ERR_NOT_READY && rt->xm6.breaker_tripped == 0U);
 
         assert(z8_xm6_still_hdf(&rt->xm6, Z8_XM6_MODE_AUTO, sy, sc, dy, dc,
                                 w, h, w, w, y_b, c_b, Z8_HDF_MEDIUM, Z8_XM6_FMT_NV16, NULL)
@@ -4131,7 +4129,7 @@ static void test_group_k_v71r9_still_wait_and_fresh_lbuf(const uint8_t *zf_raw,
 static void test_group_l_v71r10_evf_post_grain_tee_and_grace(const uint8_t *zf_raw,
                                                              const z8_zf_grain_maps *zf_maps)
 {
-    printf("[Test (l)] V71.7-r10: ABI 9544B, clean vs post-grain tee 0-diff, EVF 1280x852 0-double-grain, LCD/grain-off clean tee, 220ms grace...\n");
+    printf("[Test (l)] V71.7-r10: ABI 31096B, clean vs post-grain tee 0-diff, EVF 1280x852 0-double-grain, LCD/grain-off clean tee, 220ms grace...\n");
     MockXm6Env env;
     mock_env_init(&env);
     Z8Xm6HwOps hw = mock_hw_ops(&env);
@@ -4144,8 +4142,8 @@ static void test_group_l_v71r10_evf_post_grain_tee_and_grace(const uint8_t *zf_r
     mock_env_bind_host_win(&env, 0x28U, rt, (uint32_t)sizeof(*rt), 0x41000000U);
     mock_env_bind_host_win(&env, 0x29U, (void *)zf_raw, FS_ZF_BUF_BYTES, 0x42000000U);
 
-    /* (l0) Strictly frozen 9544 B ABI & ALL probe offsets unchanged */
-    assert(sizeof(struct filmsim_runtime_context) == 9544U);
+    /* (l0) Frozen legacy offsets with third burst slot appended */
+    assert(sizeof(struct filmsim_runtime_context) == 31096U);
     assert(offsetof(struct filmsim_runtime_context, pool_suspended) == 0x1000U);
     assert(offsetof(struct filmsim_runtime_context, lv_slot_grained_mask) == 0x1008U);
     assert(offsetof(struct filmsim_runtime_context, l0_feed_last_consume_us_lo) == 9444U);
@@ -4471,7 +4469,7 @@ static void test_group_m_v71r12_fused_grain_tee_and_30fps_throttle(const uint8_t
     assert(offsetof(Z8Xm6AsyncPreviewToken, live_slot) == 0x2eU);
     assert(offsetof(Z8Xm6AsyncPreviewToken, tee_y_cpu) == 0x30U);
     assert(offsetof(Z8Xm6AsyncPreviewToken, tee_c_cpu) == 0x38U);
-    assert(sizeof(struct filmsim_runtime_context) == 9544U);
+    assert(sizeof(struct filmsim_runtime_context) == 31096U);
 
     MockXm6Env env;
     mock_env_init(&env);
@@ -4858,7 +4856,7 @@ static void test_group_m_v71r12_fused_grain_tee_and_30fps_throttle(const uint8_t
 
 /* ============================================================================
  * Test Group (n): V71.7-r13 Performance & Cadence Fixes
- *   (n0) Frozen 9544 B ABI + lv_lbuf_tee_clean_mask @ 0x1018
+ *   (n0) Frozen offsets + third slot, lv_lbuf_tee_clean_mask @ 0x1018
  *   (n1) EVF Preview (is_live == 2) <= 2500 us cooperative dly_tsk(0) fast-poll
  *        prologue (overlapped finish 0 ms sleep, >2.5 ms fallback to dly_tsk(1),
  *        static-clock 64-iter guard, already-expired guard, is_live==1/0 unchanged)
@@ -4884,7 +4882,7 @@ static void test_group_n_v71r13_perf_and_cadence_fixes(const uint8_t *zf_raw,
     mock_env_bind_host_win(&env, 0x28U, rt, (uint32_t)sizeof(*rt), 0x41000000U);
 
     /* (n0) Frozen ABI sizes & offsets */
-    assert(sizeof(struct filmsim_runtime_context) == 9544U);
+    assert(sizeof(struct filmsim_runtime_context) == 31096U);
     assert(offsetof(struct filmsim_runtime_context, lv_slot_grained_mask) == 0x1008U);
     assert(offsetof(struct filmsim_runtime_context, lv_lbuf_tee_clean_mask) == 0x10CU);
     assert(offsetof(struct filmsim_runtime_context, l0_feed_last_push_us) == 9528U);
@@ -5368,6 +5366,25 @@ static void test_group_n_v71r13_perf_and_cadence_fixes(const uint8_t *zf_raw,
 /* ============================================================================
  * Test Group (o): V71.7-r17 Pool-Suspend Hardening, Tri-State Busy & Reclaim
  * ============================================================================ */
+static uint64_t g_hda_budget_now_us;
+
+static uint64_t hda_budget_time_us(void *ctx)
+{
+    (void)ctx;
+    return g_hda_budget_now_us;
+}
+
+static void hda_budget_sleep_ms(void *ctx, uint32_t ms)
+{
+    (void)ctx;
+    g_hda_budget_now_us += (uint64_t)ms * 1000ULL;
+}
+
+static void hda_budget_yield(void *ctx)
+{
+    (void)ctx;
+}
+
 static void test_group_o_v71r17_pool_suspend_and_quarantine(const uint8_t *zf_raw,
                                                             const z8_zf_grain_maps *zf_maps)
 {
@@ -5434,6 +5451,11 @@ static void test_group_o_v71r17_pool_suspend_and_quarantine(const uint8_t *zf_ra
     env.sleep_calls = 0U;
     assert(z8_xm6_release_ext_ws(&rt->xm6) == 1);
     assert(env.sleep_calls >= 490U && env.sleep_calls <= 500U);
+    assert(rt->xm6.ext_ws_blk.handle != NULL);
+    /* Power-off fast variant must be strictly non-blocking and keep the buffer pinned. */
+    env.sleep_calls = 0U;
+    assert(z8_xm6_release_ext_ws_fast(&rt->xm6) == 1);
+    assert(env.sleep_calls == 0U);
     assert(rt->xm6.ext_ws_blk.handle != NULL);
     __atomic_store_n(&rt->xm6.xm6_busy, 0U, __ATOMIC_RELEASE);
     /* Case B: req_in_flight == 1 -> UAF guard refuses release, returns 1! */
@@ -5619,6 +5641,50 @@ static void test_group_o_v71r17_pool_suspend_and_quarantine(const uint8_t *zf_ra
         atomic_store_explicit(&g_ctx_slot, NULL, memory_order_release);
     }
 
+    /* (o7) Power-off suspend/on-stop use bounded 1500/800 ms HDA waits and never free a
+     *      COMMITTING slot while the worker still owns it. */
+    {
+        Z8HdfAsyncEngine dh;
+        Z8HdfAsyncOps dops;
+        memset(&dops, 0, sizeof(dops));
+        dops.ctx = &dh;
+        dops.time_us = hda_budget_time_us;
+        dops.sleep_ms = hda_budget_sleep_ms;
+        dops.yield = hda_budget_yield;
+        z8_hdf_async_init(&dh, &dops);
+        dh.pool_slot_limit = 1U;
+        dh.slots[0].state = Z8_HDA_SLOT_COMMITTING;
+        dh.slots[0].blk.handle = &dh;
+
+        Z8HdfAsyncEngine *orig_hda = rt->hda_engine;
+        rt->hda_engine = &dh;
+        atomic_store_explicit(&g_ctx_slot, rt, memory_order_release);
+
+        g_hda_budget_now_us = 0U;
+        uint32_t po_mask = filmsim_runtime_power_off_suspend();
+        uint64_t po_dt = g_hda_budget_now_us;
+        assert((po_mask & 0x40U) != 0U); /* HDA busy retained, not force-freed */
+        assert(po_dt >= UINT64_C(1480000) && po_dt <= UINT64_C(1520000));
+        assert(dh.slots[0].state == Z8_HDA_SLOT_COMMITTING);
+        assert(dh.slots[0].blk.handle == &dh);
+
+        g_hda_budget_now_us = 0U;
+        z8_hdf_async_on_stop(&dh);
+        uint64_t stop_dt = g_hda_budget_now_us;
+        assert(stop_dt >= UINT64_C(780000) && stop_dt <= UINT64_C(820000));
+        assert(dh.stopped == 1U);
+        assert(dh.slots[0].state == Z8_HDA_SLOT_COMMITTING);
+        assert(dh.slots[0].blk.handle == &dh);
+
+        dh.stopped = 0U;
+        dh.hard_suspend = 0U;
+        dh.slots[0].state = Z8_HDA_SLOT_UNALLOC;
+        dh.slots[0].blk.handle = NULL;
+        rt->hda_engine = orig_hda;
+        filmsim_runtime_pool_resume();
+        atomic_store_explicit(&g_ctx_slot, NULL, memory_order_release);
+    }
+
     (void)z8_xm6_release_ext_ws(&rt->xm6);
     filmsim_host_free(rt);
     mock_env_destroy(&env);
@@ -5661,6 +5727,58 @@ static void p2_on_still_yield(void *user_ctx)
     assert(memcmp(ic->lv_y, ic->lv_arm_y, ly_b) == 0);
     assert(memcmp(ic->lv_c, ic->lv_arm_c, lc_b) == 0);
     ++ic->lv_ok_count;
+}
+
+typedef struct {
+    uint8_t          *buf;
+    MockXm6Env       *env;
+    uint32_t          w;
+    uint32_t          h;
+    uint32_t          stride;
+    uint32_t          rows_done;
+    uint32_t          calls;
+    uint32_t          running_calls;
+    uint32_t          running_pending;
+    uint32_t          fail_at_call;
+    uint32_t          fail_calls;
+    uint32_t          fail_running_calls;
+} P2PipePrepCtx;
+
+static inline uint8_t p2_pipe_pixel(uint8_t v, uint32_t row, uint32_t x)
+{
+    return (uint8_t)(v ^ (uint8_t)(0x3Du + (row & 7U) + (x & 3U)));
+}
+
+static int p2_pipe_prep(void *opaque, uint32_t row_end, uint32_t xm6_running)
+{
+    P2PipePrepCtx *c = (P2PipePrepCtx *)opaque;
+    ++c->calls;
+    if (xm6_running) {
+        ++c->running_calls;
+        if (c->env && c->env->pending_req) {
+            ++c->running_pending;
+        }
+    }
+    if (c->fail_at_call && c->calls == c->fail_at_call) {
+        ++c->fail_calls;
+        if (xm6_running) {
+            ++c->fail_running_calls;
+        }
+        return 0;
+    }
+    if (row_end > c->h) {
+        row_end = c->h;
+    }
+    if (row_end > c->rows_done) {
+        for (uint32_t row = c->rows_done; row < row_end; ++row) {
+            uint8_t *dst = c->buf + (size_t)row * c->stride;
+            for (uint32_t x = 0U; x < c->w; ++x) {
+                dst[x] = p2_pipe_pixel(dst[x], row, x);
+            }
+        }
+        c->rows_done = row_end;
+    }
+    return 1;
 }
 
 static void test_group_p_v71r19_interleave_fused_mirror(const uint8_t *zf_raw,
@@ -5753,8 +5871,6 @@ static void test_group_p_v71r19_interleave_fused_mirror(const uint8_t *zf_raw,
                 { 1280U, 96U, Z8_HDF_MEDIUM, Z8_XM6_FMT_NV12, 3U, 3U, Z8_ZF_BLUR_EXACT, 0U }, /* blur=9 exact NV12 */
                 { 1280U, 96U, Z8_HDF_STRONG, Z8_XM6_FMT_NV16, 2U, 3U, Z8_ZF_BLUR_SHARP, 0U }, /* blur=9 sharp s8 */
             };
-            volatile Z8PhotoPerfTelem *fpt = z8_photo_perf_telem();
-            uint32_t prev_ml = fpt->fused_med_large_ok;
             for (size_t ci = 0U; ci < sizeof(ml_cases) / sizeof(ml_cases[0]); ++ci) {
                 uint32_t mw = ml_cases[ci].w, mh = ml_cases[ci].h;
                 uint32_t myb = mw * mh;
@@ -5793,7 +5909,6 @@ static void test_group_p_v71r19_interleave_fused_mirror(const uint8_t *zf_raw,
                 assert(memcmp(mfy, mry, myb) == 0);
                 assert(memcmp(mfc, mrc, mcb) == 0);
             }
-            assert(fpt->fused_med_large_ok == prev_ml + 5U);
         }
 
         /* 10-bit HIF10 with blur != 0 -> CLEAN fallback with 0 submits & 0 breaker */
@@ -5899,12 +6014,48 @@ static void test_group_p_v71r19_interleave_fused_mirror(const uint8_t *zf_raw,
         assert(memcmp(dst_y, ref_y, yb) == 0);
         assert(memcmp(dst_c, ref_c, cb) == 0);
 
+        /* (p2a2) Same multi-strip fused job with no Live waiter: keep Core 0
+         * across strips instead of releasing/reacquiring after every strip. */
+        env.interleave_armed = 0;
+        env.interleave_bridge = NULL;
+        env.interleave_on_yield = NULL;
+        env.interleave_user_ctx = NULL;
+        memset(dst_y, 0xCC, yb);
+        memset(dst_c, 0xCC, cb);
+        rt->xm6.still_interleave_yields = 0U;
+        __atomic_store_n(&rt->xm6.waiters, 0U, __ATOMIC_RELEASE);
+        assert(z8_xm6_still_hdf_fused(&rt->xm6, Z8_XM6_MODE_AUTO,
+                                      HOST_DRAM_DMA_BASE, HOST_DRAM_DMA_BASE + yb,
+                                      HOST_DRAM_DMA_BASE + 2U * yb, HOST_DRAM_DMA_BASE + 3U * yb,
+                                      w, h, w, w, yb, cb,
+                                      Z8_HDF_MEDIUM, Z8_XM6_FMT_NV16,
+                                      6U, 1U, Z8_ZF_BLUR_SHARP, 0U,
+                                      seed_a, zf_raw, NULL) == Z8_XM6_STILL_OK);
+        assert(rt->xm6.still_interleave_yields == 0U && rt->xm6.waiters == 0U &&
+               rt->xm6.still_in_flight == 0U && rt->xm6.xm6_busy == 0U);
+        assert(memcmp(dst_y, ref_y, yb) == 0);
+        assert(memcmp(dst_c, ref_c, cb) == 0);
+        const Xm6GrainPrepCache *fc = (const Xm6GrainPrepCache *)(const void *)
+            (rt->xm6.ext_ws_aligned_ptr + Z8_XM6_GRAIN_PREP_CACHE_OFFSET);
+        assert(fc->hdr.magic == XM6_ZF_PREP_CACHE_MAGIC);
+        assert(fc->hdr.map_blend_weight == 16U && fc->hdr.b32 == ((w + 31U) >> 5));
+        const Z8Xm6StillSubParam *last_sub = (const Z8Xm6StillSubParam *)(const void *)
+            mock_dsp_to_host(&env, env.last_hdf_in.gtile_addr_lo, sizeof(*last_sub));
+        assert(last_sub->magic == Z8_XM6_HDF_STILL_SUBPARAM_MAGIC);
+        assert(last_sub->reserved_30[0] == XM6_ZF_PREP_CACHE_MAGIC);
+        assert(last_sub->reserved_30[1] == (uint32_t)((uint64_t)rt->xm6.ext_ws_dsp_va +
+                                                      Z8_XM6_GRAIN_PREP_CACHE_OFFSET));
+        assert(last_sub->reserved_30[2] == 0U);
+
         /* (p2b) Multi-strip Slot 39 FilmGrain IN-PLACE with blur=9 (size=3, r_tot=4) across 3 strips
          *       (ping-pong halo banks 0->1->0) interleaved with Layer 0 preview! */
         fill_scene_nv(dst_y, NULL, w, h, w, w, 0, 52U);
         memcpy(ref_y, dst_y, yb);
         uint32_t seed_b = z8_xm6_fold_grain_seed(202602ULL);
         ictx.lv_ok_count = 0U;
+        env.interleave_bridge   = &rt->xm6;
+        env.interleave_on_yield = p2_on_still_yield;
+        env.interleave_user_ctx = &ictx;
         env.interleave_armed = 1;
         env.slot39_calls = 0U;
         rt->xm6.still_interleave_yields = 0U;
@@ -5927,9 +6078,60 @@ static void test_group_p_v71r19_interleave_fused_mirror(const uint8_t *zf_raw,
                                               arm_ws, Z8_FILMSIM_WORKSPACE_BYTES) == Z8_FS_INT_OK);
         assert(memcmp(dst_y, ref_y, yb) == 0);
 
+        /* (p2c) Banded LUT-prep + async Slot 39 grain pipeline with EXACT blur=9.
+         *       Prep runs before each strip (LUT dependency) and while the previous
+         *       strip is in flight (overlap), while XM6 reads only prepared rows. */
+        fill_scene_nv(dst_y, NULL, w, h, w, w, 0, 53U);
+        for (uint32_t row = 0U; row < h; ++row) {
+            const uint8_t *src = dst_y + (size_t)row * w;
+            uint8_t *ref = ref_y + (size_t)row * w;
+            for (uint32_t x = 0U; x < w; ++x) {
+                ref[x] = p2_pipe_pixel(src[x], row, x);
+            }
+        }
+        P2PipePrepCtx pctx = {
+            .buf = dst_y, .env = &env, .w = w, .h = h, .stride = w
+        };
+        uint32_t seed_c = z8_xm6_fold_grain_seed(202603ULL);
         env.interleave_bridge   = NULL;
         env.interleave_on_yield = NULL;
         env.interleave_user_ctx = NULL;
+        env.async_delay_ticks = 2U;
+        env.slot39_calls = 0U;
+        assert(z8_xm6_still_grain_pipe(&rt->xm6, Z8_XM6_MODE_AUTO,
+                                       HOST_DRAM_DMA_BASE + 2U * yb,
+                                       HOST_DRAM_DMA_BASE + 2U * yb,
+                                       w, h, w, yb,
+                                       6U, 3U, Z8_ZF_BLUR_EXACT, 0U,
+                                       seed_c, zf_raw, p2_pipe_prep, &pctx,
+                                       NULL) == Z8_XM6_STILL_OK);
+        env.async_delay_ticks = 0U;
+        assert(env.slot39_calls == 3U && pctx.rows_done == h);
+        assert(pctx.calls >= 5U && pctx.running_calls == 2U &&
+               pctx.running_pending == 2U);
+        assert(z8_fs_stage_grain_run_raw_maps(6U, 3U, Z8_ZF_BLUR_EXACT, 1U,
+                                              zf_maps->map0, zf_maps->map1, seed_c,
+                                              ref_y, w, w, h,
+                                              arm_ws, Z8_FILMSIM_WORKSPACE_BYTES) == Z8_FS_INT_OK);
+        assert(memcmp(dst_y, ref_y, yb) == 0);
+
+        P2PipePrepCtx pctx_fail = {
+            .buf = dst_y, .env = &env, .w = w, .h = h, .stride = w,
+            .fail_at_call = 2U
+        };
+        env.async_delay_ticks = 2U;
+        env.slot39_calls = 0U;
+        assert(z8_xm6_still_grain_pipe(&rt->xm6, Z8_XM6_MODE_AUTO,
+                                       HOST_DRAM_DMA_BASE + 2U * yb,
+                                       HOST_DRAM_DMA_BASE + 2U * yb,
+                                       w, h, w, yb,
+                                       6U, 3U, Z8_ZF_BLUR_EXACT, 0U,
+                                       seed_c, zf_raw, p2_pipe_prep, &pctx_fail,
+                                       NULL) == Z8_XM6_STILL_FALLBACK_DIRTY);
+        env.async_delay_ticks = 0U;
+        assert(pctx_fail.fail_calls == 1U && pctx_fail.fail_running_calls == 1U);
+        assert(rt->xm6.xm6_busy == 0U && rt->xm6.still_in_flight == 0U);
+
         free(lv_arm_y);
         free(lv_arm_c);
         free(ref_y);
@@ -5984,7 +6186,7 @@ static void test_group_p_v71r19_interleave_fused_mirror(const uint8_t *zf_raw,
         uint32_t w = 256U, h = 192U, yb = w * h, cb = w * h;
         uint32_t tw = 128U, th = 96U, tyb = tw * th;
 
-        /* (p4a) Full-frame fused call site (size=1 -> blur 3): 1 Slot 41 call, 0 Slot 39 calls, 0 copy/clean! */
+        /* (p4a) Full-frame split main call site (size=1 -> blur 3): 1 Slot 41 + 1 Slot 39, 0 copy/clean! */
         reset_host_dram_bump(&rt->xm6, 2U * yb);
         fill_scene_nv(g_host_dram, g_host_dram + yb, w, h, w, w, 0, 71U);
         PhotoPlaneSpec sp = {
@@ -6010,7 +6212,7 @@ static void test_group_p_v71r19_interleave_fused_mirror(const uint8_t *zf_raw,
         env.slot41_calls = 0U; env.slot39_calls = 0U;
         struct z8_native_filmsim_photo ph_x, ph_a;
         run_nfsp_shot(&ph_x, &px, &cfg_x, 701U);
-        assert(env.slot41_calls == 1U && env.slot39_calls == 0U);
+        assert(env.slot41_calls == 1U && env.slot39_calls == 1U);
         assert(px.map_source_calls == 0U && px.clean_calls == 0U);
         run_nfsp_shot(&ph_a, &pa, &cfg_a, 701U);
         assert(memcmp(ph_x.planes[0].y, ph_a.planes[0].y, yb) == 0);
@@ -6057,7 +6259,7 @@ static void test_group_p_v71r19_interleave_fused_mirror(const uint8_t *zf_raw,
 
         env.slot41_calls = 0U; env.slot39_calls = 0U;
         run_nfsp_shot(&ph_x, &px, &cfg_x, 702U);
-        assert(env.slot41_calls == 4U && env.slot39_calls == 0U); /* V71.8: ALL 4 planes (incl. MAIN size=2 blur=5) fused in S41! */
+        assert(env.slot41_calls == 4U && env.slot39_calls == 1U); /* MAIN split: HDF on S41 + Grain on S39; aux planes stayed fused */
         /* Compare 0-diff against 2-pass XM6 (still_hdf_fused=NULL) across ALL 4 planes! */
         const Z8Xm6BridgeOps *orig_ops = rt->xm6.ops;
         Z8Xm6BridgeOps ops_2pass = *orig_ops;
@@ -6092,7 +6294,7 @@ static void test_group_p_v71r19_interleave_fused_mirror(const uint8_t *zf_raw,
 
         env.slot41_calls = 0U; env.slot39_calls = 0U; rt->xm6.still_ok = 0U;
         run_nfsp_shot(&ph_x, &px, &cfg_x, 703U);
-        assert(env.slot41_calls == 1U && env.slot39_calls == 0U && rt->xm6.still_ok == 1U);
+        assert(env.slot41_calls == 1U && env.slot39_calls == 1U && rt->xm6.still_ok == 1U);
         assert(px.map_source_calls == 2U && px.clean_calls == 2U); /* Y + UV copied & cleaned once! */
         run_nfsp_shot(&ph_a, &pa, &cfg_a, 703U);
         assert(memcmp(ph_x.planes[0].y, ph_a.planes[0].y, yb) == 0);
@@ -6951,8 +7153,22 @@ static void t2_sleep_retire_cb(uint32_t ms)
 {
     g_t2_drain.elapsed_ms += ms;
     if (!g_t2_drain.retired && g_t2_drain.elapsed_ms >= g_t2_drain.retire_at_ms) {
+        uint32_t ph = __atomic_load_n(&g_t2_drain.photo->phase, __ATOMIC_ACQUIRE);
         g_t2_drain.cancel_at_retire = __atomic_load_n(&g_t2_drain.photo->cancel, __ATOMIC_ACQUIRE);
         g_t2_drain.retired = 1;
+        if (ph == Z8_NFSP_HANDOFF) {
+            z8_nfsp_playback_reap_handoff(g_t2_drain.photo);
+            return;
+        }
+        if (ph == Z8_NFSP_CLAIM || ph == Z8_NFSP_COLLECT || ph == Z8_NFSP_PREPARE ||
+            ph == Z8_NFSP_PENDING || ph == Z8_NFSP_COPY || ph == Z8_NFSP_PROCESS) {
+            if (ph == Z8_NFSP_PROCESS) g_t2_drain.photo->committed = 1u;
+            g_t2_drain.photo->active_engines = 0u;
+            __atomic_store_n(&g_t2_drain.photo->phase, Z8_NFSP_READY, __ATOMIC_RELEASE);
+        }
+        if (ph == Z8_NFSP_READY) {
+            g_t2_drain.photo->active_engines = 0u;
+        }
         z8_nfsp_retire(g_t2_drain.photo, g_t2_drain.outer);
     }
 }
@@ -7083,8 +7299,10 @@ static void test_group_t_hif10_sdr_pb_burst_fixes(uint8_t *zf_raw, const z8_zf_g
         g_t2_drain.outer = ps.outer_addr;
         g_t2_drain.retire_at_ms = 40U;
         g_host_sleep_cb = t2_sleep_retire_cb;
+        g_playback_chunks = 1U;
         filmsim_runtime_playback_enter();
         g_host_sleep_cb = NULL;
+        g_playback_chunks = 0U;
         assert(g_t2_drain.retired == 1 && g_t2_drain.cancel_at_retire == 0U);
         assert(rt->photo.phase == Z8_NFSP_IDLE && rt->photo.block_count == 0U);
         assert(atomic_load_explicit(&rt->play_through_seq, memory_order_acquire) == 201U);
@@ -7093,20 +7311,284 @@ static void test_group_t_hif10_sdr_pb_burst_fixes(uint8_t *zf_raw, const z8_zf_g
         filmsim_runtime_playback_exit();
         assert(atomic_load_explicit(&rt->play_through_seq, memory_order_acquire) == 0U);
 
-        /* (t2b) Stuck READY shot past 600 ms -> escalates cleanly to cancel_pool & reclaims Class 0x24 */
+        /* (t2b) READY pure-LUT shot with no active engine: PB_LUT_READY is
+         * retained for playback plane swaps and needs no 2 s drain wait. */
         reset_host_dram_bump(&rt->xm6, 2U * yb);
         run_nfsp_shot(&rt->photo, &ps, &cfg, 202U);
+        rt->photo.last_stages_applied = Z8_FS_STAGE_LUT;
+        rt->photo.snapshot.quality = 0u;
+        rt->photo.snapshot.container = 0u;
+        rt->photo.blocks[0].used |= Z8_NFSP_USED_CLEANED_BIT;
         atomic_store_explicit(&rt->next_shot_seq, 202U, memory_order_release);
+        g_playback_chunks = 1U;
         uint64_t t_before = g_plat_clock_us;
         filmsim_runtime_playback_enter();
-        assert(g_plat_clock_us - t_before >= UINT64_C(600000));
-        assert(rt->photo.phase == Z8_NFSP_BYPASS && rt->photo.block_count == 0U &&
-               z8_nfsp_class24_busy(&rt->photo) == 0);
+        assert(g_plat_clock_us - t_before < UINT64_C(100000));
+        assert(rt->photo.phase == Z8_NFSP_READY && rt->photo.cancel == 0U &&
+               rt->photo.block_count == 1U);
+        /* Both stock PB wrappers can run before cleanup. The second call
+         * must remain non-blocking and still not destroy the shot. */
+        t_before = g_plat_clock_us;
+        filmsim_runtime_playback_enter();
+        assert(g_plat_clock_us - t_before < UINT64_C(100000));
+        assert(rt->photo.phase == Z8_NFSP_READY && rt->photo.cancel == 0U &&
+               rt->photo.block_count == 1U);
+        g_playback_chunks = 0U;
+        assert(filmsim_still_slots_busy()); /* keep the storage guard */
         z8_nfsp_retire(&rt->photo, ps.outer_addr);
-        assert(rt->photo.phase == Z8_NFSP_IDLE);
+        assert(rt->photo.phase == Z8_NFSP_IDLE && rt->photo.block_count == 0U);
         filmsim_runtime_playback_exit();
         assert(atomic_load_explicit(&rt->play_through_seq, memory_order_acquire) == 0U);
         z8_nfsp_init(&rt->photo, &saved_ops);
+
+        /* (t2c) In-flight last shot: Playback waits for the worker/cleanup
+         * to retire it before opening and NEVER cancels the shot. */
+        reset_host_dram_bump(&rt->xm6, 2U * yb);
+        run_nfsp_shot(&rt->photo, &ps, &cfg, 203U);
+        rt->photo.phase = Z8_NFSP_PROCESS;
+        rt->photo.active_engines = 1U;
+        rt->photo.committed = 0U;
+        atomic_store_explicit(&rt->next_shot_seq, 203U, memory_order_release);
+        memset(&g_t2_drain, 0, sizeof(g_t2_drain));
+        g_t2_drain.photo = &rt->photo;
+        g_t2_drain.outer = ps.outer_addr;
+        g_t2_drain.retire_at_ms = 40U;
+        g_host_sleep_cb = t2_sleep_retire_cb;
+        g_playback_chunks = 1U;
+        t_before = g_plat_clock_us;
+        filmsim_runtime_playback_enter();
+        g_host_sleep_cb = NULL;
+        g_playback_chunks = 0U;
+        assert(g_t2_drain.retired == 1 && g_t2_drain.cancel_at_retire == 0U);
+        assert(g_plat_clock_us - t_before >= UINT64_C(40000));
+        assert(rt->photo.phase == Z8_NFSP_IDLE && rt->photo.block_count == 0U);
+        assert(atomic_load_explicit(&rt->play_through_seq, memory_order_acquire) == 203U);
+        filmsim_runtime_playback_exit();
+        assert(atomic_load_explicit(&rt->play_through_seq, memory_order_acquire) == 0U);
+        z8_nfsp_init(&rt->photo, &saved_ops);
+
+        /* (t2d) No reserve while in-flight: wait beyond the old 600 ms cap
+         * until the last shot finishes instead of cancelling it. */
+        reset_host_dram_bump(&rt->xm6, 2U * yb);
+        run_nfsp_shot(&rt->photo, &ps, &cfg, 204U);
+        rt->photo.phase = Z8_NFSP_PROCESS;
+        rt->photo.active_engines = 0U;
+        rt->photo.committed = 0U;
+        atomic_store_explicit(&rt->next_shot_seq, 204U, memory_order_release);
+        memset(&g_t2_drain, 0, sizeof(g_t2_drain));
+        g_t2_drain.photo = &rt->photo;
+        g_t2_drain.outer = ps.outer_addr;
+        g_t2_drain.retire_at_ms = 900U;
+        g_host_sleep_cb = t2_sleep_retire_cb;
+        g_playback_chunks = 1U;
+        t_before = g_plat_clock_us;
+        filmsim_runtime_playback_enter();
+        g_host_sleep_cb = NULL;
+        g_playback_chunks = 0U;
+        assert(g_t2_drain.retired == 1 && g_t2_drain.cancel_at_retire == 0U);
+        assert(g_plat_clock_us - t_before >= UINT64_C(900000));
+        assert(rt->photo.phase == Z8_NFSP_IDLE && rt->photo.block_count == 0U);
+        assert(atomic_load_explicit(&rt->play_through_seq, memory_order_acquire) == 204U);
+        filmsim_runtime_playback_exit();
+        assert(atomic_load_explicit(&rt->play_through_seq, memory_order_acquire) == 0U);
+        z8_nfsp_init(&rt->photo, &saved_ops);
+
+        /* (t2e) Every pre-publish NFSP phase (including CLAIM/COLLECT/PREPARE)
+         * is in-flight for Playback: wait for the last shot to finish, never
+         * hard-cancel it. */
+        static const uint32_t t2e_phases[] = {
+            Z8_NFSP_CLAIM, Z8_NFSP_COLLECT, Z8_NFSP_PREPARE,
+            Z8_NFSP_PENDING, Z8_NFSP_COPY, Z8_NFSP_PROCESS
+        };
+        for (unsigned k = 0u; k < sizeof(t2e_phases) / sizeof(t2e_phases[0]); ++k) {
+            reset_host_dram_bump(&rt->xm6, 2U * yb);
+            run_nfsp_shot(&rt->photo, &ps, &cfg, 210U + k);
+            __atomic_store_n(&rt->photo.phase, t2e_phases[k], __ATOMIC_RELEASE);
+            rt->photo.active_engines = 0u;
+            rt->photo.committed = 0u;
+            rt->photo.cancel = 0u;
+            assert(rt->photo.block_count == 1U);
+            assert(z8_nfsp_playback_state(&rt->photo) == Z8_NFSP_PB_IN_FLIGHT);
+            atomic_store_explicit(&rt->next_shot_seq, 210U + k, memory_order_release);
+            memset(&g_t2_drain, 0, sizeof(g_t2_drain));
+            g_t2_drain.photo = &rt->photo;
+            g_t2_drain.outer = ps.outer_addr;
+            g_t2_drain.retire_at_ms = 120U;
+            g_host_sleep_cb = t2_sleep_retire_cb;
+            g_playback_chunks = 1U;
+            t_before = g_plat_clock_us;
+            filmsim_runtime_playback_enter();
+            g_host_sleep_cb = NULL;
+            g_playback_chunks = 0U;
+            assert(g_t2_drain.retired == 1 && g_t2_drain.cancel_at_retire == 0U);
+            assert(g_plat_clock_us - t_before >= UINT64_C(120000));
+            assert(rt->photo.phase == Z8_NFSP_IDLE && rt->photo.block_count == 0U);
+            assert(rt->photo.cancel != 2U);
+            filmsim_runtime_playback_exit();
+            assert(atomic_load_explicit(&rt->play_through_seq, memory_order_acquire) == 0U);
+            z8_nfsp_init(&rt->photo, &saved_ops);
+        }
+
+        /* A READY pure-LUT shot can still be actively encoded/written by the
+         * stock encoder. Free Playback reserve MUST NOT open Playback before
+         * the last shot finishes and retires. */
+        reset_host_dram_bump(&rt->xm6, 2U * yb);
+        run_nfsp_shot(&rt->photo, &ps, &cfg, 219U);
+        rt->photo.last_stages_applied = Z8_FS_STAGE_LUT;
+        rt->photo.snapshot.quality = 0u;
+        rt->photo.snapshot.container = 0u;
+        rt->photo.blocks[0].used |= Z8_NFSP_USED_CLEANED_BIT;
+        rt->photo.active_engines = 1u;
+        rt->photo.committed = 1u;
+        rt->photo.retire = 0u;
+        rt->photo.cancel = 0u;
+        assert(rt->photo.phase == Z8_NFSP_READY && rt->photo.block_count == 1U);
+        assert(z8_nfsp_playback_state(&rt->photo) == Z8_NFSP_PB_LUT_READY);
+        atomic_store_explicit(&rt->next_shot_seq, 219U, memory_order_release);
+        memset(&g_t2_drain, 0, sizeof(g_t2_drain));
+        g_t2_drain.photo = &rt->photo;
+        g_t2_drain.outer = ps.outer_addr;
+        g_t2_drain.retire_at_ms = 60U;
+        g_host_sleep_cb = t2_sleep_retire_cb;
+        g_playback_chunks = 1U;
+        t_before = g_plat_clock_us;
+        filmsim_runtime_playback_enter();
+        g_host_sleep_cb = NULL;
+        g_playback_chunks = 0U;
+        assert(g_t2_drain.retired == 1 && g_t2_drain.cancel_at_retire == 0U);
+        assert(g_plat_clock_us - t_before >= UINT64_C(60000));
+        assert(rt->photo.phase == Z8_NFSP_IDLE && rt->photo.block_count == 0U);
+        filmsim_runtime_playback_exit();
+        z8_nfsp_init(&rt->photo, &saved_ops);
+
+        /* An idle HANDOFF is withdrawn by the CPU2 worker during Playback. */
+        reset_host_dram_bump(&rt->xm6, 2U * yb);
+        run_nfsp_shot(&rt->photo, &ps, &cfg, 220U);
+        __atomic_store_n(&rt->photo.phase, Z8_NFSP_HANDOFF, __ATOMIC_RELEASE);
+        rt->photo.active_engines = 0u;
+        rt->photo.cancel = 0u;
+        assert(rt->photo.block_count == 1U);
+        assert(z8_nfsp_playback_state(&rt->photo) == Z8_NFSP_PB_IN_FLIGHT);
+        atomic_store_explicit(&rt->next_shot_seq, 220U, memory_order_release);
+        memset(&g_t2_drain, 0, sizeof(g_t2_drain));
+        g_t2_drain.photo = &rt->photo;
+        g_t2_drain.outer = ps.outer_addr;
+        g_t2_drain.retire_at_ms = 50U;
+        g_host_sleep_cb = t2_sleep_retire_cb;
+        g_playback_chunks = 1U;
+        t_before = g_plat_clock_us;
+        filmsim_runtime_playback_enter();
+        g_host_sleep_cb = NULL;
+        g_playback_chunks = 0U;
+        assert(g_t2_drain.retired == 1 && g_t2_drain.cancel_at_retire == 0U);
+        assert(g_plat_clock_us - t_before >= UINT64_C(50000));
+        assert(rt->photo.phase == Z8_NFSP_IDLE && rt->photo.block_count == 0U);
+        filmsim_runtime_playback_exit();
+        z8_nfsp_init(&rt->photo, &saved_ops);
+
+        /* Playback must never spin while the CPU2 worker owns the HDA1 lock. */
+        assert(rt->hda_engine != NULL);
+        __atomic_store_n(&rt->hda_engine->lock, 1u, __ATOMIC_RELEASE);
+        t_before = g_plat_clock_us;
+        filmsim_runtime_playback_enter();
+        assert(g_plat_clock_us - t_before < 1000U);
+        assert(rt->hda_engine->playback_priority == 1U);
+        __atomic_store_n(&rt->hda_engine->lock, 0u, __ATOMIC_RELEASE);
+        filmsim_runtime_playback_exit();
+        assert(rt->hda_engine->playback_priority == 0U);
+    }
+
+    /* PLAY can arrive before the first resize. The shooting worker calls
+     * exit + resume on every poll until the stock PB page actually opens. */
+    {
+        atomic_store(&rt->next_shot_seq, 0U);
+        filmsim_play_pressed();
+        filmsim_runtime_playback_exit();
+        filmsim_runtime_pool_resume();
+        assert(filmsim_play_sequence() != 0U);
+        atomic_store(&rt->next_shot_seq, 203U);
+        filmsim_play_pressed();
+        for (unsigned i = 0; i < 50; ++i) {
+            filmsim_host_sleep_ms(5U);
+            filmsim_runtime_playback_exit();
+            filmsim_runtime_pool_resume();
+            assert(filmsim_play_sequence() == 203U);
+            assert(rt->hda_engine && rt->hda_engine->playback_priority);
+        }
+        filmsim_runtime_playback_enter();
+        filmsim_play_pressed(); /* PLAY again to leave */
+        filmsim_runtime_playback_exit();
+        filmsim_runtime_pool_resume();
+        assert(!filmsim_play_sequence() && !rt->hda_engine->playback_priority);
+        /* If Nikon ignores PLAY, don't leave the next burst in PB mode. */
+        g_plat_clock_us = (g_plat_clock_us | UINT64_C(0xffffffff)) - 100000u;
+        filmsim_play_pressed();
+        filmsim_host_sleep_ms(200U); /* Low word of the clock wrapped. */
+        filmsim_runtime_playback_exit();
+        assert(filmsim_play_sequence() == 203U);
+        filmsim_host_sleep_ms(1800U);
+        filmsim_runtime_playback_exit();
+        filmsim_runtime_pool_resume();
+        assert(!filmsim_play_sequence() && !rt->hda_engine->playback_priority);
+    }
+
+    /* Completed, cache-clean LUT buffers may coexist with PB without the old
+     * 2 s drain wait. Quarantine reclamation stays in the worker context and
+     * normal retire releases the slot block. */
+    {
+        struct z8_native_filmsim_photo *p = &rt->photo_slot1;
+        struct z8_nfsp_ops saved_ops = p->ops;
+        struct z8_nfsp_ops other_ops = rt->photo.ops;
+        enum { NO_SPACE, SPACE_NOW, SPACE_AFTER_RELEASE };
+        for (unsigned scenario = 0; scenario < 6u; ++scenario) {
+            unsigned combo = scenario >= 3u;
+            unsigned reserve = scenario % 3u;
+            g_playback_chunks = reserve != NO_SPACE;
+            z8_nfsp_init(p, &saved_ops);
+            PhotoSim ps = {0};
+            p->ops.release = psim_release;
+            p->ops.context = &ps;
+            assert(psim_alloc(&ps, 512u, &p->blocks[0]));
+            p->phase = Z8_NFSP_READY;
+            p->last_stages_applied = Z8_FS_STAGE_LUT;
+            if (combo) {
+                p->last_stages_applied |= Z8_FS_STAGE_HDF | Z8_FS_STAGE_GRAIN;
+                p->cfg.xm6_mode = Z8_XM6_MODE_ARM_ONLY;
+                p->cfg.raw_apply = Z8_RAW_APPLY_OFF;
+            }
+            p->snapshot.quality = 0;
+            p->outer = 0x1234u;
+            p->committed = 1;
+            p->source_reads_done = 1;
+            p->block_count = 1;
+            p->blocks[0].used = Z8_NFSP_USED_CLEANED_BIT | 512u;
+            p->active_engines = 0u;
+            rt->photo.phase = Z8_NFSP_QUARANTINE;
+            PhotoSim other = {0};
+            if (reserve) {
+                rt->photo.ops.release = psim_release;
+                rt->photo.ops.context = &other;
+                assert(psim_alloc(&other, 512u, &rt->photo.blocks[0]));
+                rt->photo.block_count = 1;
+            }
+            uint64_t start = g_plat_clock_us;
+            filmsim_runtime_playback_enter();
+            assert(g_plat_clock_us - start < UINT64_C(100000));
+            assert(p->phase == Z8_NFSP_READY && p->cancel == 0u && p->block_count == 1u);
+            /* Quarantine reclamation stays in the CPU2 worker context. */
+            z8_nfsp_reclaim_cancelled(&rt->photo, 1);
+            if (reserve) {
+                assert(other.release_calls == 1u && !rt->photo.block_count);
+                rt->photo.ops = other_ops;
+            }
+            z8_nfsp_retire(p, p->outer);
+            assert(p->phase == Z8_NFSP_IDLE && ps.release_calls == 1u);
+            filmsim_runtime_playback_exit();
+            rt->photo.phase = Z8_NFSP_IDLE;
+        }
+        g_playback_chunks = 0;
+        g_playback_available_us = 0;
+        z8_nfsp_init(p, &saved_ops);
     }
 
     /* (t3) HIF10 Unfused HDF + Grain: 10-bit HIF10 MUST NEVER call still_hdf_fused,
@@ -7234,8 +7716,301 @@ static void test_group_t_hif10_sdr_pb_burst_fixes(uint8_t *zf_raw, const z8_zf_g
     printf("  PASS (t)\n");
 }
 
+static uint32_t u_cache_xorshift32(uint32_t s)
+{
+    s ^= s << 13;
+    s ^= s >> 17;
+    s ^= s << 5;
+    return s;
+}
+
+static int32_t u_cache_asr_s32(int32_t v, unsigned shift)
+{
+    uint32_t u = (uint32_t)v;
+    uint32_t sign = (v < 0) ? (~0U << (32U - shift)) : 0U;
+    return (int32_t)((u >> shift) | sign);
+}
+
+static void test_group_u_v718_grain_prep_cache(const uint8_t *zf_raw)
+{
+    printf("[Test (u)] V71.8 Grain Prep Cache: config-change prebuild, CRC invalidation, staging and reuse...\n");
+    uint8_t *buf = (uint8_t *)filmsim_host_alloc(FS_ZF_BUF_BYTES);
+    assert(buf != NULL);
+    memcpy(buf, zf_raw, Z8_XM6_ZFG1_FILE_BYTES);
+
+    assert(z8_xm6_grain_prep_cache_is_ready(buf, 3U, 2U, 0U, 8256U, 0) == 0);
+    assert(z8_xm6_prebuild_grain_prep_cache(buf, 3U, 2U, 0U, 8256U, 0) == 1);
+    assert(z8_xm6_grain_prep_cache_is_ready(buf, 3U, 2U, 0U, 8256U, 0) == 1);
+
+    Xm6GrainPrepCache *c = (Xm6GrainPrepCache *)(void *)
+        (buf + Z8_XM6_GRAIN_PREP_RESIDENT_OFFSET);
+    assert(c->hdr.magic == XM6_ZF_PREP_CACHE_MAGIC);
+    assert(c->hdr.version == XM6_ZF_PREP_CACHE_VERSION);
+    assert(c->hdr.map_sel == 0U && c->hdr.map_blend_weight == 7U);
+    assert(c->hdr.map_dim == Z8_XM6_ZF_MAP_DIM && c->hdr.b32 == 258U);
+    assert(c->hdr.is_10bit == 0U && c->hdr.mapA_addr == 0ULL && c->hdr.mapB_addr == 0ULL);
+    uint32_t raw_crc = 0U;
+    memcpy(&raw_crc, buf + 16U, sizeof(raw_crc));
+    assert(c->hdr.map_crc == raw_crc);
+
+    const int16_t *src_m0 = (const int16_t *)(const void *)
+        (buf + Z8_XM6_ZFG1_HEADER_BYTES);
+    const int16_t *src_m1 = (const int16_t *)(const void *)
+        (buf + Z8_XM6_ZFG1_HEADER_BYTES + Z8_XM6_ZFG1_MAP_BYTES);
+    for (uint32_t i = 0U; i < Z8_ZF_GRAIN_MAP_ELEMENTS; ++i) {
+        int16_t exp = (int16_t)u_cache_asr_s32(7 * (int32_t)src_m0[i], 4U);
+        assert(c->grain_map[i] == exp);
+    }
+    assert(c->grain_map[Z8_ZF_GRAIN_MAP_ELEMENTS] == 0);
+    for (uint32_t k = 0U; k < 1472U; ++k) {
+        uint8_t exp = (uint8_t)(((k / Z8_XM6_ZF_TILE_PERIOD) * Z8_XM6_ZF_TILE_STEP +
+                                 (k % Z8_XM6_ZF_TILE_PERIOD)) % Z8_XM6_ZF_MAP_DIM);
+        assert(c->idx_lut[k] == exp);
+    }
+    for (uint32_t yv = 0U; yv < 256U; ++yv) {
+        uint32_t exp = 64U;
+        if (yv < 32U) exp = yv * 2U;
+        if (yv > 223U) exp = (255U - yv) * 2U;
+        assert(c->tone_lut[yv] == (uint8_t)exp);
+    }
+    uint32_t seed_step = 0x12345678U;
+    for (uint32_t i = 0U; i < 258U; ++i) {
+        seed_step = u_cache_xorshift32(seed_step);
+    }
+    assert(xm6_zf_seed_advance_powers(c->jump_pow, 0x12345678U, 1U) == seed_step);
+    uint32_t seed37 = 0x12345678U;
+    for (uint32_t i = 0U; i < 37U * 258U; ++i) {
+        seed37 = u_cache_xorshift32(seed37);
+    }
+    assert(xm6_zf_seed_advance_powers(c->jump_pow, 0x12345678U, 37U) == seed37);
+
+    /* Intensity 6 selects map1; intensity/size change invalidates the old cache. */
+    assert(z8_xm6_prebuild_grain_prep_cache(buf, 6U, 3U, 0U, 8256U, 0) == 1);
+    assert(z8_xm6_grain_prep_cache_is_ready(buf, 3U, 2U, 0U, 8256U, 0) == 0);
+    assert(z8_xm6_grain_prep_cache_is_ready(buf, 6U, 3U, 0U, 8256U, 0) == 1);
+    assert(c->hdr.map_sel == 1U && c->hdr.map_blend_weight == 16U);
+    assert(c->grain_map[17] == (int16_t)u_cache_asr_s32(16 * (int32_t)src_m1[17], 4U));
+
+    /* 10-bit amplitude variant uses >>2 and has an independent cache key. */
+    assert(z8_xm6_prebuild_grain_prep_cache(buf, 6U, 3U, 0U, 8256U, 1) == 1);
+    assert(z8_xm6_grain_prep_cache_is_ready(buf, 6U, 3U, 0U, 8256U, 0) == 0);
+    assert(z8_xm6_grain_prep_cache_is_ready(buf, 6U, 3U, 0U, 8256U, 1) == 1);
+    assert(c->hdr.is_10bit == 1U);
+    assert(c->grain_map[17] == (int16_t)u_cache_asr_s32(16 * (int32_t)src_m1[17], 2U));
+
+    /* Reduced-res preset uses map0 and its own blend weight. */
+    assert(z8_xm6_prebuild_grain_prep_cache(buf, 4U, 2U, 1U, 8256U, 0) == 1);
+    assert(c->hdr.map_sel == 0U && c->hdr.map_blend_weight == 4U);
+    assert(z8_xm6_grain_prep_cache_is_ready(buf, 4U, 2U, 1U, 8256U, 0) == 1);
+
+    /* A changed ZFG1 maps_crc forces a rebuild even at the same buffer address. */
+    uint32_t crc_save = 0U, crc_changed = 0U;
+    memcpy(&crc_save, buf + 16U, sizeof(crc_save));
+    crc_changed = crc_save ^ UINT32_C(0x80000000);
+    memcpy(buf + 16U, &crc_changed, sizeof(crc_changed));
+    assert(z8_xm6_grain_prep_cache_is_ready(buf, 4U, 2U, 1U, 8256U, 0) == 0);
+    assert(z8_xm6_prebuild_grain_prep_cache(buf, 4U, 2U, 1U, 8256U, 0) == 1);
+    assert(c->hdr.map_crc == crc_changed);
+    memcpy(buf + 16U, &crc_save, sizeof(crc_save));
+    assert(z8_xm6_prebuild_grain_prep_cache(buf, 4U, 2U, 1U, 8256U, 0) == 1);
+
+    /* Runtime config publish prebuilds immediately, and slider changes rebuild. */
+    {
+        struct filmsim_runtime_context *rt =
+            (struct filmsim_runtime_context *)filmsim_host_alloc((uint32_t)sizeof(*rt));
+        assert(rt != NULL);
+        rt->magic = FILMSIM_RUNTIME_MAGIC;
+        rt->size  = (uint32_t)sizeof(*rt);
+        z8_xm6_bridge_init(&rt->xm6, NULL);
+        rt->zf_grain_buf = filmsim_host_alloc(FS_ZF_BUF_BYTES);
+        assert(rt->zf_grain_buf != NULL);
+        memcpy(rt->zf_grain_buf, zf_raw, Z8_XM6_ZFG1_FILE_BYTES);
+        rt->zf_maps_loaded = 1U;
+
+        Z8FilmSimConfig cfg;
+        z8_filmsim_cfg_default(&cfg);
+        cfg.film_style = Z8_STYLE_NIKON_ZF;
+        cfg.zf_intensity = 4U;
+        cfg.zf_size = 2U;
+        cfg.zf_blur_mode = Z8_ZF_BLUR_SHARP;
+        cfg.xm6_mode = Z8_XM6_MODE_AUTO;
+        z8_filmsim_cfg_finalize(&cfg, 1U);
+        filmsim_publish_cfg(rt, &cfg, 1U, 1U, 1U);
+        assert(z8_xm6_grain_prep_cache_is_ready(rt->zf_grain_buf, 4U, 2U, 0U, 8256U, 0) == 1);
+
+        cfg.zf_intensity = 5U;
+        z8_filmsim_cfg_finalize(&cfg, 2U);
+        filmsim_publish_cfg(rt, &cfg, 1U, 1U, 2U);
+        assert(z8_xm6_grain_prep_cache_is_ready(rt->zf_grain_buf, 5U, 2U, 0U, 8256U, 0) == 1);
+        assert(z8_xm6_grain_prep_cache_is_ready(rt->zf_grain_buf, 4U, 2U, 0U, 8256U, 0) == 0);
+
+        filmsim_host_free(rt->zf_grain_buf);
+        filmsim_host_free(rt);
+    }
+
+    /* First enable: sync_assets loads ZF_GRAIN.BIN and prebuilds cache in one pass. */
+    {
+        struct filmsim_runtime_context *rt =
+            (struct filmsim_runtime_context *)filmsim_host_alloc((uint32_t)sizeof(*rt));
+        assert(rt != NULL);
+        rt->magic = FILMSIM_RUNTIME_MAGIC;
+        rt->size  = (uint32_t)sizeof(*rt);
+        z8_xm6_bridge_init(&rt->xm6, NULL);
+        atomic_store_explicit(&g_ctx_slot, rt, memory_order_release);
+
+        Z8FilmSimConfig cfg;
+        z8_filmsim_cfg_default(&cfg);
+        cfg.film_style = Z8_STYLE_NIKON_ZF;
+        cfg.zf_intensity = 5U;
+        cfg.zf_size = 2U;
+        cfg.zf_blur_mode = Z8_ZF_BLUR_SHARP;
+        cfg.hdf_level = Z8_HDF_OFF;
+        cfg.live_link = Z8_LIVE_LINK_OFF;
+        cfg.xm6_mode = Z8_XM6_MODE_AUTO;
+        z8_filmsim_cfg_finalize(&cfg, 3U);
+        filmsim_sync_assets(rt, &cfg, 0U);
+        assert(rt->zf_maps_loaded == 1U && rt->zf_grain_buf != NULL);
+        assert(z8_xm6_grain_prep_cache_is_ready(rt->zf_grain_buf, 5U, 2U, 0U, 8256U, 0) == 1);
+
+        atomic_store_explicit(&g_ctx_slot, NULL, memory_order_release);
+        filmsim_host_free(rt->zf_grain_buf);
+        filmsim_host_free(rt);
+    }
+
+    /* Multi-strip staging: resident cache -> ext_ws tail -> Slot 39 cache metadata. */
+    {
+        MockXm6Env env;
+        mock_env_init(&env);
+        Z8Xm6HwOps hw = mock_hw_ops(&env);
+        struct z8_xm6_bridge *b =
+            (struct z8_xm6_bridge *)filmsim_host_alloc((uint32_t)sizeof(*b));
+        assert(b != NULL);
+        z8_xm6_bridge_init(b, &hw);
+        mock_env_bind_host_win(&env, 0x28U, b, (uint32_t)sizeof(*b), 0x41000000U);
+        mock_env_bind_host_win(&env, 0x29U, buf, FS_ZF_BUF_BYTES, 0x42000000U);
+
+        uint32_t w = 1600U, h = 1280U;
+        uint32_t yb = w * h;
+        uint32_t dst_off = (yb + 63U) & ~63U;
+        reset_host_dram_bump(b, 2U * dst_off);
+        for (uint32_t i = 0U; i < yb; ++i) {
+            g_host_dram[i] = (uint8_t)((i * 29U + (i >> 8)) & 0xFFU);
+        }
+        assert(z8_xm6_prebuild_grain_prep_cache(buf, 3U, 2U, 0U, w, 0) == 1);
+        env.behavior = MOCK_DSP_RUN_REAL;
+
+        uint32_t dt_us = 0U;
+        assert(z8_xm6_still_grain(b, Z8_XM6_MODE_AUTO,
+                                  HOST_DRAM_DMA_BASE, HOST_DRAM_DMA_BASE + dst_off,
+                                  w, h, w, yb, 3U, 2U, Z8_ZF_BLUR_SHARP, 0U,
+                                  0x13572468U, buf, &dt_us) == Z8_XM6_STILL_OK);
+        assert(env.slot39_calls == 2U);
+        Xm6GrainPrepCache *staged = (Xm6GrainPrepCache *)(void *)
+            (b->ext_ws_aligned_ptr + Z8_XM6_GRAIN_PREP_CACHE_OFFSET);
+        assert(staged->hdr.magic == XM6_ZF_PREP_CACHE_MAGIC);
+        assert(staged->hdr.map_blend_weight == 7U && staged->hdr.b32 == ((w + 31U) >> 5));
+        assert(staged->hdr.mapA_addr != 0ULL);
+        assert(env.last_grain_in.reserved_5c == XM6_ZF_PREP_CACHE_MAGIC);
+        uint64_t staged_va = ((uint64_t)env.last_grain_in.reserved_7c << 32) |
+                             (uint64_t)env.last_grain_in.reserved_6c;
+        assert(staged_va == (uint64_t)b->ext_ws_dsp_va + Z8_XM6_GRAIN_PREP_CACHE_OFFSET);
+
+        /* Second shot reuses the staged cache at the same ext_ws address. */
+        uint32_t calls_before = env.slot39_calls;
+        assert(z8_xm6_still_grain(b, Z8_XM6_MODE_AUTO,
+                                  HOST_DRAM_DMA_BASE, HOST_DRAM_DMA_BASE + dst_off,
+                                  w, h, w, yb, 3U, 2U, Z8_ZF_BLUR_SHARP, 0U,
+                                  0x13572468U, buf, &dt_us) == Z8_XM6_STILL_OK);
+        assert(env.slot39_calls == calls_before + 2U);
+        assert(env.last_grain_in.reserved_5c == XM6_ZF_PREP_CACHE_MAGIC);
+
+        /* Parameter change rebuilds resident cache and restages it into ext_ws. */
+        assert(z8_xm6_prebuild_grain_prep_cache(buf, 4U, 2U, 0U, w, 0) == 1);
+        assert(z8_xm6_still_grain(b, Z8_XM6_MODE_AUTO,
+                                  HOST_DRAM_DMA_BASE, HOST_DRAM_DMA_BASE + dst_off,
+                                  w, h, w, yb, 4U, 2U, Z8_ZF_BLUR_SHARP, 0U,
+                                  0x13572468U, buf, &dt_us) == Z8_XM6_STILL_OK);
+        assert(staged->hdr.map_blend_weight == 11U);
+        assert(env.last_grain_in.map_blend_weight == 11U);
+        assert(env.last_grain_in.reserved_5c == XM6_ZF_PREP_CACHE_MAGIC);
+
+        assert(z8_xm6_release_ext_ws(b) == 0);
+        filmsim_host_free(b);
+        mock_env_destroy(&env);
+    }
+
+    filmsim_host_free(buf);
+    puts("  PASS (u)");
+}
+
 int main(void)
 {
+    {
+        struct filmsim_runtime_context t;
+        memset(&t, 0, sizeof(t));
+        t.photo.phase = Z8_NFSP_QUARANTINE;
+        t.photo.block_count = 1U;
+        t.photo.blocks[0].used = 512U;
+        t.photo_slot1.phase = Z8_NFSP_PENDING;
+        t.photo_slot1.generation = 77U;
+        t.photo_slot1.shot_seq = 9U;
+        t.xm6.still_hung_dma = 0U;
+        t.xm6.req_in_flight = 0U;
+        t.xm6.still_in_flight = 0U;
+        filmsim_photo_worker_step(&t);
+        assert(t.photo.block_count == 0U);
+        assert(z8_nfsp_class24_busy(&t.photo) == 0);
+        assert(t.photo_slot1.phase != Z8_NFSP_PENDING);
+        puts("PASS quarantined slot reclaimed once DMA/SMP drained; sibling PENDING continues");
+    }
+    {
+        struct filmsim_runtime_context t;
+        memset(&t, 0, sizeof(t));
+        t.magic = FILMSIM_RUNTIME_MAGIC;
+        t.size = (uint32_t)sizeof(t);
+        uint64_t saved_clock = g_plat_clock_us;
+        atomic_store(&g_ctx_slot, &t);
+        filmsim_runtime_note_photo_activity();
+        assert(filmsim_play_pressed() == 0);
+        assert(filmsim_play_sequence() == UINT32_MAX);
+        assert(t.reserved_lut_pad1 == 1U);
+        atomic_store(&g_ctx_slot, (void *)0);
+        g_plat_clock_us = saved_clock;
+        puts("PASS PLAY deferred during post-shot activity; target handoff gates entry");
+    }
+    {
+        struct filmsim_runtime_context t;
+        memset(&t, 0, sizeof(t));
+        t.magic = FILMSIM_RUNTIME_MAGIC;
+        t.size = (uint32_t)sizeof(t);
+        t.next_shot_seq = 41U;
+        struct z8_native_filmsim_photo *target = &t.photo_slot1;
+        struct z8_native_filmsim_photo *older = &t.photo;
+        target->phase = Z8_NFSP_READY;
+        target->shot_seq = 41U;
+        target->last_stages_applied = Z8_FS_STAGE_LUT;
+        target->snapshot.quality = 0U;
+        target->snapshot.container = 0U;
+        target->count = 1U;
+        target->block_count = 1U;
+        target->blocks[0].used = Z8_NFSP_USED_CLEANED_BIT | 512U;
+        older->phase = Z8_NFSP_READY;
+        older->shot_seq = 40U;
+        older->snapshot.quality = 0U;
+        older->count = 1U;
+        older->block_count = 1U;
+        older->blocks[0].used = 512U; /* not cache-clean: READY -> PB_WAIT */
+        atomic_store(&g_ctx_slot, &t);
+        uint64_t saved_clock = g_plat_clock_us;
+        filmsim_runtime_playback_enter();
+        assert(g_plat_clock_us - saved_clock < 10000U);
+        assert(t.play_through_seq == 41U);
+        filmsim_runtime_playback_exit();
+        assert(t.play_through_seq == 0U);
+        atomic_store(&g_ctx_slot, (void *)0);
+        g_plat_clock_us = saved_clock;
+        puts("PASS non-target pinned READY slot does not stall Playback reserve handoff");
+    }
     {
         struct filmsim_runtime_context t;
         memset(&t, 0, sizeof(t));
@@ -7252,13 +8027,17 @@ int main(void)
         assert(!z8_nfsp_poll_generation(p, 33));
         assert(!z8_nfsp_yield_pending_hdf(p, 32, 8, 0));
         assert(!z8_nfsp_yield_pending_hdf(p, 33, 7, 0));
+        /* Last shot play target is shot_seq+1; PLAY alone must preserve it. */
+        assert(!z8_nfsp_yield_pending_hdf(p, 33, 8, 0));
+        assert(!z8_nfsp_yield_pending_hdf(p, 33, 9, 0));
+        assert(p->phase == Z8_NFSP_PENDING && p->photos_bypassed == 0);
         p->source_gate = 1;
         assert(!z8_nfsp_yield_pending_hdf(p, 33, 8, 1));
         p->source_gate = 0;
         p->cfg.hdf_level = 0;
         assert(!z8_nfsp_yield_pending_hdf(p, 33, 8, 1));
         p->cfg.hdf_level = 2;
-        assert(z8_nfsp_yield_pending_hdf(p, 33, 8, 0));
+        assert(z8_nfsp_yield_pending_hdf(p, 33, 8, 1));
         assert(z8_nfsp_poll_generation(p, 33));
         assert(t.photo.phase == Z8_NFSP_PROCESS && t.photo.active_engines == 1);
         assert(p->phase == Z8_NFSP_BYPASS && p->photos_bypassed == 1);
@@ -7274,6 +8053,21 @@ int main(void)
         assert(p->reason == Z8_NFSP_TIMEOUT && p->photos_bypassed == 2);
         puts("PASS HDF PROCESS + PENDING, playback, blocked deadline, stale generation and pins");
     }
+    {
+        struct filmsim_runtime_context t;
+        memset(&t, 0, sizeof(t));
+        struct z8_native_filmsim_photo *p = &t.photo_slot1;
+        t.photo.phase = Z8_NFSP_IDLE;
+        p->phase = Z8_NFSP_PENDING;
+        p->shot_seq = 9U;
+        p->generation = 35U;
+        g_host_pool_valid = 0;
+        for (int i = 0; i < 40; i++) filmsim_photo_worker_step(&t);
+        assert(p->phase == Z8_NFSP_PENDING);
+        assert(p->photos_bypassed == 0U && p->photos_failed == 0U && p->reason == 0U);
+        g_host_pool_valid = 1;
+        puts("PASS layout-switch pool invalid keeps PENDING instead of POOL bypass");
+    }
     assert(posix_memalign((void **)&g_host_dram, 512U, HOST_DRAM_SIZE) == 0);
     memset(g_host_dram, 0, HOST_DRAM_SIZE);
 
@@ -7287,6 +8081,7 @@ int main(void)
     test_group_d_still_hdf_grain_0diff(zf_raw, &zf_maps);
     test_group_e_live_mode2_hdf_0diff();
     test_group_f_xm6_diag(zf_raw);
+    test_group_u_v718_grain_prep_cache(zf_raw);
     test_group_g_silicon_hardening();
     test_group_h_v71r7_r4_deliverables(zf_raw, &zf_maps);
     test_group_i_v71r7_r7_fluency_fixes(zf_raw, &zf_maps);

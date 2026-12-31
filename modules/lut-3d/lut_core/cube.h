@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* V71.7 Deduplicated .cube 3D LUT Parser, Tetrahedral Interpolator & 1D Curve Compiler.
+/* V71.7 Deduplicated .cube 1D/3D LUT Parser & Tetrahedral Interpolator.
  * Adapted from PIPA's Fenestra-Z8-C311-source (GPL-3.0-only)/modules/jpeg_lut/cube.h.
  * Strictly scalar (-mgeneral-regs-only), zero FP, zero SIMD, zero .data/.bss.
  */
@@ -9,9 +9,10 @@
 #include <stdint.h>
 
 enum {
-    CUBE_MAX_GRID  = 33u,
-    CUBE_LINE      = 384u,
-    CUBE_MAX_BYTES = 2u * 1024u * 1024u
+    CUBE_MAX_GRID     = 33u,
+    CUBE_MAX_1D_SIZE  = 65536u,
+    CUBE_LINE         = 384u,
+    CUBE_MAX_BYTES    = 2u * 1024u * 1024u
 };
 
 enum {
@@ -20,20 +21,21 @@ enum {
 
 typedef struct {
     uint32_t grid, count, flags;
+    uint32_t one_d_size;
+    uint32_t one_d_next[3];
+    uint32_t one_d_index[3];
+    uint32_t one_d_rem[3];
+    uint32_t one_d_prev[3];
     int32_t  low[3], high[3];
     uint16_t axis[3][256];
     uint16_t rgb[CUBE_MAX_GRID * CUBE_MAX_GRID * CUBE_MAX_GRID][3];
+    uint8_t  one_d_curve[3][256];
+    void    *alloc_base;
 } JpegCube;
 
 void jpeg_cube_init(JpegCube *cube);
 int  jpeg_cube_line(JpegCube *cube, char *line);
 int  jpeg_cube_finish(JpegCube *cube);
-
-/* Compile a finished CUBE to a channel permutation followed by Q15 curves
- * suitable for stock XM6 Core 0 Opcode 12 (RGBLUT).
- * source[c] identifies the input axis driving output channel c.
- * Returns 1 if 1D channel-separable within +/-1 LSB across all 256 levels; 0 otherwise. */
-int  jpeg_cube_compile_curves(const JpegCube *cube, uint16_t curves[3][256], uint8_t source[3]);
 
 void jpeg_cube_rgb(const JpegCube *cube, uint8_t r, uint8_t g, uint8_t b, uint8_t out[3]);
 

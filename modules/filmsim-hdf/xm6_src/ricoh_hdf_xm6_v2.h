@@ -105,7 +105,7 @@ typedef struct {
     uint16_t s1_gy_count;      /* +0x2a: Stage 1 grid-row count (0 = gh - s1_gy_start) */
     uint16_t dst_row_origin;   /* +0x2c: global row at out.plane_addr[0/1] when STILL_BUF_SHIFTED */
     uint16_t reserved_2e;      /* +0x2e: 0 */
-    uint32_t reserved_30[4];   /* +0x30..+0x3f: 0 */
+    uint32_t reserved_30[4];   /* +0x30..+0x3f: [0]=grain prep cache magic, [1..2]=DSP VA lo/hi */
 } Z8Xm6StillSubParam;
 
 typedef char z8_xm6_hdf_chk_subp[(sizeof(Z8Xm6StillSubParam) == 0x40U) ? 1 : -1];

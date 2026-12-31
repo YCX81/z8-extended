@@ -378,7 +378,7 @@ V71R7_BANK2_COLD uint32_t v71r7_flight_format_crash(char *dst, uint32_t dst_byte
     freeze_ring(priv);
 
     FlightText t = { dst, dst + dst_bytes };
-    txt_append(&t, "FXCRASH build=Z8-C311-V71.7 reason=");
+    txt_append(&t, "FXCRASH build=Z8-C311-C139 reason=");
     txt_append(&t, reason ? reason : "STALL");
     txt_kv(&t, " uptime_ms=", now_tick / FX_Z8_TICKS_PER_MS);
     txt_kv(&t, " flags=", __atomic_load_n(&v71r7_anchor()->flags, __ATOMIC_ACQUIRE));

@@ -48,13 +48,40 @@ int z8_fs_plat_alloc_class24_xm6_ops(uint32_t requested,
                                      const Z8Class24SpacerOps *ops);
 int z8_fs_plat_alloc_class24_xm6(uint32_t requested, struct z8_nfsp_allocation *out);
 
-/* Reserve-guarded Class 0x24 slab allocator for the Async Background HDF Pool:
+/* Reserve-guarded Class 0x24 allocator for NFSP, Async HDF, Live and XM6 slabs:
  * Atomically checks inside CONFIG_MUTEX via stock 0x40cdad30(0x24, requested + min_reserve_bytes)
  * that Class 0x24 retains at least `min_reserve_bytes` contiguous free headroom
- * (e.g. >= 768 MiB for Playback's 646.80 MiB 0x5a..0x5f subpool carve) BEFORE allocating. */
+ * for Playback's 0x5a..0x5f subpool carve (63 Class 0x24 units = 688.08 MiB;
+ * the default guard keeps 64 units = 699 MiB) BEFORE allocating. */
 int      z8_fs_plat_alloc_class24_reserved(uint32_t requested, uint32_t min_reserve_bytes,
                                            struct z8_nfsp_allocation *out);
 uint32_t z8_fs_plat_class24_free_chunks(uint32_t chunk_bytes);
 uint8_t *z8_fs_plat_cpu_alias(uint64_t dma, uint32_t bytes);
+
+/* Narrow read exception for a completed, allocation-checked Z8 chroma
+ * plane. The two inherited Z9 extents split a single 4 KiB page here.
+ * Never widen the allocator, generic CPU alias, or metadata reader. */
+static inline int z8_fs_owned_chroma_crossing(const struct z8_nfsp_plane *d,
+                                              uint64_t addr, uint32_t bytes)
+{
+    const uint64_t lo = UINT64_C(0x8adf8da00), hi = UINT64_C(0x8adf8dc00);
+    const uint32_t plane = 8256u * 5504u;
+    if (!d || !bytes || bytes > 32u * 8256u || ((addr | bytes) & 63u) ||
+        addr >= hi || addr < lo - 32u * 8256u || addr + bytes <= lo)
+        return 0;
+    const struct z8_photo_descriptor *s = &d->source;
+    return s->storage_width == 8256u && s->storage_height == 5504u &&
+           s->y_stride == 8256u && s->uv_stride == 8256u &&
+           d->y_bytes == plane && d->uv_bytes == plane &&
+           s->y_address >= UINT64_C(0x840000000) && s->y_address < lo &&
+           s->uv_address == s->y_address + plane && s->uv_address < lo &&
+           s->uv_address + plane > hi && addr >= s->uv_address &&
+           addr + bytes <= s->uv_address + plane;
+}
+
+#ifndef FILMSIM_HOST_TEST
+const uint8_t *z8_fs_plat_map_owned_chroma(const struct z8_nfsp_plane *d,
+                                           uint64_t addr, uint32_t bytes);
+#endif
 
 #endif /* Z8_NATIVE_PHOTO_PLATFORM_H */

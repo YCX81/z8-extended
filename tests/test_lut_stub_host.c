@@ -52,12 +52,11 @@ int main(void)
 
     /* 1. Verify LUT stub reports inactive across all stages */
     uint32_t gen = 99u;
-    int is_1d = 1;
-    assert(v71r7_lut_is_active(&gen, &is_1d) == 0);
-    assert(gen == 0u && is_1d == 0);
-    assert(v71r7_lut_is_active_for(V71R7_LUT_STAGE_PREVIEW, &gen, &is_1d) == 0);
-    assert(v71r7_lut_is_active_for(V71R7_LUT_STAGE_STILL, &gen, &is_1d) == 0);
-    assert(v71r7_lut_is_active_for(V71R7_LUT_STAGE_LIVE, &gen, &is_1d) == 0);
+    assert(v71r7_lut_is_active(&gen) == 0);
+    assert(gen == 0u);
+    assert(v71r7_lut_is_active_for(V71R7_LUT_STAGE_PREVIEW, &gen) == 0);
+    assert(v71r7_lut_is_active_for(V71R7_LUT_STAGE_STILL, &gen) == 0);
+    assert(v71r7_lut_is_active_for(V71R7_LUT_STAGE_LIVE, &gen) == 0);
 
     /* 2. Verify streaming parser & IPC return clean disabled results */
     FxZ8LutProgress prog;

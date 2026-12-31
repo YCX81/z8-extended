@@ -137,18 +137,110 @@ static const uint8_t k_bit_mask16[16] __attribute__((aligned(16))) = {
     1U, 2U, 4U, 8U, 16U, 32U, 64U, 128U
 };
 
-static inline int16x8_t gather8_gm(const int16_t *gm_row, const uint8_t *xp)
+/* Keep a complete 83-entry map row in registers. The final load overlaps
+ * entries 67..79 so even the last row needs no padding or overread. */
+typedef struct {
+    uint8x16x4_t lo, hi;
+    uint8x16x2_t lo_tail, hi_tail;
+} GrainRow;
+
+static inline GrainRow load_grain_row(const int16_t *row)
 {
-    int16x8_t v = vdupq_n_s16(0);
-    v = vld1q_lane_s16(gm_row + xp[0], v, 0);
-    v = vld1q_lane_s16(gm_row + xp[1], v, 1);
-    v = vld1q_lane_s16(gm_row + xp[2], v, 2);
-    v = vld1q_lane_s16(gm_row + xp[3], v, 3);
-    v = vld1q_lane_s16(gm_row + xp[4], v, 4);
-    v = vld1q_lane_s16(gm_row + xp[5], v, 5);
-    v = vld1q_lane_s16(gm_row + xp[6], v, 6);
-    v = vld1q_lane_s16(gm_row + xp[7], v, 7);
-    return v;
+    const uint8_t *p = (const uint8_t *)row;
+    uint8x16x2_t a = vld2q_u8(p);
+    uint8x16x2_t b = vld2q_u8(p + 32);
+    uint8x16x2_t c = vld2q_u8(p + 64);
+    uint8x16x2_t d = vld2q_u8(p + 96);
+    uint8x16x2_t e = vld2q_u8(p + 128);
+    uint8x16x2_t f = vld2q_u8(p + 134);
+    GrainRow r = {
+        .lo = {{a.val[0], b.val[0], c.val[0], d.val[0]}},
+        .hi = {{a.val[1], b.val[1], c.val[1], d.val[1]}},
+        .lo_tail = {{e.val[0], vextq_u8(f.val[0], vdupq_n_u8(0), 13)}},
+        .hi_tail = {{e.val[1], vextq_u8(f.val[1], vdupq_n_u8(0), 13)}}
+    };
+    return r;
+}
+
+/* An int8 negate is exact only if both polarities fit. */
+static inline uint8x16_t grain_too_wide(uint8x16_t lo, uint8x16_t hi)
+{
+    uint8x16_t sign = vreinterpretq_u8_s8(vshrq_n_s8(vreinterpretq_s8_u8(lo), 7));
+    return vorrq_u8(veorq_u8(hi, sign), vceqq_u8(lo, vdupq_n_u8(0x80)));
+}
+
+static inline int grain_row_fits_s8(GrainRow row)
+{
+    uint8x16_t bad = grain_too_wide(row.lo.val[0], row.hi.val[0]);
+    bad = vorrq_u8(bad, grain_too_wide(row.lo.val[1], row.hi.val[1]));
+    bad = vorrq_u8(bad, grain_too_wide(row.lo.val[2], row.hi.val[2]));
+    bad = vorrq_u8(bad, grain_too_wide(row.lo.val[3], row.hi.val[3]));
+    bad = vorrq_u8(bad, grain_too_wide(row.lo_tail.val[0], row.hi_tail.val[0]));
+    bad = vorrq_u8(bad, grain_too_wide(row.lo_tail.val[1], row.hi_tail.val[1]));
+    return vmaxvq_u8(bad) == 0U;
+}
+
+/* In Sharp mode the sign-reversed map must also fit in int8_t. With
+ * the default knees, tone/64 equals min(Y, 255-Y, 32)/32 exactly.
+ * Widen only the signed product and round negative ties away from zero. */
+static inline __attribute__((always_inline)) void apply_sharp_s8_16(
+    const uint8_t **yp, int16_t **dstp, const uint8_t **idxp,
+    uint8x16x4_t lo, uint8x16x2_t tail, uint8x16_t sel)
+{
+    uint8x16_t x = zf_ld1_u8_inc(idxp);
+    int8x16_t g = vreinterpretq_s8_u8(vqtbx2q_u8(vqtbl4q_u8(lo, x), tail,
+                                                vsubq_u8(x, vdupq_n_u8(64))));
+    g = vbslq_s8(sel, g, vnegq_s8(g));
+    uint8x16_t v = zf_ld1_u8_inc(yp);
+    int8x16_t t = vreinterpretq_s8_u8(vminq_u8(vminq_u8(v, vmvnq_u8(v)), vdupq_n_u8(32)));
+    int16x8_t a = vmull_s8(vget_low_s8(g), vget_low_s8(t));
+    int16x8_t b = vmull_high_s8(g, t);
+    zf_st1_s16_inc(dstp, vrshrq_n_s16(vsraq_n_s16(a, a, 15), 5));
+    zf_st1_s16_inc(dstp, vrshrq_n_s16(vsraq_n_s16(b, b, 15), 5));
+}
+
+static inline uint8x16_t zf_tstq_u8(uint8x16_t a, uint8x16_t b)
+{
+    uint8x16_t r;
+    __asm__("cmtst %0.16b, %1.16b, %2.16b" : "=w"(r) : "w"(a), "w"(b));
+    return r;
+}
+
+#if defined(__aarch64__) && defined(__ELF__) && !defined(FILMSIM_HOST_TEST)
+__attribute__((section(".reserve_font_a.grain_small")))
+#endif
+static __attribute__((noinline)) uint32_t apply_line_sharp_s8_neon(
+    const uint8_t *y, int16_t *dst, const uint8_t *idx, uint32_t count,
+    uint32_t state, uint8x16x4_t lo, uint8x16x2_t tail)
+{
+    const uint8x16_t mask = ld16a_u8(k_bit_mask16);
+    const uint8x16_t low = vreinterpretq_u8_u64(vcombine_u64(
+        vdup_n_u64(0), vdup_n_u64(UINT64_C(0x0101010101010101))));
+    const uint8x16_t high = vaddq_u8(low, vdupq_n_u8(2));
+    ZF_NO_UNROLL
+    for (; count; --count) {
+        state = xorshift32_step(state);
+        uint8x16_t bits = vreinterpretq_u8_u32(vdupq_n_u32(state));
+        uint8x16_t sel0 = zf_tstq_u8(vqtbl1q_u8(bits, low), mask);
+        apply_sharp_s8_16(&y, &dst, &idx, lo, tail, sel0);
+        uint8x16_t sel1 = zf_tstq_u8(vqtbl1q_u8(bits, high), mask);
+        apply_sharp_s8_16(&y, &dst, &idx, lo, tail, sel1);
+    }
+    return state;
+}
+
+static inline int16x8x2_t gather_signed_grain(const GrainRow *row,
+                                              uint8x16_t idx, uint8x16_t mask)
+{
+    uint8x16_t tail = vsubq_u8(idx, vdupq_n_u8(64));
+    uint8x16_t lo = vqtbx2q_u8(vqtbl4q_u8(row->lo, idx), row->lo_tail, tail);
+    uint8x16_t hi = vqtbx2q_u8(vqtbl4q_u8(row->hi, idx), row->hi_tail, tail);
+    int16x8_t a = vreinterpretq_s16_u8(vzip1q_u8(lo, hi));
+    int16x8_t b = vreinterpretq_s16_u8(vzip2q_u8(lo, hi));
+    uint16x8_t ma = vreinterpretq_u16_u8(vzip1q_u8(mask, mask));
+    uint16x8_t mb = vreinterpretq_u16_u8(vzip2q_u8(mask, mask));
+    int16x8x2_t pair = {{vbslq_s16(ma, a, vnegq_s16(a)), vbslq_s16(mb, b, vnegq_s16(b))}};
+    return pair;
 }
 
 /* Core 16-pixel NEON Live grain application (standard Zf knees 32..223, srshr #6). */
@@ -224,6 +316,9 @@ void zf_grain_copy_u8_nontemporal(uint8_t *dst, const uint8_t *src, uint32_t n)
 #endif
 }
 
+#if defined(__aarch64__) && defined(__ELF__) && !defined(FILMSIM_HOST_TEST)
+__attribute__((section(".reserve_font_a.grain_scale")))
+#endif
 void zf_grain_scale_map_s16(const int16_t *map_a, uint32_t count,
                             uint32_t blend_w, int16_t *out)
 {
@@ -310,20 +405,7 @@ static __attribute__((noinline)) uint32_t apply_line_exact_s16_neon(
     const uint8_t *src_y, uint8_t *dst_noisy, const int16_t *gm_row, const uint8_t *x_idx,
     uint32_t x, uint32_t width, uint32_t state)
 {
-    const uint8_t *gp = (const uint8_t *)gm_row;
-    uint8x16x2_t d0 = vld2q_u8(gp + 0U);
-    uint8x16x2_t d1 = vld2q_u8(gp + 32U);
-    uint8x16x2_t d2 = vld2q_u8(gp + 64U);
-    uint8x16x2_t d3 = vld2q_u8(gp + 96U);
-    uint8x16x2_t d4 = vld2q_u8(gp + 128U);
-    uint8x16_t d5_lo = vdupq_n_u8(0U), d5_hi = vdupq_n_u8(0U);
-    d5_lo = vsetq_lane_u8(gp[160], d5_lo, 0); d5_hi = vsetq_lane_u8(gp[161], d5_hi, 0);
-    d5_lo = vsetq_lane_u8(gp[162], d5_lo, 1); d5_hi = vsetq_lane_u8(gp[163], d5_hi, 1);
-    d5_lo = vsetq_lane_u8(gp[164], d5_lo, 2); d5_hi = vsetq_lane_u8(gp[165], d5_hi, 2);
-    uint8x16x4_t t0_lo = {{ d0.val[0], d1.val[0], d2.val[0], d3.val[0] }};
-    uint8x16x2_t t1_lo = {{ d4.val[0], d5_lo }};
-    uint8x16x4_t t0_hi = {{ d0.val[1], d1.val[1], d2.val[1], d3.val[1] }};
-    uint8x16x2_t t1_hi = {{ d4.val[1], d5_hi }};
+    GrainRow row = load_grain_row(gm_row);
 
     uint8x16_t v_mask = ld16a_u8(k_bit_mask16);
     uint8x16_t v_32   = vdupq_n_u8(32U);
@@ -341,17 +423,8 @@ static __attribute__((noinline)) uint32_t apply_line_exact_s16_neon(
             bits >>= 16;
             uint8x16_t mb = vtstq_u8(vcombine_u8(vdup_n_u8(b0), vdup_n_u8(b1)), v_mask);
 
-            uint8x16_t idx = zf_ld1_u8(x_idx + off);
-            uint8x16_t idx64 = vsubq_u8(idx, v_64);
-            uint8x16_t glo = vqtbx2q_u8(vqtbl4q_u8(t0_lo, idx), t1_lo, idx64);
-            uint8x16_t ghi = vqtbx2q_u8(vqtbl4q_u8(t0_hi, idx), t1_hi, idx64);
-            int16x8_t g0 = vreinterpretq_s16_u8(vzip1q_u8(glo, ghi));
-            int16x8_t g1 = vreinterpretq_s16_u8(vzip2q_u8(glo, ghi));
-
-            uint16x8_t m0 = vreinterpretq_u16_s16(vmovl_s8(vget_low_s8(vreinterpretq_s8_u8(mb))));
-            uint16x8_t m1 = vreinterpretq_u16_s16(vmovl_high_s8(vreinterpretq_s8_u8(mb)));
-            int16x8_t sg0 = vbslq_s16(m0, g0, vnegq_s16(g0));
-            int16x8_t sg1 = vbslq_s16(m1, g1, vnegq_s16(g1));
+            int16x8x2_t g = gather_signed_grain(&row, zf_ld1_u8(x_idx + off), mb);
+            int16x8_t sg0 = g.val[0], sg1 = g.val[1];
 
             int16x8_t d0, d1;
             if (__builtin_expect(vmaxvq_u8(vsubq_u8(y16, v_32)) <= 191U, 1)) {
@@ -371,6 +444,57 @@ static __attribute__((noinline)) uint32_t apply_line_exact_s16_neon(
             int16x8_t yv1 = vreinterpretq_s16_u16(vmovl_high_u8(y16));
             zf_st1_u8(dst_noisy + off, vcombine_u8(vqmovun_s16(vqaddq_s16(yv0, d0)),
                                                    vqmovun_s16(vqaddq_s16(yv1, d1))));
+        }
+    }
+    return state;
+}
+
+#if defined(__aarch64__) && defined(__ELF__) && !defined(FILMSIM_HOST_TEST)
+__attribute__((section(".reserve_lang_b.grain_blur")))
+#endif
+static __attribute__((noinline)) uint32_t apply_line_sharp_s16_neon(
+    const uint8_t *src_y, int16_t *dst_delta, const int16_t *gm_row,
+    const uint8_t *x_idx, uint32_t blocks, uint32_t state, int s16_mul_safe)
+{
+    GrainRow row = load_grain_row(gm_row);
+    const uint8x16_t mask = ld16a_u8(k_bit_mask16);
+    const uint8_t *yp = src_y;
+    const uint8_t *ip = x_idx;
+    int16_t *dp = dst_delta;
+    ZF_NO_UNROLL
+    for (; blocks; --blocks) {
+        state = xorshift32_step(state);
+        uint32_t bits = state;
+        ZF_NO_UNROLL
+        for (uint32_t h = 0U; h < 2U; ++h) {
+            uint8x16_t y = zf_ld1_u8_inc(&yp);
+            uint8x16_t bv = vcombine_u8(vdup_n_u8((uint8_t)bits),
+                                        vdup_n_u8((uint8_t)(bits >> 8)));
+            bits >>= 16;
+            int16x8x2_t g = gather_signed_grain(&row, zf_ld1_u8_inc(&ip),
+                                                vtstq_u8(bv, mask));
+            if (__builtin_expect(vmaxvq_u8(vsubq_u8(y, vdupq_n_u8(32))) > 191U, 0)) {
+                uint8x16_t m = vminq_u8(vminq_u8(y, vmvnq_u8(y)), vdupq_n_u8(32));
+                int16x8_t t0 = vreinterpretq_s16_u16(vshll_n_u8(vget_low_u8(m), 1));
+                int16x8_t t1 = vreinterpretq_s16_u16(vshll_high_n_u8(m, 1));
+                if (s16_mul_safe) {
+                    int16x8_t p0 = vmulq_s16(g.val[0], t0);
+                    int16x8_t p1 = vmulq_s16(g.val[1], t1);
+                    g.val[0] = vrshrq_n_s16(vsraq_n_s16(p0, p0, 15), 6);
+                    g.val[1] = vrshrq_n_s16(vsraq_n_s16(p1, p1, 15), 6);
+                } else {
+                    int32x4_t a = vmull_s16(vget_low_s16(g.val[0]), vget_low_s16(t0));
+                    int32x4_t b = vmull_high_s16(g.val[0], t0);
+                    int32x4_t c = vmull_s16(vget_low_s16(g.val[1]), vget_low_s16(t1));
+                    int32x4_t d = vmull_high_s16(g.val[1], t1);
+                    g.val[0] = vcombine_s16(vqrshrn_n_s32(vsraq_n_s32(a, a, 31), 6),
+                                            vqrshrn_n_s32(vsraq_n_s32(b, b, 31), 6));
+                    g.val[1] = vcombine_s16(vqrshrn_n_s32(vsraq_n_s32(c, c, 31), 6),
+                                            vqrshrn_n_s32(vsraq_n_s32(d, d, 31), 6));
+                }
+            }
+            zf_st1_s16_inc(&dp, g.val[0]);
+            zf_st1_s16_inc(&dp, g.val[1]);
         }
     }
     return state;
@@ -398,42 +522,9 @@ uint32_t zf_grain_apply_line_exact(const uint8_t *src_y, uint8_t *dst_noisy,
 
 #if ZF_GRAIN_NEON
     if (std_knees && x + 32U <= width) {
-        /* Deinterleave 83-entry int16_t gm_row into lo/hi byte TBL tables (1-byte aligned ld2). */
-        const uint8_t *gp = (const uint8_t *)gm_row;
-        uint8x16x2_t d0 = vld2q_u8(gp + 0U);
-        uint8x16x2_t d1 = vld2q_u8(gp + 32U);
-        uint8x16x2_t d2 = vld2q_u8(gp + 64U);
-        uint8x16x2_t d3 = vld2q_u8(gp + 96U);
-        uint8x16x2_t d4 = vld2q_u8(gp + 128U);
-        uint8x16_t d5_lo = vdupq_n_u8(0U), d5_hi = vdupq_n_u8(0U);
-        d5_lo = vsetq_lane_u8(gp[160], d5_lo, 0); d5_hi = vsetq_lane_u8(gp[161], d5_hi, 0);
-        d5_lo = vsetq_lane_u8(gp[162], d5_lo, 1); d5_hi = vsetq_lane_u8(gp[163], d5_hi, 1);
-        d5_lo = vsetq_lane_u8(gp[164], d5_lo, 2); d5_hi = vsetq_lane_u8(gp[165], d5_hi, 2);
-
-        uint8x16_t v_80 = vdupq_n_u8(0x80U);
-        uint8x16_t bad = vorrq_u8(
-            veorq_u8(d0.val[1], vreinterpretq_u8_s8(vshrq_n_s8(vreinterpretq_s8_u8(d0.val[0]), 7))),
-            vceqq_u8(d0.val[0], v_80));
-        bad = vorrq_u8(bad, vorrq_u8(
-            veorq_u8(d1.val[1], vreinterpretq_u8_s8(vshrq_n_s8(vreinterpretq_s8_u8(d1.val[0]), 7))),
-            vceqq_u8(d1.val[0], v_80)));
-        bad = vorrq_u8(bad, vorrq_u8(
-            veorq_u8(d2.val[1], vreinterpretq_u8_s8(vshrq_n_s8(vreinterpretq_s8_u8(d2.val[0]), 7))),
-            vceqq_u8(d2.val[0], v_80)));
-        bad = vorrq_u8(bad, vorrq_u8(
-            veorq_u8(d3.val[1], vreinterpretq_u8_s8(vshrq_n_s8(vreinterpretq_s8_u8(d3.val[0]), 7))),
-            vceqq_u8(d3.val[0], v_80)));
-        bad = vorrq_u8(bad, vorrq_u8(
-            veorq_u8(d4.val[1], vreinterpretq_u8_s8(vshrq_n_s8(vreinterpretq_s8_u8(d4.val[0]), 7))),
-            vceqq_u8(d4.val[0], v_80)));
-        bad = vorrq_u8(bad, vorrq_u8(
-            veorq_u8(d5_hi, vreinterpretq_u8_s8(vshrq_n_s8(vreinterpretq_s8_u8(d5_lo), 7))),
-            vceqq_u8(d5_lo, v_80)));
-
-        if (__builtin_expect(vmaxvq_u8(bad) == 0U, 1)) {
-            uint8x16x4_t t0_lo = {{ d0.val[0], d1.val[0], d2.val[0], d3.val[0] }};
-            uint8x16x2_t t1_lo = {{ d4.val[0], d5_lo }};
-            state = apply_line_exact_s8_neon(src_y, dst_noisy, x_idx, x, width, state, t0_lo, t1_lo);
+        GrainRow row = load_grain_row(gm_row);
+        if (__builtin_expect(grain_row_fits_s8(row), 1)) {
+            state = apply_line_exact_s8_neon(src_y, dst_noisy, x_idx, x, width, state, row.lo, row.lo_tail);
         } else {
             state = apply_line_exact_s16_neon(src_y, dst_noisy, gm_row, x_idx, x, width, state);
         }
@@ -476,87 +567,18 @@ uint32_t zf_grain_apply_line_sharp_fast(const uint8_t *src_y, int16_t *dst_delta
     }
 
 #if ZF_GRAIN_NEON
-    if (std_knees) {
-        uint8x16_t v_mask = ld16a_u8(k_bit_mask16);
-        uint8x16_t v_64   = vdupq_n_u8(64U);
-        if (s16_mul_safe) {
-            /* |gm| <= 511 -> |sg * tone| <= 32704 <= 32767 (exact int16x8, 0 int32 widening). */
-            int16x8_t v_half16 = vdupq_n_s16(32);
-            ZF_NO_UNROLL
-            for (; x + 32U <= width; x += 32U) {
-                state = xorshift32_step(state);
-                uint32_t bits = state;
-                for (uint32_t h = 0U; h < 2U; ++h) {
-                    uint32_t off = x + h * 16U;
-                    uint8x16_t y16 = zf_ld1_u8(src_y + off);
-                    uint8x16_t inv = vmvnq_u8(y16);
-                    uint8x16_t t16 = vminq_u8(vminq_u8(vqaddq_u8(y16, y16), vqaddq_u8(inv, inv)), v_64);
-
-                    uint8_t b0 = (uint8_t)(bits & 0xFFU);
-                    uint8_t b1 = (uint8_t)((bits >> 8) & 0xFFU);
-                    bits >>= 16;
-                    uint8x16_t bv = vcombine_u8(vdup_n_u8(b0), vdup_n_u8(b1));
-                    uint8x16_t mb = vtstq_u8(bv, v_mask);
-
-                    int16x8_t g0 = gather8_gm(gm_row, x_idx + off);
-                    int16x8_t g1 = gather8_gm(gm_row, x_idx + off + 8U);
-                    uint16x8_t m0 = vreinterpretq_u16_s16(vmovl_s8(vget_low_s8(vreinterpretq_s8_u8(mb))));
-                    uint16x8_t m1 = vreinterpretq_u16_s16(vmovl_high_s8(vreinterpretq_s8_u8(mb)));
-                    int16x8_t sg0 = vbslq_s16(m0, g0, vnegq_s16(g0));
-                    int16x8_t sg1 = vbslq_s16(m1, g1, vnegq_s16(g1));
-
-                    if (__builtin_expect(vminvq_u8(t16) == 64U, 1)) {
-                        zf_st1_s16(dst_delta + off,      sg0);
-                        zf_st1_s16(dst_delta + off + 8U, sg1);
-                    } else {
-                        int16x8_t tv0 = vreinterpretq_s16_u16(vmovl_u8(vget_low_u8(t16)));
-                        int16x8_t tv1 = vreinterpretq_s16_u16(vmovl_high_u8(t16));
-                        int16x8_t p0  = vmulq_s16(sg0, tv0);
-                        int16x8_t p1  = vmulq_s16(sg1, tv1);
-                        int16x8_t d0  = vshrq_n_s16(vaddq_s16(vsraq_n_s16(p0, p0, 15), v_half16), 6);
-                        int16x8_t d1  = vshrq_n_s16(vaddq_s16(vsraq_n_s16(p1, p1, 15), v_half16), 6);
-                        zf_st1_s16(dst_delta + off,      d0);
-                        zf_st1_s16(dst_delta + off + 8U, d1);
-                    }
-                }
-            }
+    if (std_knees && width - x >= 32U) {
+        GrainRow row = load_grain_row(gm_row);
+        if (__builtin_expect(grain_row_fits_s8(row), 1)) {
+            uint32_t blocks = (width - x) >> 5;
+            state = apply_line_sharp_s8_neon(src_y + x, dst_delta + x, x_idx + x,
+                                              blocks, state, row.lo, row.lo_tail);
+            x += blocks * 32U;
         } else {
-            int32x4_t v_half = vdupq_n_s32(32);
-            ZF_NO_UNROLL
-            for (; x + 32U <= width; x += 32U) {
-                state = xorshift32_step(state);
-                uint32_t bits = state;
-                for (uint32_t h = 0U; h < 2U; ++h) {
-                    uint32_t off = x + h * 16U;
-                    uint8x16_t y16 = zf_ld1_u8(src_y + off);
-                    uint8x16_t inv = vmvnq_u8(y16);
-                    uint8x16_t t16 = vminq_u8(vminq_u8(vqaddq_u8(y16, y16), vqaddq_u8(inv, inv)), v_64);
-                    uint8_t b0 = (uint8_t)(bits & 0xFFU);
-                    uint8_t b1 = (uint8_t)((bits >> 8) & 0xFFU);
-                    bits >>= 16;
-                    uint8x16_t mb = vtstq_u8(vcombine_u8(vdup_n_u8(b0), vdup_n_u8(b1)), v_mask);
-                    int16x8_t g0 = gather8_gm(gm_row, x_idx + off);
-                    int16x8_t g1 = gather8_gm(gm_row, x_idx + off + 8U);
-                    int16x8_t sg0 = vbslq_s16(
-                        vreinterpretq_u16_s16(vmovl_s8(vget_low_s8(vreinterpretq_s8_u8(mb)))),
-                        g0, vnegq_s16(g0));
-                    int16x8_t sg1 = vbslq_s16(
-                        vreinterpretq_u16_s16(vmovl_high_s8(vreinterpretq_s8_u8(mb))),
-                        g1, vnegq_s16(g1));
-                    int16x8_t tv0 = vreinterpretq_s16_u16(vmovl_u8(vget_low_u8(t16)));
-                    int16x8_t tv1 = vreinterpretq_s16_u16(vmovl_high_u8(t16));
-                    int32x4_t p00 = vmull_s16(vget_low_s16(sg0), vget_low_s16(tv0));
-                    int32x4_t p01 = vmull_high_s16(sg0, tv0);
-                    int32x4_t p10 = vmull_s16(vget_low_s16(sg1), vget_low_s16(tv1));
-                    int32x4_t p11 = vmull_high_s16(sg1, tv1);
-                    zf_st1_s16(dst_delta + off, vcombine_s16(
-                        vqshrn_n_s32(vaddq_s32(vsraq_n_s32(p00, p00, 31), v_half), 6),
-                        vqshrn_n_s32(vaddq_s32(vsraq_n_s32(p01, p01, 31), v_half), 6)));
-                    zf_st1_s16(dst_delta + off + 8U, vcombine_s16(
-                        vqshrn_n_s32(vaddq_s32(vsraq_n_s32(p10, p10, 31), v_half), 6),
-                        vqshrn_n_s32(vaddq_s32(vsraq_n_s32(p11, p11, 31), v_half), 6)));
-                }
-            }
+            uint32_t blocks = (width - x) >> 5;
+            state = apply_line_sharp_s16_neon(src_y + x, dst_delta + x, gm_row,
+                                              x_idx + x, blocks, state, s16_mul_safe);
+            x += blocks * 32U;
         }
     }
     ZF_NO_VEC_TAIL
@@ -959,7 +981,7 @@ void zf_grain_blur3_s16_row(const int16_t *r0, const int16_t *r1, const int16_t 
 static inline int16x8_t blur5_s16x8_core(
     int16x8_t s0_m2, int16x8_t s0_m1, int16x8_t s0_0, int16x8_t s0_p1, int16x8_t s0_p2,
     int16x8_t s1_m2, int16x8_t s1_m1, int16x8_t s1_0, int16x8_t s1_p1, int16x8_t s1_p2,
-    int16x8_t s2_m1, int16x8_t s2_0,  int16x8_t s2_p1, int32x4_t v_half)
+    int16x8_t s2_m1, int16x8_t s2_0,  int16x8_t s2_p1)
 {
     int16x8_t t26 = vaddq_s16(vaddq_s16(s0_m1, s0_p1), s1_0);
     int16x8_t t15 = vaddq_s16(s1_m1, s1_p1);
@@ -978,81 +1000,120 @@ static inline int16x8_t blur5_s16x8_core(
     ahi = vmlal_high_n_s16(ahi, t7,  7);
     ahi = vmlal_high_n_s16(ahi, t3,  3);
 
-    int16x4_t rlo = vqshrn_n_s32(vaddq_s32(vsraq_n_s32(alo, alo, 31), v_half), 8);
-    int16x4_t rhi = vqshrn_n_s32(vaddq_s32(vsraq_n_s32(ahi, ahi, 31), v_half), 8);
+    int16x4_t rlo = vqrshrn_n_s32(vsraq_n_s32(alo, alo, 31), 8);
+    int16x4_t rhi = vqrshrn_n_s32(vsraq_n_s32(ahi, ahi, 31), 8);
     return vcombine_s16(rlo, rhi);
+}
+
+/* Each column contributes three distinct weights at x, x +/- 1 and
+ * x +/- 2. Carry the weighted columns across vectors, so the horizontal
+ * step needs just four extracts. The positive weights sum to 256. For
+ * |delta| <= 127 every intermediate and the rounding bias fit in s16. */
+static inline __attribute__((always_inline)) void blur5_weight_columns(
+    int16x8_t *center, int16x8_t *near_col, int16x8_t *far_col)
+{
+    int16x8_t a = *center, b = *near_col, c = *far_col;
+    *center = vmlaq_n_s16(vmlaq_n_s16(vmulq_n_s16(a, 40), b, 26), c, 7);
+    *near_col = vmlaq_n_s16(vmlaq_n_s16(vmulq_n_s16(a, 26), b, 15), c, 3);
+    *far_col = vmlaq_n_s16(vmulq_n_s16(a, 7), b, 3);
+}
+
+/* Complete eight adjacent deltas from overlapping groups of columns.
+ * Shift negative sums by one unit before rounding so ties go away from zero. */
+static inline __attribute__((always_inline)) int16x8_t blur5_finish(
+    int16x8_t c0, int16x8_t c1, int16x8_t c2,
+    int16x8_t n0, int16x8_t n1, int16x8_t n2)
+{
+    int16x8_t t1 = vaddq_s16(vextq_s16(c1, n1, 1), vextq_s16(c1, n1, 3));
+    int16x8_t t2 = vaddq_s16(c2, vextq_s16(c2, n2, 4));
+    int16x8_t acc = vaddq_s16(vextq_s16(c0, n0, 2), vaddq_s16(t1, t2));
+    return vrshrq_n_s16(vsraq_n_s16(acc, acc, 15), 8);
+}
+
+/* The final vector needs four more samples, up to the right halo at
+ * width + 1. A normal 8-lane load there would cross the row boundary. */
+static inline int16x8_t blur5_tail(const int16_t *p)
+{
+    int16x4_t v;
+    __asm__("ld1 {%0.4h}, [%1]" : "=w"(v) : "r"(p) : "memory");
+    return vcombine_s16(v, v);
 }
 #endif
 
-void zf_grain_blur5_s16_row_fast(const int16_t *r0, const int16_t *r1, const int16_t *r2,
-                                 const int16_t *r3, const int16_t *r4,
-                                 int16_t *out, uint32_t width)
+static inline __attribute__((always_inline)) void blur5_s16_row_impl(
+    const int16_t *r0, const int16_t *r1, const int16_t *r2,
+    const int16_t *r3, const int16_t *r4, int16_t *out, uint32_t width,
+    const uint8_t *src_y, uint8_t *dst_y, int add_back)
 {
     ptrdiff_t x = 0;
     ptrdiff_t w = (ptrdiff_t)width;
 #if ZF_GRAIN_NEON
-    uintptr_t a0 = (uintptr_t)r0 & 15U;
-    if ((a0 & 1U) == 0U &&
-        a0 == ((uintptr_t)r1 & 15U) && a0 == ((uintptr_t)r2 & 15U) &&
-        a0 == ((uintptr_t)r3 & 15U) && a0 == ((uintptr_t)r4 & 15U)) {
-        int32x4_t v_half = vdupq_n_s32(128);
-        if (a0 == 4U && w >= 14) {
-            /* r-2 is 16B aligned (in-bounds!), 0 prologue peel. */
-            int16x8_t c0 = ld8a_s16(r2 - 2);
-            int16x8_t c1 = vaddq_s16(ld8a_s16(r1 - 2), ld8a_s16(r3 - 2));
-            int16x8_t c2 = vaddq_s16(ld8a_s16(r0 - 2), ld8a_s16(r4 - 2));
+    if (w >= 8) {
+        /* Start at the left halo regardless of row alignment. Carry the
+         * three vertical sums into the next block, including the last
+         * complete group of eight. All loads only require 2B alignment. */
+        const int16_t *p0 = r0 - 2, *p1 = r1 - 2, *p2 = r2 - 2;
+        const int16_t *p3 = r3 - 2, *p4 = r4 - 2;
+        int16x8_t c0 = zf_ld1_s16_inc(&p2);
+        int16x8_t c1 = vaddq_s16(zf_ld1_s16_inc(&p1), zf_ld1_s16_inc(&p3));
+        int16x8_t c2 = vaddq_s16(zf_ld1_s16_inc(&p0), zf_ld1_s16_inc(&p4));
+        if (add_back) blur5_weight_columns(&c0, &c1, &c2);
+        const uint8_t *yr = src_y;
+        uint8_t *yw = dst_y;
+        if (add_back) {
+            /* Load two groups of eight per row. The last load reaches x+21,
+             * including at most the two valid right-hand halo samples.
+             * Leave the final one or two groups to the bounded loads below. */
             ZF_NO_UNROLL
-            for (; x + 14 <= w; x += 8) {
-                int16x8_t n0 = ld8a_s16(r2 + x + 6);
-                int16x8_t n1 = vaddq_s16(ld8a_s16(r1 + x + 6), ld8a_s16(r3 + x + 6));
-                int16x8_t n2 = vaddq_s16(ld8a_s16(r0 + x + 6), ld8a_s16(r4 + x + 6));
+            for (; x + 20 <= w; x += 16) {
+                int16x8x2_t a = vld1q_s16_x2(p2); p2 += 16;
+                int16x8x2_t b = vld1q_s16_x2(p1); p1 += 16;
+                int16x8x2_t d = vld1q_s16_x2(p3); p3 += 16;
+                int16x8x2_t e = vld1q_s16_x2(p0); p0 += 16;
+                int16x8x2_t f = vld1q_s16_x2(p4); p4 += 16;
+                int16x8_t m0 = a.val[0], n0 = a.val[1];
+                int16x8_t m1 = vaddq_s16(b.val[0], d.val[0]);
+                int16x8_t n1 = vaddq_s16(b.val[1], d.val[1]);
+                int16x8_t m2 = vaddq_s16(e.val[0], f.val[0]);
+                int16x8_t n2 = vaddq_s16(e.val[1], f.val[1]);
+                blur5_weight_columns(&m0, &m1, &m2);
+                blur5_weight_columns(&n0, &n1, &n2);
+                int16x8_t lo = blur5_finish(c0, c1, c2, m0, m1, m2);
+                int16x8_t hi = blur5_finish(m0, m1, m2, n0, n1, n2);
+                uint8x16_t y = zf_ld1_u8_inc(&yr);
+                lo = vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(lo), vget_low_u8(y)));
+                hi = vreinterpretq_s16_u16(vaddw_high_u8(vreinterpretq_u16_s16(hi), y));
+                zf_st1_u8_inc(&yw, vcombine_u8(vqmovun_s16(lo), vqmovun_s16(hi)));
+                c0 = n0; c1 = n1; c2 = n2;
+            }
+        }
+        ZF_NO_UNROLL
+        for (; x + 8 <= w; x += 8) {
+            int16x8_t n0, n1, n2;
+            if (__builtin_expect(x + 12 <= w, 1)) {
+                n0 = zf_ld1_s16_inc(&p2);
+                n1 = vaddq_s16(zf_ld1_s16_inc(&p1), zf_ld1_s16_inc(&p3));
+                n2 = vaddq_s16(zf_ld1_s16_inc(&p0), zf_ld1_s16_inc(&p4));
+            } else {
+                n0 = blur5_tail(p2);
+                n1 = vaddq_s16(blur5_tail(p1), blur5_tail(p3));
+                n2 = vaddq_s16(blur5_tail(p0), blur5_tail(p4));
+            }
+            if (add_back) {
+                blur5_weight_columns(&n0, &n1, &n2);
+                int16x8_t res = blur5_finish(c0, c1, c2, n0, n1, n2);
+                uint8x8_t y;
+                __asm__("ld1 {%0.8b}, [%1], #8" : "=w"(y), "+r"(yr) : : "memory");
+                y = vqmovun_s16(vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(res), y)));
+                __asm__ volatile("st1 {%1.8b}, [%0], #8" : "+r"(yw) : "w"(y) : "memory");
+            } else {
                 int16x8_t res = blur5_s16x8_core(
                     c0, vextq_s16(c0, n0, 1), vextq_s16(c0, n0, 2), vextq_s16(c0, n0, 3), vextq_s16(c0, n0, 4),
                     c1, vextq_s16(c1, n1, 1), vextq_s16(c1, n1, 2), vextq_s16(c1, n1, 3), vextq_s16(c1, n1, 4),
-                    vextq_s16(c2, n2, 1), vextq_s16(c2, n2, 2), vextq_s16(c2, n2, 3), v_half);
+                    vextq_s16(c2, n2, 1), vextq_s16(c2, n2, 2), vextq_s16(c2, n2, 3));
                 zf_st1_s16(out + x, res);
-                c0 = n0; c1 = n1; c2 = n2;
             }
-        } else {
-            ptrdiff_t lead = (ptrdiff_t)(((16U - a0) & 15U) >> 1);
-            ptrdiff_t x_start = lead + 8;
-            if (w >= x_start + 16) {
-                ZF_NO_VEC_TAIL
-                for (; x < x_start; ++x) {
-                    int32_t s0_m2 = r2[x - 2], s0_m1 = r2[x - 1], s0_0 = r2[x],
-                            s0_p1 = r2[x + 1], s0_p2 = r2[x + 2];
-                    int32_t s1_m2 = (int32_t)r1[x - 2] + (int32_t)r3[x - 2];
-                    int32_t s1_m1 = (int32_t)r1[x - 1] + (int32_t)r3[x - 1];
-                    int32_t s1_0  = (int32_t)r1[x]     + (int32_t)r3[x];
-                    int32_t s1_p1 = (int32_t)r1[x + 1] + (int32_t)r3[x + 1];
-                    int32_t s1_p2 = (int32_t)r1[x + 2] + (int32_t)r3[x + 2];
-                    int32_t s2_m1 = (int32_t)r0[x - 1] + (int32_t)r4[x - 1];
-                    int32_t s2_0  = (int32_t)r0[x]     + (int32_t)r4[x];
-                    int32_t s2_p1 = (int32_t)r0[x + 1] + (int32_t)r4[x + 1];
-                    int32_t acc = 40 * s0_0 + 26 * (s0_m1 + s0_p1 + s1_0) + 15 * (s1_m1 + s1_p1)
-                                +  7 * (s0_m2 + s0_p2 + s2_0) + 3 * (s1_m2 + s1_p2 + s2_m1 + s2_p1);
-                    out[x] = clamp_s16(round_sym_s32(acc, 8U));
-                }
-                int16x8_t p0 = ld8a_s16(r2 + lead);
-                int16x8_t p1 = vaddq_s16(ld8a_s16(r1 + lead), ld8a_s16(r3 + lead));
-                int16x8_t p2 = vaddq_s16(ld8a_s16(r0 + lead), ld8a_s16(r4 + lead));
-                int16x8_t c0 = ld8a_s16(r2 + x_start);
-                int16x8_t c1 = vaddq_s16(ld8a_s16(r1 + x_start), ld8a_s16(r3 + x_start));
-                int16x8_t c2 = vaddq_s16(ld8a_s16(r0 + x_start), ld8a_s16(r4 + x_start));
-                ZF_NO_UNROLL
-                for (; x + 16 <= w; x += 8) {
-                    int16x8_t n0 = ld8a_s16(r2 + x + 8);
-                    int16x8_t n1 = vaddq_s16(ld8a_s16(r1 + x + 8), ld8a_s16(r3 + x + 8));
-                    int16x8_t n2 = vaddq_s16(ld8a_s16(r0 + x + 8), ld8a_s16(r4 + x + 8));
-                    int16x8_t res = blur5_s16x8_core(
-                        vextq_s16(p0, c0, 6), vextq_s16(p0, c0, 7), c0, vextq_s16(c0, n0, 1), vextq_s16(c0, n0, 2),
-                        vextq_s16(p1, c1, 6), vextq_s16(p1, c1, 7), c1, vextq_s16(c1, n1, 1), vextq_s16(c1, n1, 2),
-                        vextq_s16(p2, c2, 7), c2, vextq_s16(c2, n2, 1), v_half);
-                    zf_st1_s16(out + x, res);
-                    p0 = c0; p1 = c1; p2 = c2;
-                    c0 = n0; c1 = n1; c2 = n2;
-                }
-            }
+            c0 = n0; c1 = n1; c2 = n2;
         }
     }
     ZF_NO_VEC_TAIL
@@ -1073,8 +1134,142 @@ void zf_grain_blur5_s16_row_fast(const int16_t *r0, const int16_t *r1, const int
                     + 15 * (s1_m1 + s1_p1)
                     +  7 * (s0_m2 + s0_p2 + s2_0)
                     +  3 * (s1_m2 + s1_p2 + s2_m1 + s2_p1);
-        out[x] = clamp_s16(round_sym_s32(acc, 8U));
+        int32_t delta = round_sym_s32(acc, 8U);
+        if (add_back) dst_y[x] = clamp_u8((int32_t)src_y[x] + delta);
+        else out[x] = clamp_s16(delta);
     }
+}
+
+static __attribute__((noinline)) void blur5_s16_row_fast_impl(
+    const int16_t *r0, const int16_t *r1, const int16_t *r2,
+    const int16_t *r3, const int16_t *r4, int16_t *out, uint32_t width,
+    uint16_t *max_out)
+{
+    ptrdiff_t x = 0;
+    ptrdiff_t w = (ptrdiff_t)width;
+    uint32_t tail_max = 0U;
+#if ZF_GRAIN_NEON
+    uint16x8_t vmaxv = vdupq_n_u16(0U);
+    if (w >= 8) {
+        const int16_t *p0 = r0 - 2, *p1 = r1 - 2, *p2 = r2 - 2;
+        const int16_t *p3 = r3 - 2, *p4 = r4 - 2;
+        int16x8_t c0 = zf_ld1_s16_inc(&p2);
+        int16x8_t c1 = vaddq_s16(zf_ld1_s16_inc(&p1), zf_ld1_s16_inc(&p3));
+        int16x8_t c2 = vaddq_s16(zf_ld1_s16_inc(&p0), zf_ld1_s16_inc(&p4));
+        ZF_NO_UNROLL
+        for (; x + 20 <= w; x += 16) {
+            int16x8x2_t q0 = vld1q_s16_x2(p2); p2 += 16;
+            int16x8x2_t q1 = vld1q_s16_x2(p1); p1 += 16;
+            int16x8x2_t q3 = vld1q_s16_x2(p3); p3 += 16;
+            int16x8x2_t q0r = vld1q_s16_x2(p0); p0 += 16;
+            int16x8x2_t q4 = vld1q_s16_x2(p4); p4 += 16;
+            int16x8_t a0 = q0.val[0], b0 = q0.val[1];
+            int16x8_t a1 = vaddq_s16(q1.val[0], q3.val[0]);
+            int16x8_t b1 = vaddq_s16(q1.val[1], q3.val[1]);
+            int16x8_t a2 = vaddq_s16(q0r.val[0], q4.val[0]);
+            int16x8_t b2 = vaddq_s16(q0r.val[1], q4.val[1]);
+            int16x8_t ra = blur5_s16x8_core(
+                c0, vextq_s16(c0, a0, 1), vextq_s16(c0, a0, 2),
+                vextq_s16(c0, a0, 3), vextq_s16(c0, a0, 4),
+                c1, vextq_s16(c1, a1, 1), vextq_s16(c1, a1, 2),
+                vextq_s16(c1, a1, 3), vextq_s16(c1, a1, 4),
+                vextq_s16(c2, a2, 1), vextq_s16(c2, a2, 2),
+                vextq_s16(c2, a2, 3));
+            int16x8_t rb = blur5_s16x8_core(
+                a0, vextq_s16(a0, b0, 1), vextq_s16(a0, b0, 2),
+                vextq_s16(a0, b0, 3), vextq_s16(a0, b0, 4),
+                a1, vextq_s16(a1, b1, 1), vextq_s16(a1, b1, 2),
+                vextq_s16(a1, b1, 3), vextq_s16(a1, b1, 4),
+                vextq_s16(a2, b2, 1), vextq_s16(a2, b2, 2),
+                vextq_s16(a2, b2, 3));
+            zf_st1_s16(out + x, ra);
+            zf_st1_s16(out + x + 8, rb);
+            if (max_out) {
+                vmaxv = vmaxq_u16(vmaxv, vreinterpretq_u16_s16(vabsq_s16(ra)));
+                vmaxv = vmaxq_u16(vmaxv, vreinterpretq_u16_s16(vabsq_s16(rb)));
+            }
+            c0 = b0; c1 = b1; c2 = b2;
+        }
+        ZF_NO_UNROLL
+        for (; x + 8 <= w; x += 8) {
+            int16x8_t n0, n1, n2;
+            if (__builtin_expect(x + 12 <= w, 1)) {
+                n0 = zf_ld1_s16_inc(&p2);
+                n1 = vaddq_s16(zf_ld1_s16_inc(&p1), zf_ld1_s16_inc(&p3));
+                n2 = vaddq_s16(zf_ld1_s16_inc(&p0), zf_ld1_s16_inc(&p4));
+            } else {
+                n0 = blur5_tail(p2);
+                n1 = vaddq_s16(blur5_tail(p1), blur5_tail(p3));
+                n2 = vaddq_s16(blur5_tail(p0), blur5_tail(p4));
+            }
+            int16x8_t res = blur5_s16x8_core(
+                c0, vextq_s16(c0, n0, 1), vextq_s16(c0, n0, 2), vextq_s16(c0, n0, 3), vextq_s16(c0, n0, 4),
+                c1, vextq_s16(c1, n1, 1), vextq_s16(c1, n1, 2), vextq_s16(c1, n1, 3), vextq_s16(c1, n1, 4),
+                vextq_s16(c2, n2, 1), vextq_s16(c2, n2, 2), vextq_s16(c2, n2, 3));
+            zf_st1_s16(out + x, res);
+            if (max_out) {
+                vmaxv = vmaxq_u16(vmaxv, vreinterpretq_u16_s16(vabsq_s16(res)));
+            }
+            c0 = n0; c1 = n1; c2 = n2;
+        }
+    }
+    ZF_NO_VEC_TAIL
+#endif
+    for (; x < w; ++x) {
+        int32_t s0_m2 = r2[x - 2], s0_m1 = r2[x - 1], s0_0 = r2[x], s0_p1 = r2[x + 1], s0_p2 = r2[x + 2];
+        int32_t s1_m2 = (int32_t)r1[x - 2] + (int32_t)r3[x - 2];
+        int32_t s1_m1 = (int32_t)r1[x - 1] + (int32_t)r3[x - 1];
+        int32_t s1_0  = (int32_t)r1[x]     + (int32_t)r3[x];
+        int32_t s1_p1 = (int32_t)r1[x + 1] + (int32_t)r3[x + 1];
+        int32_t s1_p2 = (int32_t)r1[x + 2] + (int32_t)r3[x + 2];
+        int32_t s2_m1 = (int32_t)r0[x - 1] + (int32_t)r4[x - 1];
+        int32_t s2_0  = (int32_t)r0[x]     + (int32_t)r4[x];
+        int32_t s2_p1 = (int32_t)r0[x + 1] + (int32_t)r4[x + 1];
+
+        int32_t acc = 40 * s0_0
+                    + 26 * (s0_m1 + s0_p1 + s1_0)
+                    + 15 * (s1_m1 + s1_p1)
+                    +  7 * (s0_m2 + s0_p2 + s2_0)
+                    +  3 * (s1_m2 + s1_p2 + s2_m1 + s2_p1);
+        int16_t dv = clamp_s16(round_sym_s32(acc, 8U));
+        out[x] = dv;
+        if (max_out) {
+            uint32_t av = (uint32_t)(dv < 0 ? -(int32_t)dv : (int32_t)dv);
+            if (av > tail_max) tail_max = av;
+        }
+    }
+    if (max_out) {
+        uint32_t mx = tail_max;
+#if ZF_GRAIN_NEON
+        uint32_t vm = (uint32_t)vmaxvq_u16(vmaxv);
+        if (vm > mx) mx = vm;
+#endif
+        *max_out = (uint16_t)mx;
+    }
+}
+
+void zf_grain_blur5_s16_row_fast(const int16_t *r0, const int16_t *r1, const int16_t *r2,
+                                 const int16_t *r3, const int16_t *r4,
+                                 int16_t *out, uint32_t width)
+{
+    blur5_s16_row_fast_impl(r0, r1, r2, r3, r4, out, width, NULL);
+}
+
+void zf_grain_blur5_s16_row_fast_scan(const int16_t *r0, const int16_t *r1, const int16_t *r2,
+                                      const int16_t *r3, const int16_t *r4,
+                                      int16_t *out, uint32_t width, uint16_t *max_out)
+{
+    blur5_s16_row_fast_impl(r0, r1, r2, r3, r4, out, width, max_out);
+}
+
+#if defined(__aarch64__) && defined(__ELF__) && !defined(FILMSIM_HOST_TEST)
+__attribute__((section(".reserve_lang_b.grain_blur")))
+#endif
+void zf_grain_blur5_add_small(const int16_t *r0, const int16_t *r1, const int16_t *r2,
+                              const int16_t *r3, const int16_t *r4,
+                              const uint8_t *src_y, uint8_t *dst_y, uint32_t width)
+{
+    blur5_s16_row_impl(r0, r1, r2, r3, r4, NULL, width, src_y, dst_y, 1);
 }
 
 void zf_grain_blur5_s16_row(const int16_t *r0, const int16_t *r1, const int16_t *r2,

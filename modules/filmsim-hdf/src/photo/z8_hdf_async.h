@@ -8,8 +8,8 @@
  *      - Lazily pre-carves up to Z8_HDF_POOL_SLOTS (3) fixed reusable 87.375 MiB
  *        image slots + 1 shared 32.77 MiB HW-JPEG/workspace slab strictly inside
  *        Class 0x24 (0x84338B000..0x8A8EE7000, XM6 Core 0 IOMMU windows 0x2c..0x2f),
- *        ONLY after proving via stock 0x40cdad30(0x24, slab + 768 MiB) that >= 768 MiB
- *        contiguous headroom remains for Playback's 646.80 MiB (0x5a..0x5f) subpool carve.
+ *        ONLY after proving via stock 0x40cdad30(0x24, slab + reserve) that the
+ *        Playback 0x5a..0x5f carve reserve remains contiguous free.
  *      - ZERO per-shot Class 0x24 alloc/free churn -> zero fragmentation, zero Playback
  *        buffer contention, and 0 B allocated while dormant/OFF.
  *   2. Bounded Async FIFO Task Queue (Z8_HDF_QUEUE_CAP = 8):
@@ -19,8 +19,8 @@
  *      - Stock PhotoDevelop (Lane 6 HW JPEG -> Lane 7/8 DCF write -> 0x40ea44d0 cleanup)
  *        saves DSC_xxxx.JPG + DSC_xxxx.NEF + thumbnails and frees all stock pools in ~40 ms.
  *   3. Playback Priority & Zero-Freeze Handoff:
- *      - Pressing Playback (Layout 0, subflag 0 -> 1) calls z8_hdf_async_set_playback_priority(1):
- *        O(1) non-blocking atomic store (0 ms wait!). Does NOT tear down the async HDF pool.
+ *      - Photo -> Playback first waits boundedly for active NFSP/HDA work to finish,
+ *        then calls z8_hdf_async_set_playback_priority(1). Does NOT tear down the HDF pool.
  *      - Background XM6/NEON yields cooperatively to Playback priority and defers card
  *        DCF .JPG commits while Playback is active so Playback UI/decoder NEVER blocks or
  *        races file replacement.
@@ -43,6 +43,14 @@
 #ifndef Z8_HDF_ASYNC_H
 #define Z8_HDF_ASYNC_H
 
+#ifndef FILMSIM_HDA_ENABLED
+# if defined(FILMSIM_HOST_TEST)
+#  define FILMSIM_HDA_ENABLED 1
+# else
+#  define FILMSIM_HDA_ENABLED 0
+# endif
+#endif
+
 #include <stddef.h>
 #include <stdint.h>
 #include "z8_filmsim_abi.h"
@@ -58,7 +66,7 @@
 #define Z8_HDF_POOL_SLOTS             3u
 #define Z8_HDF_QUEUE_CAP              8u
 #define Z8_HDF_DEFER_CAP              32u
-#define Z8_HDF_TRACK_SLOTS            8u
+#define Z8_HDF_TRACK_SLOTS            24u
 #define Z8_HDF_DCF_RING_CAP           64u
 #define Z8_HDF_PATH_MAX               48u
 
@@ -82,8 +90,10 @@
 #define Z8_HDF_WORK_PREVIEW_CAP       UINT32_C(0x00180000) /* 1.50 MiB MPF[2] 1620x1080 preview JPEG staging */
 #define Z8_HDF_WORK_SMALL_OFF         UINT32_C(0x03650000)
 #define Z8_HDF_WORK_SMALL_CAP         UINT32_C(0x0004C000) /* 304 KiB MPF[1] 640x424 small preview JPEG staging */
-/* Guaranteed contiguous Class 0x24 headroom reserved strictly for Playback 0x5a..0x5f (646.80 MiB + 121 MiB margin) */
-#define Z8_HDF_PLAYBACK_RESERVE_BYTES UINT32_C(0x30000000) /* 768 MiB */
+/* Stock Playback 0x5a..0x5f requests sum to 679,014,400 B (647.56 MiB);
+ * Class 0x24 rounds each request to 0xAEC000 units, needing 63 units total
+ * (688.08 MiB). Keep 64 units (699 MiB) as clean built-in headroom. */
+#define Z8_HDF_PLAYBACK_RESERVE_BYTES UINT32_C(0x2BB00000) /* 64 * 0xAEC000 = 699 MiB */
 
 _Static_assert(Z8_HDF_WORK_THUMB_OFF + Z8_HDF_WORK_THUMB_CAP <= Z8_HDF_WORK_PREVIEW_OFF, "work slab thumb/preview layout");
 _Static_assert(Z8_HDF_WORK_PREVIEW_OFF + Z8_HDF_WORK_PREVIEW_CAP <= Z8_HDF_WORK_SMALL_OFF, "work slab preview/small layout");
@@ -127,7 +137,9 @@ enum z8_hda_rev_state {
     Z8_HDA_REV_IDLE              = 0u,
     Z8_HDA_REV_PENDING           = 1u,
     Z8_HDA_REV_RUNNING           = 2u,
-    Z8_HDA_REV_DONE              = 3u
+    Z8_HDA_REV_DONE              = 3u,
+    Z8_HDA_REV_PRIVATE           = 4u, /* CPU2 may only touch owned scratch */
+    Z8_HDA_REV_ABANDONED         = 5u  /* caller left; CPU2 releases scratch */
 };
 
 typedef struct {
@@ -138,7 +150,22 @@ typedef struct {
     uint64_t shot_id;
     Z8FilmSimConfig cfg;
     struct z8_photo_descriptor desc;
+    uint64_t review_ctx, desc_va, resource;
+    uint32_t lut_gen, swap_seq;
+    uint8_t *private_image; /* CPU2 may only access this private allocation */
+    struct z8_native_filmsim_photo *pin;
+    struct z8_nfsp_allocation scratch;
+    uint8_t scratch_owned;
 } Z8HdfReviewFastReq;
+
+/* Last successfully graded Auto Review B3 image. Stock can re-enter the
+ * review producer for the same photo; the key plus image signature lets us
+ * skip a second LUT/HDF/Grain pass without suppressing a genuinely new frame
+ * that reuses the same buffer address. */
+typedef struct {
+    uint64_t key;
+    uint64_t image_sig;
+} Z8HdfReviewPostMark;
 
 /* Error codes recorded in telemetry */
 enum z8_hda_err {
@@ -229,6 +256,270 @@ typedef struct {
 
 _Static_assert(sizeof(Z8HdfAsyncTelem) == 256u, "Z8HdfAsyncTelem must be 256 B");
 
+#define Z8_HDF_DIAG_EVENTS 32u
+#define Z8_HDF_ROUTE_RING  8u
+
+enum z8_hda_route_code {
+    Z8_HDA_ROUTE_NONE = 0u,
+    Z8_HDA_ROUTE_NFSP = 1u,        /* NFSP acquired a slot (synchronous path) */
+    Z8_HDA_ROUTE_HDA_SLOTS = 2u,   /* both NFSP slots busy -> HDA overflow */
+    Z8_HDA_ROUTE_HDA_REJECT = 3u,  /* NFSP slot available but begin rejected -> HDA overflow */
+    Z8_HDA_ROUTE_HDA_BACKLOG = 4u, /* HDA already active/deferred -> skip NFSP, queue HDA */
+    Z8_HDA_ROUTE_FALLBACK = 5u     /* no HDA overflow possible; NFSP failed -> stock fallback */
+};
+
+#define Z8_HDA_ROUTE_F_NFSP      (1u << 0)
+#define Z8_HDA_ROUTE_F_HDA_OK    (1u << 1)
+#define Z8_HDA_ROUTE_F_PURE_LUT  (1u << 2)
+#define Z8_HDA_ROUTE_F_COMBO     (1u << 3)
+#define Z8_HDA_ROUTE_F_CANCEL    (1u << 4)
+
+#define Z8_HDA_ROUTE_R_PURE_LUT  (1u << 0)
+#define Z8_HDA_ROUTE_R_COMBO     (1u << 1)
+#define Z8_HDA_ROUTE_R_HDA_OK    (1u << 2)
+#define Z8_HDA_ROUTE_R_WAITED    (1u << 3)
+#define Z8_HDA_ROUTE_R_CANCEL    (1u << 4)
+#define Z8_HDA_ROUTE_R_NO_HDA    (1u << 5)
+#define Z8_HDA_ROUTE_R_WORKER    (1u << 6)
+#define Z8_HDA_ROUTE_R_DEFER     (1u << 7)
+
+enum z8_hda_diag_kind {
+    Z8_HDA_DIAG_NONE = 0u,
+    Z8_HDA_DIAG_PLAY_PRESS = 1u,
+    Z8_HDA_DIAG_PLAY_WAIT_START = 2u,
+    Z8_HDA_DIAG_PLAY_WAIT_DONE = 3u,
+    Z8_HDA_DIAG_PLAY_ENTER = 4u,
+    Z8_HDA_DIAG_PLAY_ENTER_DONE = 5u,
+    Z8_HDA_DIAG_PLAY_EXIT_DEFER = 6u,
+    Z8_HDA_DIAG_PLAY_EXIT_CLEAR = 7u,
+    Z8_HDA_DIAG_PLAY_PRIO_SET = 8u,
+    Z8_HDA_DIAG_PLAY_PRIO_CLEAR = 9u,
+    Z8_HDA_DIAG_DEFER_ENQ = 10u,
+    Z8_HDA_DIAG_QUEUE_ENQ = 11u,
+    Z8_HDA_DIAG_SKIP_PB = 12u,
+    Z8_HDA_DIAG_GRADE_START = 13u,
+    Z8_HDA_DIAG_GRADE_DONE = 14u,
+    Z8_HDA_DIAG_COMMIT_START = 15u,
+    Z8_HDA_DIAG_COMMIT_DONE = 16u,
+    Z8_HDA_DIAG_COMMIT_ABORT_PB = 17u,
+    Z8_HDA_DIAG_DEFER_RUN = 18u,
+    Z8_HDA_DIAG_POWER_SUSPEND = 19u,
+    Z8_HDA_DIAG_RESIZE_REG = 20u,
+    Z8_HDA_DIAG_WAIT_EVENT = 21u,
+    Z8_HDA_DIAG_THUMB_RESIZE = 22u,
+    Z8_HDA_DIAG_THUMB_EXIT = 23u,
+    Z8_HDA_DIAG_BYPASS = 24u,
+    Z8_HDA_DIAG_ENGINE_CAP = 25u,
+    Z8_HDA_DIAG_CLEANUP = 26u,
+    Z8_HDA_DIAG_DCF_CLOSED = 27u,
+    Z8_HDA_DIAG_DCF_BIND = 28u,
+    Z8_HDA_DIAG_DCF_TIMEOUT = 29u,
+    Z8_HDA_DIAG_IDENTITY_RETRY = 30u,
+    Z8_HDA_DIAG_REQUEUE = 31u,
+    Z8_HDA_DIAG_JDEC_START = 32u,
+    Z8_HDA_DIAG_JDEC_DONE = 33u,
+    Z8_HDA_DIAG_COPY_DONE = 34u,
+    Z8_HDA_DIAG_POOL_RELEASE = 35u,
+    Z8_HDA_DIAG_REVIEW_START = 36u,
+    Z8_HDA_DIAG_REVIEW_DUP = 37u,
+    Z8_HDA_DIAG_REVIEW_DONE = 38u,
+    Z8_HDA_DIAG_HARD_SUSPEND = 39u,
+    Z8_HDA_DIAG_DCF_PUBLISH = 40u
+};
+
+#define Z8_HDA_DSTATE_BUSY   (1u << 0)
+#define Z8_HDA_DSTATE_VIEW   (1u << 1)
+#define Z8_HDA_DSTATE_PRIO   (1u << 2)
+#define Z8_HDA_DSTATE_CINFL  (1u << 3)
+#define Z8_HDA_DSTATE_XINFL  (1u << 4)
+#define Z8_HDA_DSTATE_Q      (1u << 5)
+#define Z8_HDA_DSTATE_DEFER  (1u << 6)
+#define Z8_HDA_DSTATE_WORKER (1u << 7)
+#define Z8_HDA_DSTATE_STANDBY (1u << 8)
+#define Z8_HDA_DSTATE_RECOVERY (1u << 9)
+#define Z8_HDA_DSTATE_HARDSUSP (1u << 10)
+
+/* Diagnostic mpf_mask bits: which preview/MPF/commit stages actually ran. */
+#define Z8_HDA_MPF_WANT_PREV       (1u << 0)
+#define Z8_HDA_MPF_WANT_SMALL      (1u << 1)
+#define Z8_HDA_MPF_PREV_DS_OK      (1u << 2)
+#define Z8_HDA_MPF_SMALL_DS_OK     (1u << 3)
+#define Z8_HDA_MPF_PREV_ENC_OK     (1u << 4)
+#define Z8_HDA_MPF_SMALL_ENC_OK    (1u << 5)
+#define Z8_HDA_MPF_THUMB_DS_OK     (1u << 6)
+#define Z8_HDA_MPF_MAIN_ENC_OK     (1u << 7)
+#define Z8_HDA_MPF_THUMB_ENC_OK    (1u << 8)
+#define Z8_HDA_MPF_SPLICE_OK       (1u << 9)
+#define Z8_HDA_MPF_TMP_WRITE_OK    (1u << 10)
+#define Z8_HDA_MPF_RENAME1_OK      (1u << 11)
+#define Z8_HDA_MPF_INSTALL_OK      (1u << 12)
+#define Z8_HDA_MPF_BAK_DEL_OK      (1u << 13)
+#define Z8_HDA_MPF_REPLACED_PREV   (1u << 14)
+#define Z8_HDA_MPF_REPLACED_SMALL  (1u << 15)
+#define Z8_HDA_MPF_USE_XM6         (1u << 16)
+#define Z8_HDA_MPF_DEFERRED        (1u << 17)
+#define Z8_HDA_MPF_CAP_MAIN        (1u << 18)
+#define Z8_HDA_MPF_CAP_THUMB       (1u << 19)
+#define Z8_HDA_MPF_CAP_PREV        (1u << 20)
+#define Z8_HDA_MPF_CAP_SMALL       (1u << 21)
+#define Z8_HDA_MPF_META_THUMB      (1u << 22)
+#define Z8_HDA_MPF_META_PREV       (1u << 23)
+#define Z8_HDA_MPF_META_SMALL      (1u << 24)
+
+/* diag.extra at COMMIT_DONE: last commit stage reached (failure localization). */
+enum z8_hda_commit_stage {
+    Z8_HDA_STAGE_NONE = 0u,
+    Z8_HDA_STAGE_PRECHECK = 1u,
+    Z8_HDA_STAGE_IDENTITY = 2u,
+    Z8_HDA_STAGE_PREV_DS = 3u,
+    Z8_HDA_STAGE_PREV_ENC = 4u,
+    Z8_HDA_STAGE_SMALL_DS = 5u,
+    Z8_HDA_STAGE_SMALL_ENC = 6u,
+    Z8_HDA_STAGE_MAIN_ENC = 7u,
+    Z8_HDA_STAGE_THUMB_ENC = 8u,
+    Z8_HDA_STAGE_HEADER = 9u,
+    Z8_HDA_STAGE_MPF_SPLICE = 10u,
+    Z8_HDA_STAGE_TMP_WRITE = 11u,
+    Z8_HDA_STAGE_STAGED_VERIFY = 12u,
+    Z8_HDA_STAGE_RENAME1 = 13u,
+    Z8_HDA_STAGE_RENAME2 = 14u,
+    Z8_HDA_STAGE_INSTALL_VERIFY = 15u,
+    Z8_HDA_STAGE_BAK_REMOVE = 16u,
+    Z8_HDA_STAGE_DONE = 17u
+};
+
+typedef struct {
+    uint32_t kind;
+    uint32_t t_ms;
+    uint32_t shot_seq;
+    uint32_t tag;
+    uint32_t path_num;
+    uint32_t state;
+    uint32_t q_defer;
+    uint32_t err;
+    uint32_t wait_us;
+    uint32_t grade_us;
+    uint32_t commit_us;
+    uint32_t jdec_us;
+    uint32_t io_us;
+    uint32_t prev_ds_us;
+    uint32_t prev_enc_us;
+    uint32_t main_enc_us;
+    uint32_t prev_bytes;
+    uint32_t main_bytes;
+    uint32_t dcf_bytes;
+    uint32_t src_dims;   /* w | (h << 16) */
+    uint32_t prev_dims;  /* w | (h << 16) */
+    uint32_t small_dims; /* w | (h << 16) */
+    uint32_t thumb_dims; /* w | (h << 16) */
+    uint32_t mpf_mask;
+    uint32_t slots;
+    uint32_t extra;
+    uint32_t dcf_new_bytes;
+} Z8HdfDiagEvent;
+
+typedef struct {
+    uint32_t seq;
+    uint32_t code_reason;  /* route code[7:0] | reason[31:8] */
+    uint32_t wait_us;      /* NFSP slot-acquire wait before this route decision */
+    uint32_t phases;       /* NFSP s0 phase[7:0] | s1 phase[15:8]; 0xFF = unknown */
+    uint32_t q_defer;      /* HDA queue depth[15:0] | defer depth[31:16] */
+} Z8HdfDiagRoute;
+
+typedef struct {
+    uint32_t head;
+    uint32_t path_num;
+    uint32_t last_path;
+    uint32_t last_tag;
+    uint32_t last_state;
+    uint32_t last_err;
+    uint32_t last_wait_us;
+    uint32_t last_q;
+    uint32_t last_defer;
+    uint32_t last_cinfl;
+    uint32_t last_pb_skip_ms;
+    uint32_t grade_us;
+    uint32_t commit_us;
+    uint32_t io_us;
+    uint32_t jdec_us;
+    uint32_t copy_us;
+    uint32_t clean_us;
+    uint32_t preview_ds_us;
+    uint32_t preview_enc_us;
+    uint32_t small_ds_us;
+    uint32_t small_enc_us;
+    uint32_t thumb_ds_us;
+    uint32_t main_enc_us;
+    uint32_t thumb_enc_us;
+    uint32_t preview_bytes;
+    uint32_t small_bytes;
+    uint32_t main_bytes;
+    uint32_t thumb_bytes;
+    uint32_t dcf_bytes;
+    uint32_t src_dims;
+    uint32_t prev_dims;
+    uint32_t small_dims;
+    uint32_t thumb_dims;
+    uint32_t mpf_mask;
+    uint32_t slots;
+    uint32_t extra;
+    uint32_t n_play_press;
+    uint32_t n_play_wait;
+    uint32_t n_play_wait_to;
+    uint32_t n_play_enter;
+    uint32_t n_play_exit_defer;
+    uint32_t n_play_exit_clear;
+    uint32_t n_play_prio_set;
+    uint32_t n_play_prio_clear;
+    uint32_t n_skip_pb;
+    uint32_t n_abort_pb;
+    uint32_t n_dcf_closed;
+    uint32_t n_dcf_bind;
+    uint32_t n_dcf_timeout;
+    uint32_t n_identity_retry;
+    uint32_t n_requeue;
+    uint32_t n_resize;
+    uint32_t n_queue_enq;
+    uint32_t n_defer_enq;
+    uint32_t n_bypass;
+    uint32_t n_backpressure;
+    uint32_t n_jdec_err;
+    uint32_t n_grade_fail;
+    uint32_t n_commit_ok;
+    uint32_t n_commit_err;
+    uint32_t n_pool_release;
+    uint32_t n_hard_suspend;
+    uint32_t n_review_start;
+    uint32_t n_review_dup;
+    uint32_t log_head;
+    uint32_t log_ms;
+    uint32_t dcf_new_bytes;
+    uint32_t dcf_file_id;
+    uint32_t dcf_publish_rc;
+    uint32_t n_dcf_publish_ok;
+    uint32_t n_dcf_publish_err;
+    uint32_t n_cap_calls;
+    uint32_t n_cap_sanitized;
+    uint32_t cap_last_mask;
+    uint32_t cap_last_engine;
+    uint32_t cap_last_slot;
+    uint32_t route_head;
+    uint32_t route_logged;
+    uint32_t route_last_seq;
+    uint32_t n_route_nfsp;
+    uint32_t n_route_hda_slots;
+    uint32_t n_route_hda_reject;
+    uint32_t n_route_hda_backlog;
+    uint32_t n_route_fallback;
+} Z8HdfDiagSummary;
+
+typedef struct {
+    Z8HdfDiagSummary sum;
+    char last_path[Z8_HDF_PATH_MAX];
+    Z8HdfDiagEvent events[Z8_HDF_DIAG_EVENTS];
+    Z8HdfDiagRoute routes[Z8_HDF_ROUTE_RING];
+} Z8HdfDiagState;
+
 /* Injectable file & platform operations (native Z8 bare-metal OR host test harness) */
 typedef struct {
     int  (*open_read)(void *ctx, const char *path, int *fd_out);
@@ -318,10 +609,15 @@ typedef struct {
     uint64_t stock_digest;
     uint32_t playback_deferred_counted;
     uint32_t dcf_bound;
+    uint32_t identity_verified; /* coding digest already verified against closed .JPG */
+    uint32_t dcf_code_off;      /* coding-stream offset captured with dcf_spot_digest */
+    uint64_t dcf_spot_digest;   /* header + first/last coding-window fingerprint */
     uint32_t dcf_ticket_gen;
     uint32_t dcf_try_after_gen; /* monotonic lower bound advanced on Z8_HDA_ERR_IDENTITY_RETRY */
     uint32_t dcf_idx;           /* bound index inside dcf_ring[] for safe un-consume on retry */
+    uint32_t dcf_file_id;       /* stock DCF file id captured from the native JPG writer */
     uint64_t dcf_orig_size;
+    uint32_t diag_flags;
     char     dcf_path[Z8_HDF_PATH_MAX];
 } Z8HdfAsyncJob;
 
@@ -353,6 +649,7 @@ typedef struct {
     uint64_t stock_digest;
     uint32_t dcf_bound;
     uint32_t dcf_ticket_gen;
+    uint32_t dcf_file_id;
     uint64_t dcf_orig_size;
     char     dcf_path[Z8_HDF_PATH_MAX];
 } Z8HdfDeferredJob;
@@ -376,6 +673,7 @@ typedef struct {
     uint32_t want_lut;
     uint32_t want_hdf;
     uint32_t want_grain;
+    uint32_t prefer_defer;
     uint32_t wait_seen;
     uint32_t wait_failed;
     uint32_t thumb_seen;
@@ -393,6 +691,7 @@ typedef struct {
     uint32_t consumed;
     uint32_t card_epoch;
     uint32_t ticket_gen;
+    uint32_t file_id;
     uint64_t file_size;
     char     path[Z8_HDF_PATH_MAX];
 } Z8HdfDcfEvent;
@@ -441,12 +740,15 @@ typedef struct {
                            uint64_t in_dma, uint32_t in_bytes,
                            const uint8_t desc40[Z8_PHOTO_DESCRIPTOR_BYTES],
                            uint32_t *out_w, uint32_t *out_h);
-    /* Fast Auto Image Review post-develop XM6 Core 0 grader for FUN_40eade18 output
-     * descriptor *(ctx + 0x6560) (supports NV16, NV12, and 10-bit HIF10).
-     * Returns 1 if graded on XM6, 0 if skipped/failed. */
+    /* Grade the review on CPU2. A nonzero lut_gen always selects
+     * private_image. The stock XM6 path uses the producer descriptor. */
     int  (*grade_review_fast)(void *ctx, const Z8HdfReviewFastReq *req);
     /* Native FAT file ops (0x402dd4f8/6c8/78c/558/8e8/9fc/a4c) */
     Z8HdfFileOps file_ops;
+    /* Stock DCF node cache refresh after an out-of-band JPG replacement.
+     * Receives the authoritative native file_id captured when the JPG opened. */
+    int (*dcf_file_replaced)(void *ctx, uint32_t file_id, const char *path,
+                             uint64_t old_size, uint64_t new_size);
     /* Optional telemetry sink override (NULL -> Z8_HDA_TELEM_VA on bare-metal, no-op on host) */
     volatile Z8HdfAsyncTelem *telem_sink;
     /* Optional custom pool slot geometry for host tests (0 -> default 87.375 MiB / 32.77 MiB) */
@@ -454,6 +756,14 @@ typedef struct {
     uint32_t work_slab_bytes_override;
     uint32_t playback_reserve_override;
     uint32_t pool_slot_limit; /* 0 -> Z8_HDF_POOL_SLOTS (3) */
+    /* Optional nonblocking probe for the XM6-only post-develop path. */
+    int (*review_available)(void *ctx);
+    /* The producing thread alone reads / publishes the developed RAW
+     * preview. CPU2 grades a pinned private image, even on timeout. */
+    uint32_t (*review_generation)(void *ctx, const Z8FilmSimConfig *cfg);
+    struct z8_native_filmsim_photo *(*review_scratch)(void *ctx, int hw, struct z8_nfsp_allocation *out);
+    void (*review_release)(struct z8_native_filmsim_photo *slot);
+    uint8_t *(*review_output)(void *ctx, uint64_t dma, uint32_t bytes);
 } Z8HdfAsyncOps;
 
 /* Master Async Background HDF Engine (allocated in cached kernel heap) */
@@ -461,6 +771,7 @@ typedef struct z8_hdf_async_engine {
     uint32_t magic;
     uint32_t lock;
     uint32_t stopped;
+    uint32_t worker_active;
     uint32_t recovery_required;
     uint32_t storage_claim; /* nonblocking HIL observer: bit 0 queue, bit 1 commit */
     uint32_t hard_suspend;
@@ -504,7 +815,15 @@ typedef struct z8_hdf_async_engine {
     uint32_t lut_cache_gen;
     uint32_t review_scaler_swap_seq; /* bumped whenever 0x40eae0e4/0x40eae7bc swaps to graded plane */
     Z8HdfReviewFastReq review_fast;
+    Z8HdfReviewPostMark review_post; /* dedup mark for the last B3 review render */
+    uint32_t review_dup_skips;      /* cumulative duplicate post-grades skipped */
+    Z8HdfDiagState diag;            /* detailed playback/HDA diagnostic event ring */
 } Z8HdfAsyncEngine;
+
+static inline int z8_hdf_async_worker_active(const Z8HdfAsyncEngine *eng)
+{
+    return eng && __atomic_load_n(&eng->worker_active, __ATOMIC_ACQUIRE) != 0u;
+}
 
 /* Lifecycle & configuration */
 void z8_hdf_async_init(Z8HdfAsyncEngine *eng, const Z8HdfAsyncOps *ops);
@@ -518,12 +837,35 @@ void z8_hdf_async_on_stop(Z8HdfAsyncEngine *eng);
 uint32_t z8_hdf_async_hard_suspend(Z8HdfAsyncEngine *eng, uint32_t max_wait_ms);
 void     z8_hdf_async_hard_resume(Z8HdfAsyncEngine *eng);
 void     z8_hdf_async_release_if_dormant(Z8HdfAsyncEngine *eng);
+void     z8_hdf_async_release_idle_slabs(Z8HdfAsyncEngine *eng);
 int      z8_hdf_async_is_busy(Z8HdfAsyncEngine *eng);
+/* Append one diagnostic timeline event (does not alter HDA scheduling). */
+void     z8_hdf_async_diag_mark(Z8HdfAsyncEngine *eng, uint32_t kind,
+                                uint32_t shot_seq, uint32_t tag, uint32_t wait_us);
+void     z8_hdf_async_diag_route(Z8HdfAsyncEngine *eng,
+                                 const struct z8_native_filmsim_photo *s0,
+                                 const struct z8_native_filmsim_photo *s1,
+                                 uint32_t shot_seq, uint32_t flags, uint32_t wait_us);
+void     z8_hdf_async_diag_route_deferred(Z8HdfAsyncEngine *eng, uint32_t shot_seq);
+void     z8_hdf_async_diag_dcf_publish(Z8HdfAsyncEngine *eng, uint32_t file_id,
+                                       uint32_t old_bytes, uint32_t new_bytes,
+                                       uint32_t publish_rc);
+/* Bounded wait for pending HDA work before a real Playback view opens.
+ * Skips immediately if playback is already active or HDA is idle. */
+int      z8_hdf_async_wait_playback_ready(Z8HdfAsyncEngine *eng, uint32_t max_ms);
+void     z8_hdf_async_get_diag_summary(Z8HdfAsyncEngine *eng, Z8HdfDiagSummary *out);
+void     z8_hdf_async_get_diag(Z8HdfAsyncEngine *eng, Z8HdfDiagState *out);
+int      z8_hdf_async_diag_pending(Z8HdfAsyncEngine *eng);
+void     z8_hdf_async_diag_logged(Z8HdfAsyncEngine *eng, uint32_t head,
+                                  uint32_t route_head, uint32_t t_ms);
 
 /* Non-blocking PhotoDevelop hook handlers (ZERO 30-second blocking wait!) */
 void z8_hdf_async_on_resize(Z8HdfAsyncEngine *eng, uint64_t ctx,
                             const Z8FilmSimConfig *cfg, uint32_t shot_seq,
                             int want_lut, int want_hdf, int want_grain);
+void z8_hdf_async_on_resize_deferred(Z8HdfAsyncEngine *eng, uint64_t ctx,
+                                     const Z8FilmSimConfig *cfg, uint32_t shot_seq,
+                                     int want_lut, int want_hdf, int want_grain);
 void z8_hdf_async_on_wait(Z8HdfAsyncEngine *eng, uint64_t outer,
                           uint32_t event, uint64_t result);
 void z8_hdf_async_on_thumbnail_resize(Z8HdfAsyncEngine *eng, uint64_t outer,
@@ -538,7 +880,7 @@ void z8_hdf_async_on_cleanup(Z8HdfAsyncEngine *eng, uint64_t outer);
 /* DCF closed .JPG notification from src-fix37/runtime.c */
 void z8_hdf_async_notify_dcf_closed(Z8HdfAsyncEngine *eng, const char *path,
                                     uint64_t file_size, uint32_t card_epoch,
-                                    uint32_t ticket_gen);
+                                    uint32_t ticket_gen, uint32_t file_id);
 
 /* Background CPU2 worker step: drains FIFO in capture order, runs XM6/NEON grading,
  * respects Playback priority, encodes HW JPEG & commits atomically to DCF .JPG.
@@ -556,6 +898,11 @@ void z8_hdf_async_review_end(Z8HdfAsyncEngine *eng, uint32_t job_idx);
 /* Auto Image Review post-develop fallback (FUN_40eade18 RAW quick-develop branch) */
 uint32_t z8_hdf_async_review_swap_seq(const Z8HdfAsyncEngine *eng);
 void     z8_hdf_async_review_note_scaler_swap(Z8HdfAsyncEngine *eng);
+/* Record an already-graded review output (NFSP/HDA scaler swap) so a later
+ * post-grade fallback cannot apply LUT/HDF/Grain a second time. */
+void     z8_hdf_async_review_note_output(Z8HdfAsyncEngine *eng, uint64_t ctx,
+                                         const Z8FilmSimConfig *cfg,
+                                         int want_hdf, int want_grain);
 int      z8_hdf_async_review_post_grade(Z8HdfAsyncEngine *eng, uint64_t ctx,
                                         const Z8FilmSimConfig *cfg,
                                         int want_hdf, int want_grain);

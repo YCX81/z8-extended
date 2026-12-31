@@ -482,6 +482,44 @@ typedef struct {
 /* Test tools read these two on the camera. New fields go to the end. */
 _Static_assert(offsetof(ExtUiCtx, view) == 28u && offsetof(ExtUiCtx, row_count) == 76u, "ExtUiCtx prefix");
 
+__attribute__((always_inline)) static inline int ext_cont_speed_allowed(void) {
+#if defined(Z8_MENU_SIM) || defined(EXT_MENU_HOST_TEST)
+    return 1;
+#else
+    return v71r7_lut_cont_speed_allowed();
+#endif
+}
+
+static int ext_page_row_index(uint32_t view, const Z8UiRow *r, uint32_t *out) {
+    const Z8UiPage *page = z8ui_page(view);
+    uintptr_t base;
+    uintptr_t cur;
+    uintptr_t end;
+    if (!page || !r) return 0;
+    base = (uintptr_t)page->rows;
+    cur = (uintptr_t)r;
+    end = base + (uintptr_t)page->count * sizeof(page->rows[0]);
+    if (cur < base || cur >= end || ((cur - base) % sizeof(page->rows[0])) != 0u) return 0;
+    if (out) *out = (uint32_t)((cur - base) / sizeof(page->rows[0]));
+    return 1;
+}
+
+static int ext_speed_disabled_row(uint32_t view, uint32_t row, int safe_bypass) {
+    if (ext_cont_speed_allowed()) return 0;
+    if (view == VIEW_ROOT) return !safe_bypass && row == 2u;
+    if (view == VIEW_FILMSIM) return row >= 1u && row <= 6u;
+    if (view == VIEW_LUT) return row >= 1u && row <= 6u;
+    return 0;
+}
+
+static int ext_page_speed_gray(const ExtUiCtx *u, const Z8UiRow *r, int safe_bypass) {
+    uint32_t idx = 0u;
+    if (!u || !r || ext_cont_speed_allowed()) return 0;
+    if (!ext_page_row_index(u->view, r, &idx)) return 0;
+    if (u->view == VIEW_ROOT) return !safe_bypass && (idx == 1u || idx == 2u);
+    return ext_speed_disabled_row(u->view, idx, safe_bypass);
+}
+
 #if EXT_USE_Z8UI
 #include "z8_display_vg.h"
 #include "z8ui_entry_abi.h"
@@ -737,7 +775,8 @@ EXT_Z8UI_SEC static int ext_z8ui_build_model(void *ud, Z8UiAbiPageModel *m) {
         uint32_t feat = 0u;
         if (r) {
             dst->kind    = r->kind;
-            dst->state   = (z8ui_state(r, snap) == Z8UI_GREY) ? 1u : 0u;
+            dst->state   = (z8ui_state(r, snap) == Z8UI_GREY ||
+                            ext_page_speed_gray(u, r, snap->safe_bypass ? 1 : 0)) ? 1u : 0u;
             dst->checked = z8ui_checked(r, snap) ? 1u : 0u;
         } else if (root_feature_at(u, u->view, i, &feat)) {
             ext_feature_row_meta(feat, &z8_features[feat].root, 1, &dst->kind, &dst->checked);
@@ -1329,6 +1368,19 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
     wb_init(b);
     const Z8UiRow *r = page_row(u, u->view, row);
     if (r) {
+        uint32_t idx = 0u;
+        if (!ext_cont_speed_allowed() && ext_page_row_index(u->view, r, &idx)) {
+            int speed_off = (u->view == VIEW_ROOT && (idx == 1u || idx == 2u)) ||
+                            (u->view == VIEW_FILMSIM && (idx == 1u || idx == 5u)) ||
+                            (u->view == VIEW_LUT && idx >= 1u && idx <= 4u);
+            int speed_none = (u->view == VIEW_LUT && idx == 7u);
+            if (speed_off || speed_none) {
+                z8ui_put(b, r->label);
+                z8ui_put_ascii(b, ": ");
+                z8ui_put(b, speed_none ? &z8ui_none : &z8ui_off);
+                return;
+            }
+        }
         z8ui_format(r, s, b);
         return;
     }
@@ -1809,8 +1861,11 @@ static void render_view(ExtUiCtx *u, uint8_t *page, int relayout, int restore_ro
             bind_wide_slot(node, i, lang, wb.buf);
             const Z8UiRow *r = page_row(u, u->view, i);
             uint32_t lr = i + ext_z8ui_legacy_offset(u, u->view);
-            ROM_ITEM_GRAY(page, EXT_ROW_BASE_ITEM + i, r ? z8ui_state(r, &snap) == Z8UI_GREY :
-                          row_gray(&snap, u->view, lr));
+            int gray = r ? (z8ui_state(r, &snap) == Z8UI_GREY ||
+                            ext_page_speed_gray(u, r, snap.safe_bypass ? 1 : 0)) :
+                           (row_gray(&snap, u->view, lr) ||
+                            ext_speed_disabled_row(u->view, lr, snap.safe_bypass ? 1 : 0));
+            ROM_ITEM_GRAY(page, EXT_ROW_BASE_ITEM + i, gray);
         }
         /* Focus after binding the actual text, including the native row cursor. */
         if ((u->view == VIEW_FACE_LIST || u->view == VIEW_PHOTO_SOURCE) && relayout && cnt > 1u) {
@@ -2194,6 +2249,11 @@ int ext_menu_activate(void *action_arg) {
 
     const Z8UiRow *r = page_row(u, u->view, row);
     if (r) {
+        uint32_t idx = 0u;
+        if (ext_page_row_index(u->view, r, &idx) &&
+            ext_speed_disabled_row(u->view, idx, s.safe_bypass ? 1 : 0)) {
+            return 0;
+        }
         uint32_t to = z8ui_press(r, &s);
         if (to == Z8UI_LEAVE && u->view == VIEW_ROOT) a->target = EXT_PARENT_PAGE;
         else if (to == Z8UI_LEAVE) leave_subview(u);
@@ -2214,6 +2274,9 @@ int ext_menu_activate(void *action_arg) {
     }
 
     row += ext_z8ui_legacy_offset(u, u->view);
+    if (ext_speed_disabled_row(u->view, row, s.safe_bypass ? 1 : 0)) {
+        return 0;
+    }
     if (row == 0u) {
         leave_subview(u);
         return 0;

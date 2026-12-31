@@ -90,6 +90,17 @@ void zf_grain_blur5_s16_row_fast(const int16_t *r0, const int16_t *r1, const int
                                  const int16_t *r3, const int16_t *r4,
                                  int16_t *out, uint32_t width);
 
+/* Same exact fast path, also reporting max |delta| over the output row. */
+void zf_grain_blur5_s16_row_fast_scan(const int16_t *r0, const int16_t *r1, const int16_t *r2,
+                                      const int16_t *r3, const int16_t *r4,
+                                      int16_t *out, uint32_t width, uint16_t *max_out);
+
+/* Same 5x5 blur with the final add-back fused. Requires |delta| <= 127
+ * for every input including both halos. src_y and dst_y may coincide. */
+void zf_grain_blur5_add_small(const int16_t *r0, const int16_t *r1, const int16_t *r2,
+                              const int16_t *r3, const int16_t *r4,
+                              const uint8_t *src_y, uint8_t *dst_y, uint32_t width);
+
 /* SHARP mode final add-back: dst[i] = clamp(src_y[i] + delta[i], 0, 255). */
 void zf_grain_add_delta_u8_row(const uint8_t *src_y, const int16_t *delta,
                                uint8_t *dst_y, uint32_t width);

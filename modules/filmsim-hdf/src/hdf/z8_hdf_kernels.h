@@ -27,6 +27,9 @@
 #ifndef hdf_blend_3scales_k_row_u16
 #define hdf_blend_3scales_k_row_u16     scalar_hdf_blend_3scales_k_row_u16
 #endif
+#ifndef hdf_still_composite_row_planned
+#define hdf_still_composite_row_planned scalar_hdf_still_composite_row_planned
+#endif
 #ifndef hdf_still_composite_row_fast
 #define hdf_still_composite_row_fast    scalar_hdf_still_composite_row_fast
 #endif
@@ -162,12 +165,64 @@ void hdf_composite_row(uint8_t *y_row, uint8_t *c_row,
 #define HDF_STILL_TILE_PX            512U
 #define HDF_STILL_TILE_SCRATCH_BYTES (HDF_STILL_TILE_PX * 12U) /* 3*u16 + 3*u8 + 3*u8 = 6144 B */
 
+/* Preserve the standalone kernel entry point, including its scalar tails. */
 void hdf_still_composite_row_fast(uint8_t *y_row, uint8_t *c_row,
                                   const uint16_t *vr_q15, const uint16_t *vg_q15, const uint16_t *vb_q15,
                                   const uint16_t *gx_arr, const uint8_t *fx_arr,
                                   int16_t *dcb_stash, int16_t *dcr_stash,
                                   uint8_t *tile_scratch, uint32_t width,
                                   uint32_t level, uint32_t monochrome, uint32_t chroma_mode);
+
+/* One entry per 128 output pixels. Each span selects at most seven
+ * left indices and their right neighbors. Narrower planes can need
+ * two separate spans of 64. Zero count selects the general kernel. */
+typedef struct {
+    uint16_t index[128];
+    uint16_t fraction[128];
+    uint16_t base[2], count[2];
+} hdf_still_window;
+
+#if defined(__aarch64__) && defined(__ELF__) && !defined(FILMSIM_HOST_TEST)
+static __attribute__((unused, noinline, minsize, section(".reserve_slot_d.hdf_plan")))
+#else
+static inline
+#endif
+void hdf_still_plan_row(hdf_still_window *plan, uint32_t width,
+                        const uint16_t *gx, const uint8_t *fx)
+{
+    for (uint32_t x = 0; x < width; x += 128U, ++plan) {
+        uint32_t n = width - x;
+        if (n > 128U) n = 128U;
+        n &= ~15U;
+        plan->count[0] = plan->count[1] = 0U;
+        for (uint32_t off = 0; off < n; off += 64U) {
+            uint32_t base = gx[x + off];
+            uint32_t span = n - off;
+            if ((uint32_t)gx[x + n - 1U] - base > 6U) {
+                if (span <= 64U || (uint32_t)gx[x + off + 63U] - base > 6U) break;
+                span = 64U;
+            }
+            for (uint32_t i = off; i < off + span; ++i) {
+                uint32_t left = (uint32_t)gx[x + i] - base;
+                plan->index[i] = (uint16_t)(0x0100U + left * 0x0202U);
+                plan->fraction[i] = (uint16_t)((uint16_t)fx[x + i] << 7);
+            }
+            plan->base[off / 64U] = (uint16_t)base;
+            plan->count[off / 64U] = (uint16_t)span;
+            if (off + span == n) break;
+        }
+    }
+}
+
+/* The map must be built with this plane's monotone gx/fx before
+ * dispatch. All workers read the same map, none modifies it. */
+void hdf_still_composite_row_planned(uint8_t *y_row, uint8_t *c_row,
+                                  const uint16_t *vr_q15, const uint16_t *vg_q15, const uint16_t *vb_q15,
+                                  const uint16_t *gx_arr, const uint8_t *fx_arr,
+                                  int16_t *dcb_stash, int16_t *dcr_stash,
+                                  uint8_t *tile_scratch, uint32_t width,
+                                  uint32_t level, uint32_t monochrome, uint32_t chroma_mode,
+                                  const hdf_still_window *plan);
 
 /* 9. Live-specialized 1024x{680,682} NV12 (LIVE_256_YC) Q15/Q13 row & grid kernels.
  * Scalar C11 (-DHDF_SCALAR) and AArch64 NEON produce bit-identical results.

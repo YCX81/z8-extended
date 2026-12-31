@@ -1061,10 +1061,16 @@ void sq_on_key_decode(const uint8_t *raw_body, uint32_t *decoded_words) {
     /* Photo LiveView quick hotkey (default OFF!) & on-camera face enrollment keys */
     z8_fp_on_key_decode(raw_body, decoded_words);
 #ifndef V71R7_HOST_TEST
+    {
+        extern void filmsim_play_inject_decode(uint32_t *decoded_words);
+        filmsim_play_inject_decode(decoded_words);
+    }
     z8_bird_af_buttons(decoded_words);
     if (decoded_words[1] & 2u) {
-        extern void filmsim_play_pressed(void);
-        filmsim_play_pressed();
+        extern int filmsim_play_pressed(void);
+        if (!filmsim_play_pressed()) {
+            decoded_words[1] &= ~UINT32_C(0x00000002);
+        }
     }
 #endif
     if (!z8_sq_is_enabled()) return;

@@ -177,6 +177,7 @@ extern void v71r7_photo_menu_boot_once(void);
 extern void v71r7_photo_menu_on_card_change(void);
 extern int  v71r7_photo_menu_lookup_text(int32_t language, uint32_t text_id,
                                          const uint16_t **text_out, uint32_t *bytes_out);
+extern void photo_ui_sync_parent_gate(void);
 extern void photo_worker_shutdown(void);
 
 void live_ui_menu_text(int32_t language,int32_t id,const uint16_t **text,uint32_t *bytes) {
@@ -921,7 +922,9 @@ void live_ui_evf_flush(struct live_runtime *r) {
 __attribute__((minsize))
 void live_ui_poll(void) {
     UiState *u=ui();if(!u)return;
-    if(atomic_load(&u->shutdown)){z8_nf_ptp_quiesce();filmsim_runtime_on_stop();hide(u);return;}
+    if(atomic_load(&u->shutdown)){z8_nf_ptp_quiesce();hide(u);filmsim_runtime_on_stop();return;}
+    if(atomic_load(&u->standby_pause)){hide(u);return;}
+    photo_ui_sync_parent_gate();
     if(!u->display.attached&&atomic_load_explicit(&u->submit_deferred,memory_order_acquire)&&live_ui_blit_idle()) {
         const FxNativeDisplayProfile *p=&fx_native_display_profile;
         atomic_store_explicit(&u->submit_deferred,0u,memory_order_release);
