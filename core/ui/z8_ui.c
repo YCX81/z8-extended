@@ -95,7 +95,7 @@ uint32_t z8ui_state(const Z8UiRow *row, const ExtSnapshot *s) {
 uint32_t z8ui_layout(const Z8UiPage *page, const ExtSnapshot *s, uint8_t shown[EXT_CHILD_ROWS]) {
     uint32_t n = 0u;
     for (uint32_t i = 0u; i < page->count && n < EXT_CHILD_ROWS; ++i)
-        if (z8ui_state(&page->rows[i], s) != Z8UI_HIDE) shown[n++] = (uint8_t)i;
+        if (!page->rows[i].lvgl_only && z8ui_state(&page->rows[i], s) != Z8UI_HIDE) shown[n++] = (uint8_t)i;
     return n;
 }
 
@@ -137,4 +137,27 @@ uint32_t z8ui_press(const Z8UiRow *row, ExtSnapshot *s) {
     if (row->kind != Z8UI_KIND_ACTION) field_set(row, s, v);
     if (row->apply) row->apply(s);
     return row->kind == Z8UI_KIND_PICK ? Z8UI_LEAVE : Z8UI_STAY;
+}
+
+uint32_t z8ui_choices(const Z8UiRow *row, const ExtSnapshot *s, uint32_t *current) {
+    uint32_t v = row->size ? field_get(row, s) : 0u;
+    if (row->kind == Z8UI_KIND_CHOICE) {
+        *current = option_index(row, v);
+        return row->count;
+    }
+    if (row->kind != Z8UI_KIND_NUMBER) return 0u;
+    *current = v >= row->arg && v <= row->count ? v - row->arg : UINT32_MAX;
+    return row->count - row->arg + 1u;
+}
+
+void z8ui_put_choice(const Z8UiRow *row, uint32_t index, Z8UiLine *line) {
+    if (row->kind == Z8UI_KIND_NUMBER) z8ui_put_u32(line, row->arg + index);
+    else if (index < row->count) z8ui_put(line, &row->options[index].text);
+}
+
+void z8ui_select(const Z8UiRow *row, ExtSnapshot *s, uint32_t index) {
+    uint32_t current;
+    if (z8ui_state(row, s) != Z8UI_SHOW || index >= z8ui_choices(row, s, &current)) return;
+    field_set(row, s, row->kind == Z8UI_KIND_NUMBER ? row->arg + index : row->options[index].value);
+    if (row->apply) row->apply(s);
 }

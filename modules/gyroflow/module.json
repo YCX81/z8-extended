@@ -10,6 +10,7 @@
     "values": [{"key": "mode", "max": 2}]
   },
   "menu": {
+    "section": "video",
     "key": "mode",
     "title": {"en": "Gyroflow data", "sc": "Gyroflow 数据", "tc": "Gyroflow 資料", "ja": "Gyroflow データ"},
     "help": {

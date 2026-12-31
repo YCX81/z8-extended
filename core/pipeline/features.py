@@ -12,6 +12,8 @@ from pathlib import Path
 
 LANGUAGES = ('en', 'sc', 'tc', 'ja')
 EVENTS = ('start', 'shutdown', 'resume', 'card', 'tick')
+# The sections of the first menu page, in their order. A module without one is in the last.
+SECTIONS = ('look', 'focus', 'shooting', 'video', 'system')
 MAX_VALUES, MAX_ROWS, MAX_ROOT_ROWS = 16, 13, 4
 # The menu draws at most 62 characters in a row and 40 in a line of help.
 ROW_CHARS, HELP_LINE = 62, 40
@@ -65,6 +67,10 @@ def check(data: dict) -> list[str]:
             limits[v['key']] = v['max']
         if len(limits) != len(config['values']) or not 1 <= len(limits) <= MAX_VALUES:
             problems.append(f'config needs 1 to {MAX_VALUES} values with different keys')
+    if isinstance(menu, dict) and 'section' in menu:
+        if menu['section'] not in SECTIONS:
+            problems.append(f'menu: section is one of {", ".join(SECTIONS)}')
+        menu = {k: v for k, v in menu.items() if k != 'section'}
     if isinstance(menu, dict) and 'rows' in menu:
         rows = menu['rows']
         if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_ROWS:
@@ -285,11 +291,12 @@ def generate_c(modules: list[str], manifests: dict[str, dict], icons: dict[str, 
         if menu:
             root = row(menu, keys, bool(page))
         apply, magic, stem, limits = 'NULL', 0, '', '0'
+        section = SECTIONS.index((menu or {}).get('section', SECTIONS[-1])) + 1
         if config:
             apply, stem, limits = config['apply'], file_stem(mid), ', '.join(str(v['max']) for v in config['values'])
             magic = int.from_bytes(config['magic'].encode(), 'little')
             declared.append(f'void {apply}(const uint8_t *values);')
-        features.append(f'    /* {mid} */ {{{apply}, {root}, {rows}, {len(page)}, {magic:#x}u, "{stem}", {len(keys)}, {{{limits}}}}},\n')
+        features.append(f'    /* {mid} */ {{{apply}, {root}, {rows}, {len(page)}, {magic:#x}u, "{stem}", {len(keys)}, {{{limits}}}, {section}}},\n')
     text_rows = [label(t) for t in own_texts.values()]
     media = [f'const uint32_t {n} = {at:#x}u;' for names, ids in ((own_texts, TEXT_IDS), (own_icons, ICON_IDS)) for n, at in zip(names, ids)]
     media += [f'static const uint8_t p{i}[] = {{{", ".join(map(str, png))}}};' for i, png in enumerate(own_icons.values())]

@@ -177,18 +177,25 @@ void z8_features_get(uint32_t feature, uint8_t values[Z8_FEATURE_VALUES])
         values[i] = on ? __atomic_load_n(&z8_feature_state[feature].value[i], __ATOMIC_ACQUIRE) : 0;
 }
 
+void z8_features_select(uint32_t feature, const Z8FeatureRow *row, uint32_t choice)
+{
+    if (choice >= row->count || z8_system_state() != Z8_SYSTEM_READY)
+        return;
+    set(feature, row->value, (uint8_t)choice);
+    __atomic_store_n(&z8_feature_state[feature].changed, 1u, __ATOMIC_SEQ_CST);
+    apply(feature);
+}
+
 void z8_features_press(uint32_t feature, const Z8FeatureRow *row)
 {
     uint8_t values[Z8_FEATURE_VALUES];
     uint32_t next;
 
-    if (!row->count || z8_system_state() != Z8_SYSTEM_READY)
+    if (!row->count)
         return;
     z8_features_get(feature, values);
     next = values[row->value] + 1u;
-    set(feature, row->value, next < row->count ? next : 0);
-    __atomic_store_n(&z8_feature_state[feature].changed, 1u, __ATOMIC_SEQ_CST);
-    apply(feature);
+    z8_features_select(feature, row, next < row->count ? next : 0u);
 }
 
 int z8_features_store(void (*feature_apply)(const uint8_t *values), const uint8_t *values)

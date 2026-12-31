@@ -10,7 +10,8 @@
     "values": [{"key": "raw_proxy", "max": 3}, {"key": "standard_video", "max": 1}]
   },
   "menu": {
-    "title": {"en": "Video Dual-Card", "sc": "视频双卡录制", "tc": "影片雙卡錄製", "ja": "動画ダブルスロット記録"},
+    "section": "video",
+    "title": {"en": "Dual-card recording", "sc": "视频双卡录制", "tc": "影片雙卡錄製", "ja": "動画ダブルスロット記録"},
     "help": {
       "en": "Dual-card movie recording.\nPrimary and Secondary follow\nMovie Destination. Missing\ncard falls back to one card.\n<=32GB FAT32 stops at 4GB.",
       "sc": "配置视频双卡录制。\n主副卡按视频菜单拍摄目标\n决定；未插副卡自动单卡。\n32GB 及以下卡近 4GB 自动\n停录。",

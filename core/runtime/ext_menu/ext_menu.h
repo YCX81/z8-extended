@@ -299,7 +299,10 @@ typedef struct {
     uint32_t af_bird_on;
     struct z8_bird_options af_bird;
     uint32_t af_c2_submits;
+    uint32_t reset_answer;        /* only the menu sets it: Z8UI_RESET_* */
 } ExtSnapshot;
+
+enum { Z8UI_RESET_NO = 1u, Z8UI_RESET_YES = 2u };
 
 #define EXT_LP_FMT_APPLE   0u
 #define EXT_LP_FMT_ANDROID 1u

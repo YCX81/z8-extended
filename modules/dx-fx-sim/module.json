@@ -6,6 +6,7 @@
   "exports": [],
   "config": {"magic": "ZDS1", "apply": "dx_fx_sim_apply", "values": [{"key": "lens", "max": 3}]},
   "menu": {
+    "section": "shooting",
     "key": "lens",
     "title": "DX lens test",
     "choices": ["Off", "1", "2", "3"],

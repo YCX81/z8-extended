@@ -498,9 +498,15 @@ static FxResult paint_vg(FxNativeDisplay *disp)
     if (!err) {
         rc = disp->paint(disp->paint_context, &fx_native_display_profile);
         Z8_VG_FINISH();
+        err = Z8_CALL(vgGetError, uint32_t (*)(void))();
     }
 
+    /* Stock code destroys paints that are still set. A dead one gives way to the default paint
+     * and does not fail the frame. */
     Z8_CALL(vgSetPaint, void (*)(uint32_t, uint32_t))(fill, Z8_VG_FILL_PATH);
+    if (Z8_CALL(vgGetError, uint32_t (*)(void))()) {
+        Z8_CALL(vgSetPaint, void (*)(uint32_t, uint32_t))(0u, Z8_VG_FILL_PATH);
+    }
     Z8_CALL(vgSetfv, void (*)(uint32_t, int32_t, const void *))(Z8_VG_CLEAR_COLOR, 4, clear);
     Z8_CALL(vgSetiv, void (*)(uint32_t, int32_t, const int32_t *))(
         Z8_VG_SCISSOR_RECTS, count, count ? rects : NULL);

@@ -6,6 +6,7 @@ import copy
 import importlib.util
 import itertools
 import os
+import json
 import re
 import subprocess
 import tempfile
@@ -202,7 +203,13 @@ class GenerateTests(unittest.TestCase):
         entry, = re.findall(r'/\* demo \*/ (.*)', text)
         magic = int.from_bytes(b'DEM1', 'little')
         self.assertTrue(entry.startswith('{demo_apply, '), entry)
-        self.assertTrue(entry.endswith(f', 3, {magic:#x}u, "DEMO", 2, {{2, 1}}}},'), entry)
+        self.assertTrue(entry.endswith(f', 3, {magic:#x}u, "DEMO", 2, {{2, 1}}, 5}},'), entry)
+        video = json.loads(json.dumps(GOOD))
+        video['menu']['section'] = 'video'
+        entry, = re.findall(r'/\* demo \*/ (.*)', self.tables(['demo'], {'demo': video}))
+        self.assertTrue(entry.endswith('{2, 1}, 4},'), entry)
+        video['menu']['section'] = 'look and feel'
+        self.assertIn('menu: section is one of look, focus, shooting, video, system', features.check(video))
         # A page without `show` tells whether any setting differs from stock.
         self.assertIn(', NULL, 255, 0}, ', entry)
         self.assertIn('u"one\\ntwo"', text)

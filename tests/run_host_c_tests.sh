@@ -806,7 +806,7 @@ manifests = zone.load_manifests(Path('.'))
 five = ['hs-rate', 'video-dual-card', 'dx-fx', 'gyroflow', 'dx-fx-sim']
 Path(sys.argv[1]).write_text(features.generate_c(five, manifests, max_root_rows=20), encoding='utf-8')
 PY
-"$CC" "${ASAN_FLAGS[@]}" "-Dsection(x)=unused" -DTEST_Z8UI_EXPECT_MENUS=5u -ffunction-sections -fdata-sections \
+"$CC" "${ASAN_FLAGS[@]}" "-Dsection(x)=unused" -DTEST_Z8UI_EXPECT_MENUS=5u -DZ8_BIRD_AF -ffunction-sections -fdata-sections \
   -I"$ROOT/core/include" \
   -I"$ROOT/core/display/include" \
   -I"$ROOT/core/font/include" \
@@ -844,7 +844,7 @@ six = ['hs-rate', 'video-dual-card', 'dx-fx', 'gyroflow', 'dx-fx-sim', 'extra-de
 Path(sys.argv[1]).write_text(features.generate_c(six, manifests, max_root_rows=20), encoding='utf-8')
 PY
 "$CC" "${ASAN_FLAGS[@]}" "-Dsection(x)=unused" -ffunction-sections -fdata-sections \
-  -I"$ROOT/core/include" \
+  -DZ8_BIRD_AF -I"$ROOT/core/include" \
   -I"$ROOT/core/display/include" \
   -I"$ROOT/core/font/include" \
   -I"$ROOT/core/layer0" \
@@ -894,6 +894,41 @@ echo "Host ASan+UBSan: modules/card-wav adapter, burst types A-E, Live Photo hoo
   "$ROOT/modules/card-wav/src/profile.c" \
   -o "$TMPDIR_TESTS/test_card_wav_host"
 "$TMPDIR_TESTS/test_card_wav_host"
+
+echo "Host ASan+UBSan: buttons, sections and value lists of the LVGL menu (test_lvgl_menu.c)"
+PAGES=()
+while IFS= read -r file; do [[ "$file" == core/ui/root_page.c ]] || PAGES+=("$ROOT/$file"); done \
+  < <(sed -n 's/^Z8UI_PAGE(.*"\([^"]*\)")$/\1/p' "$ROOT/core/ui/pages.def" | sort -u)
+"$CC" "${ASAN_FLAGS[@]}" "-Dsection(x)=unused" -ffunction-sections -fdata-sections \
+  -DV71R7_HOST_TEST=1 -DZ8_MENU_SIM -DZ8_BIRD_AF \
+  -I"$ROOT/tests" -I"$ROOT/tests/ui" \
+  -I"$ROOT/core/include" \
+  -I"$ROOT/core/display/include" \
+  -I"$ROOT/core/font/include" \
+  -I"$ROOT/core/layer0" \
+  -I"$ROOT/core/runtime/ext_menu" \
+  -I"$ROOT/core/ui" \
+  -I"$ROOT/modules/c64-slots/src" \
+  -I"$ROOT/modules/sq-video/src" \
+  -I"$ROOT/modules/filmsim-hdf/src/include" \
+  -I"$ROOT/modules/live-photo/src/ui" \
+  -I"$ROOT/modules/ai-af" \
+  -I"$ROOT/modules/ai-af/include" \
+  -I"$ROOT/modules/face-priority" \
+  -I"$ROOT/modules/face-priority/include" \
+  -I"$ROOT/modules/face-priority/integration" \
+  -I"$ROOT/modules/face-priority/reid_engine" \
+  -I"$ROOT/modules/face-priority/ui" \
+  "$ROOT/tests/ui/test_lvgl_menu.c" \
+  "$ROOT/core/ui/z8_ui.c" \
+  "$ROOT/core/ui/root_page.c" \
+  "${PAGES[@]}" \
+  "$ROOT/modules/bird-af/bird_menu.c" \
+  "$ROOT/core/runtime/ext_menu/ext_menu_ro_tables.c" \
+  "$TMPDIR_TESTS/features_five.c" \
+  "$ROOT/core/runtime/features/z8_features.c" \
+  "${GC_LD_FLAGS[@]}" -o "$TMPDIR_TESTS/test_lvgl_menu"
+"$TMPDIR_TESTS/test_lvgl_menu"
 
 SUITES="$(grep -oE 'test_[a-z0-9_]+\.c"' "${BASH_SOURCE[0]}" | sort -u | wc -l | tr -d ' ')"
 echo "ALL $SUITES HOST C11 ASAN+UBSAN+TSAN TEST SUITES AND THE XM6 BRIDGE TESTS PASSED!"

@@ -300,16 +300,19 @@ def zone_limits(start: int) -> tuple[int, int]:
     raise ValueError(f'The feature zone cannot start at {start:#x}')
 
 
-def linker_sections(modules: list[str], start: int, stateless: tuple[str, ...] = (), constants: tuple[str, ...] = ()) -> tuple[str, str]:
+def linker_sections(modules: list[str], start: int, stateless: tuple[str, ...] = (), constants: tuple[str, ...] = (),
+                    texts: tuple[str, ...] = ()) -> tuple[str, str]:
     """Output sections for the code and for the state of the shared service and of the selected modules.
 
     `stateless` names objects by prefix that the builder compiles itself and that have code and constants only.
     `constants` names input sections of other objects that have no room in the bank of those.
+    `texts` names menu objects whose row texts, constants and help go here for the same reason.
     """
     lo, hi = zone_limits(start)
     code = ''.join(f'    . = ALIGN(16);\n    KEEP(*{prefix}_*.o(.z8ui.entry .z8_font.entry))\n    . = ALIGN(16);\n    *{prefix}_*.o(.text .text.*)\n    . = ALIGN(16);\n    *{prefix}_*.o(.rodata .rodata.*)\n'
                    for prefix in (CORE_PREFIX, *(f'zone_{m}' for m in modules), *stateless))
     code += ''.join(f'    . = ALIGN(16);\n    *({name})\n' for name in constants)
+    code += ''.join(f'    . = ALIGN(16);\n    *{name}.o(.menu_render .rodata .rodata.* .menu_help.*)\n' for name in texts)
     # The unused line behind each module keeps a pointer to the end of its state out of the next one.
     state = ''.join(f'    . = ALIGN(64);\n    *{prefix}_*.o(.bss .bss.*)\n    . += 64;\n' for prefix in (CORE_PREFIX, *(f'zone_{m}' for m in modules)))
     return f"""

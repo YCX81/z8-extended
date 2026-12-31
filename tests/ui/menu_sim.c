@@ -137,11 +137,6 @@ uint32_t ext_cfg_list_c64_slots(ExtC64SlotSummary *out, uint32_t cap) {
     return n;
 }
 void ext_cfg_request_action(uint32_t bit) { printf("    request %#x\n", bit); }
-uint32_t ext_crc32_ieee(const uint8_t *p, uint32_t n) {
-    uint32_t c = ~0u;
-    while (n--) { c ^= *p++; for (int k = 0; k < 8; ++k) c = (c >> 1) ^ (0xedb88320u & (0u - (c & 1u))); }
-    return ~c;
-}
 int  sq_native_lookup_text(int32_t l, uint32_t i, const uint16_t **t, uint32_t *b) { (void)l; (void)i; (void)t; (void)b; return 0; }
 int  z8_sq_is_enabled(void) { return (int)g_snap.sq_master_on; }
 const Z8SqG2BtnInfo *z8_sq_g2_btn_info(uint32_t bit) {
@@ -291,6 +286,12 @@ static void settings_random(void) {
     g_lever[0][0] = (uint8_t)rnd(2u); g_play = rnd(2u); g_session = rnd(2u);
 }
 
+#ifndef Z8_MENU_SIM_MODULES /* the build brings the modules itself */
+uint32_t ext_crc32_ieee(const uint8_t *p, uint32_t n) {
+    uint32_t c = ~0u;
+    while (n--) { c ^= *p++; for (int k = 0; k < 8; ++k) c = (c >> 1) ^ (0xedb88320u & (0u - (c & 1u))); }
+    return ~c;
+}
 const Z8Feature z8_features[1];
 const uint32_t z8_feature_count = 0u, z8_feature_menus = 0u;
 void z8_features_get(uint32_t feature, uint8_t out[Z8_FEATURE_VALUES]) {
@@ -304,6 +305,7 @@ uint32_t z8_features_choice(const Z8FeatureRow *row, const uint8_t *values) {
 void z8_features_press(uint32_t feature, const Z8FeatureRow *row) {
     (void)feature; (void)row;
 }
+#endif
 
 int main(int argc, char **argv) {
     const char *mode = argc > 1 ? argv[1] : "snapshot";

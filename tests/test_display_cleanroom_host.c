@@ -149,7 +149,12 @@ static uint32_t mock_ext_draw(void *surf, void *a, void *b) {
     uint32_t (*cb)(void *, void *) = *(uint32_t (**)(void *, void *))((uint8_t *)g_inserted_obj + 0x48u);
     return cb ? cb(g_inserted_obj, NULL) : 1u;
 }
-static uint32_t mock_vg_err(void) { return g_mock_vg_err_code; }
+static uint32_t g_dead_paint, g_pending_err;
+static uint32_t mock_vg_err(void) {
+    uint32_t e = g_pending_err;
+    g_pending_err = 0;
+    return e ? e : g_mock_vg_err_code;
+}
 static int32_t g_rects[128], g_rect_count;
 static int32_t mock_vector_size(uint32_t k) {
     assert(k == 0x1106 && g_rpc_lock_held);
@@ -202,7 +207,11 @@ static void mock_vg_clear(int32_t x, int32_t y, int32_t w, int32_t h) {
 static uint32_t mock_vg_create_paint(void) { return 11u; }
 static void mock_vg_destroy_paint(uint32_t p) { assert(p == 11u); }
 static uint32_t mock_vg_get_paint(uint32_t m) { assert(m == 2u); return g_fill_paint; }
-static void mock_vg_set_paint(uint32_t p, uint32_t m) { assert(m == 2u); g_fill_paint = p; }
+static void mock_vg_set_paint(uint32_t p, uint32_t m) {
+    assert(m == 2u);
+    if (p && p == g_dead_paint) g_pending_err = 0x1000u; /* VG_BAD_HANDLE_ERROR */
+    else g_fill_paint = p;
+}
 static void mock_vg_set_pi(uint32_t o, uint32_t k, int32_t v) { (void)o;(void)k;(void)v; }
 static void mock_vg_set_pfv(uint32_t o, uint32_t k, int32_t n, const void *v) { (void)o;(void)k;(void)n;(void)v; }
 static void mock_vg_append(uint32_t p, int32_t n, const uint8_t *s, const void *c) {
@@ -780,6 +789,15 @@ static void test_direct_paint(void) {
     g_mock_vg_err_code = 0x1005;
     assert(probe_present(&p, 23) == FX_IO && p.paints == paints && !g_inserted_obj);
     g_mock_vg_err_code = 0;
+    /* Stock code left a paint set that it has destroyed: the frame still counts, and the
+     * default paint takes the place of the dead one. */
+    bind_probe(&p);
+    g_dead_paint = g_fill_paint;
+    assert(zp_native_present(n, p.page, &p.session, &p.view, p.now) == FX_OK);
+    assert(p.paints == ++paints && g_inserted_obj && !n->display.error && g_fill_paint == 0);
+    g_fill_paint = g_dead_paint;
+    g_dead_paint = 0;
+    assert(zp_native_release(n) == FX_OK && !g_inserted_obj);
     const int32_t invalid[] = {-4, 3, 132};
     for (unsigned i = 0; i < sizeof invalid / sizeof *invalid; ++i) {
         bind_probe(&p);

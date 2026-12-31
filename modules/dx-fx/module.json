@@ -6,8 +6,9 @@
   "exports": [],
   "config": {"magic": "ZDX1", "apply": "dx_fx_apply", "values": [{"key": "fx_with_dx_lens", "max": 1}]},
   "menu": {
+    "section": "shooting",
     "key": "fx_with_dx_lens",
-    "title": {"en": "FX Area with DX Lens", "sc": "DX 镜头允许 FX 画幅", "tc": "DX 鏡頭允許 FX 畫幅", "ja": "DXレンズでFXを許可"},
+    "title": {"en": "FX area with DX lens", "sc": "DX 镜头使用 FX 画幅", "tc": "DX 鏡頭使用 FX 畫幅", "ja": "DXレンズでFXを許可"},
     "help": {
       "en": "Keep the image area you\nchose when a DX lens is on\nthe camera.\nOff: stock, the camera\nforces DX.\nOn: FX and the other areas\nstay open for photos and\nmovies.\nA DX lens does not cover FX,\nso the corners may be dark.\nThe viewfinder frame may\nstill show DX.",
       "sc": "接上 DX 镜头时，\n仍按你选的画幅拍摄。\n关闭：原厂行为，强制 DX。\n开启：照片的影像区域\n和视频的画面尺寸不再锁定，\nDX 镜头的成像圈\n盖不满 FX，四角可能发黑。\n取景边框可能仍按 DX 显示。",

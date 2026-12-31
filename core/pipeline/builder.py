@@ -1605,7 +1605,7 @@ SECTIONS {
     for src_p in ext_c_srcs:
         o = obj / f'v71nf_ext_{src_p.name}.o'
         ext_objs.append(o)
-        cc_pool.add([live_clang, *ext_flags, *(bird_ui if src_p.name == 'ext_menu_ui.c' else []), '-c', str(src_p), '-o', str(o)], o)
+        cc_pool.add([live_clang, *ext_flags, *(bird_ui if src_p.name in ('ext_menu_ui.c', 'root_page.c') else []), '-c', str(src_p), '-o', str(o)], o)
     ext_asm_srcs = [sq_src_dir / 'sq_hooks.S']
     if plan.get('usb_diag_enabled'):
         ext_asm_srcs.insert(0, ptp_src_dir / 'z8_nf_ptp_trampoline.S')
@@ -1971,7 +1971,9 @@ SECTIONS {
         *(('.bird_f2',) if bird_objs else ()),
         *(('.z8ui.face',) if use_z8ui_lvgl else ()),
     )
-    zone_code, zone_state = linker_sections(zone_modules, plan['zone_start'], stateless_prefixes, zone_constants)
+    # The first page and the controller have the most text, too much for the banks of the menu.
+    zone_texts = ('v71nf_ext_root_page.c', 'v71nf_ext_ext_menu_ui.c') if use_z8ui_lvgl else ()
+    zone_code, zone_state = linker_sections(zone_modules, plan['zone_start'], stateless_prefixes, zone_constants, zone_texts)
     zone_section = f"""
   .boot_zone {BOOT_ZONE[0]:#x} : {{
     *bootzone_*.o(.text*)

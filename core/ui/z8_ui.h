@@ -53,7 +53,7 @@ enum Z8UiKind {
     Z8UI_KIND_ACTION,  /* run .apply */
     Z8UI_KIND_TOGGLE,  /* 0 <-> 1 */
     Z8UI_KIND_CHOICE,  /* next of .options */
-    Z8UI_KIND_NUMBER,  /* .arg .. .count, then .arg again */
+    Z8UI_KIND_NUMBER,  /* .arg .. .count, then .arg again. .options: names of the lowest and the highest value */
     Z8UI_KIND_PICK     /* store .arg and leave: one row per choice, the current one has a star */
 };
 
@@ -71,7 +71,11 @@ typedef struct {
     uint16_t field;                                      /* offset in ExtSnapshot */
     uint8_t  size;                                       /* 1 or 4; 0 is no field */
     uint8_t  kind, arg, count;
+    uint8_t  section;                                    /* on the first page: 1..5, see Z8UI_SECTIONS */
+    uint8_t  lvgl_only;                                  /* the list of the stock menu leaves this row out */
 } Z8UiRow;
+
+#define Z8UI_SECTIONS 5u /* look, focus, shooting, video, system */
 
 #define Z8UI_FIELD(member) \
     .field = offsetof(ExtSnapshot, member), .size = sizeof(((ExtSnapshot *)0)->member)
@@ -132,5 +136,10 @@ uint32_t z8ui_checked(const Z8UiRow *row, const ExtSnapshot *s);
 uint32_t z8ui_state(const Z8UiRow *row, const ExtSnapshot *s);
 void     z8ui_format(const Z8UiRow *row, const ExtSnapshot *s, Z8UiLine *line);
 uint32_t z8ui_press(const Z8UiRow *row, ExtSnapshot *s);
+/* The values of a CHOICE or NUMBER row as a list. Returns how many there are, 0 for any other
+ * row, and which one is set (UINT32_MAX: none of them). */
+uint32_t z8ui_choices(const Z8UiRow *row, const ExtSnapshot *s, uint32_t *current);
+void     z8ui_put_choice(const Z8UiRow *row, uint32_t index, Z8UiLine *line);
+void     z8ui_select(const Z8UiRow *row, ExtSnapshot *s, uint32_t index);
 
 #endif /* Z8_UI_H */

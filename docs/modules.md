@@ -71,6 +71,8 @@ The settings are saved on the card in `FWEXT/<NAME>0.CFG` and `1.CFG`, named aft
 
 ### Menu
 
+`section` places the row in a section of the first menu page: `look`, `focus`, `shooting`, `video` or `system`. Without it the row is in `system`.
+
 Without `rows`, the module is one row in the main list, and OK changes the setting `key`. With `rows`, the row opens a page, and each entry of `rows` is a setting there.
 
 - `title` and `help` are one text for all languages, or one each for `en`, `sc`, `tc` and `ja`.

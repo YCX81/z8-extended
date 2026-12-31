@@ -1,159 +1,160 @@
 == view 0
 [en]
   status Pure EL1 (A:)
-   0 | Live Photo: On
-       ? Record a short video clip / alongside each photo (Live / Photo). Configure format, / mute, playback key, folder, / and diagnostics inside.
-   1 | Film Sim / HDF: Off
-       ? Configure Nikon Zf-style film / grain and Black/White Mist / HDF soft-highlight effects / for JPEG, NEF preview, and / Live Photo.
-   2 | 3D LUT Grading: Off
-       ? Apply custom 3D .cube LUT / color grading to Live View / preview, saved JPEG photos, / and Live Photo clips.
-   3 | C64 Slots: 64 (A:)
-       ? Expand Custom Picture / Controls (C1-C9) up to 32 or / 64 card-backed slots so you / can carry more NP3 recipes.
-   4 | Portrait Video: Off
-       ? Allow vertical-orientation / movie recording and metadata / tagging when holding the Z8 / in portrait orientation.
-   5 | Slow & Quick (S&Q): On
-       ? Record Slow & Quick (S&Q) / motion movies with selectable / speed multipliers and / customizable g1/g2 shortcuts.
-   6 | Face Priority & Reg: Registered VIP (1)
-       ? Register up to 8 VIP faces / for priority AF in both Photo / and Video (Core 2 Slot 35 + / BODYNP). Recognized VIPs get / a blue focus box.
-   7 | AF Strategy: Standard
-       ? Tune AI subject tracking, AF / style, occlusion coasting and / Core 2 HD Sub-NPU zoom (Photo / Auto & People / Video People).
-   8 | Diagnostics & Reset
-       ? Inspect firmware version, / config save counts, module / status, or reset all / extension settings back to / defaults.
+   0 | Film grain and glow: Off
+       ? Film grain and a soft glow / around highlights, in photos / and Live Photo clips.
+   1 | 3D LUT: Off
+       ? Applies a .cube color look. / Choose the file in the Photo / Shooting Menu.
+   2 | Picture Control slots: 64
+       ? More places for custom / Picture Controls: 32 or 64 / instead of 9. The extra ones / are kept on the card.
+   3 | AF strategy: Standard
+       ? How autofocus follows a / subject, and what it does / when something gets in the / way.
+   4 | Registered faces: 1 person
+       ? Focuses first on people you / register, up to 8. A blue / frame marks them.
+   5 | Live Photo: On
+       ? Records a short clip with / each photo.
+   6 | Portrait video: Off
+       ? Movies shot with the camera / held upright play upright.
+   7 | Slow and quick: On
+       ? Records slow-motion and / fast-motion movies.
+   8 | Diagnostics
+       ? Firmware version, saved / settings and counters.
    9 | Back
        ? Return to the previous menu / page.
 [zh-CN]
   status 纯净模式 (A卡)
-   0 | 实况照片: 开启
-       ? 拍照时同步记录一段实况短 / 视频（Live Photo）。 / 进入后可设置格式、静音、 / 回放按键、保存目录与日志。
-   1 | 胶片模拟 / HDF: 关闭
-       ? 设置 Zf 风格胶片颗粒与黑 / 柔/白柔高光柔化（HDF）。 / 支持直出 JPEG、NEF 预览 / 图、实况视频与实时取景预 / 览。
-   2 | 3D LUT 调色: 关闭
-       ? 为实时取景、直出 JPEG 照 / 片和实况视频应用自定义 / 3D LUT 调色。 / 可在照片拍摄菜单中选择卡 / 内 .cube 文件。
-   3 | C64 滤镜槽: 64 (A:)
-       ? 将自定义优化校准（C1-C9） / 从 9 个扩展到 32 或 64 / 个。 / 超出的配方自动存储在存储 / 卡上，方便随身携带更多 / NP3 预设。
-   4 | 竖屏录像: 关闭
-       ? 竖持相机拍摄视频时启用竖 / 屏录制与方向标记。 / 开启后竖拍素材导入剪辑软 / 件无需手动旋转。
-   5 | 慢与快动作 (S&Q): 开启
-       ? 开启视频慢动作与快动作 / （S&Q）录制。 / 开启后可在视频拍摄菜单及 / g1/g2 快捷键中随时切换慢 / 放或快放倍率。
-   6 | 人脸优先与注册: 已注册优先 (1)
-       ? 注册最多 8 位重要人物 / （VIP），拍照与视频模式 / 均可在人群中优先对焦并显 / 示蓝色识别框（Core2 副路 / + 人体续追）。 / 支持拍照/相册注册、自动 / 学习与灵敏度调整。
-   7 | 对焦策略: 标准
-       ? 调整扩展 AI 追焦策略、追 / 焦风格、防背景抢焦，以及 / 副路高清加速（照片自动与 / 人物 / 视频人物）。
-   8 | 诊断与恢复默认
-       ? 查看扩展固件版本、配置保 / 存记录、各模块运行状态， / 或一键将全部扩展设置恢复 / 为默认值。
+   0 | 胶片颗粒与柔光: 关闭
+       ? 为照片和实况视频添加胶片颗 / 粒，以及高光周围的柔光。
+   1 | 3D LUT: 关闭
+       ? 应用 .cube 调色文件。文件 / 在照片拍摄菜单中选择。
+   2 | 优化校准槽位: 64
+       ? 自定义优化校准可从 9 个增 / 加到 32 或 64 个。多出的保 / 存在存储卡上。
+   3 | 对焦策略: 标准
+       ? 设置对焦如何跟踪主体，以及 / 主体被遮挡时如何处理。
+   4 | 已注册人脸: 1 人
+       ? 优先对焦已注册的人物，最多 / 8 人，并以蓝色框标示。
+   5 | 实况照片: 开启
+       ? 拍照时同时记录一小段视频。
+   6 | 竖屏录像: 关闭
+       ? 竖持相机拍摄的视频，播放时 / 也是竖屏。
+   7 | 慢与快动作: 开启
+       ? 拍摄慢动作和快动作视频。
+   8 | 诊断信息
+       ? 固件版本、设置保存记录和 / 运行计数。
    9 | 返回
        ? 返回上一级菜单页面。
 [zh-TW]
   status 純淨模式 (A卡)
-   0 | 實況照片: 開啟
-       ? 拍照時同步記錄一段實況短 / 片（Live Photo）。 / 進入後可設定格式、靜音、 / 重播按鍵、儲存目錄與日誌。
-   1 | 膠片模擬 / HDF: 關閉
-       ? 設定 Zf 風格膠片顆粒與黑 / 柔/白柔高光柔化（HDF）。 / 支援直出 JPEG、NEF 預覽 / 圖、實況影片與即時取景預 / 覽。
-   2 | 3D LUT 調色: 關閉
-       ? 為即時取景、直出 JPEG 照 / 片和實況影片套用自訂 3D / LUT 調色。 / 可在照片拍攝選單中選擇卡 / 內 .cube 檔案。
-   3 | C64 濾鏡槽: 64 (A:)
-       ? 將自訂優化校準（C1-C9） / 從 9 個擴展到 32 或 64 / 個。 / 超出的配方自動儲存在記憶 / 卡上，方便攜帶更多 NP3 / 預設。
-   4 | 直拍錄影: 關閉
-       ? 直持相機拍攝影片時啟用直 / 向錄製與方向標記。 / 開啟後直拍素材匯入剪輯軟 / 體無需手動旋轉。
-   5 | 慢與快動作 (S&Q): 開啟
-       ? 開啟影片慢動作與快動作 / （S&Q）錄製。 / 開啟後可在影片拍攝選單及 / g1/g2 快捷鍵中隨時切換慢 / 放或快放倍率。
-   6 | 人臉優先與註冊: 已註冊優先 (1)
-       ? 註冊最多 8 位重要人物 / （VIP），拍照與影片模式 / 均可在人群中優先對焦並顯 / 示藍色識別框（Core2 副路 / + 人體續追）。 / 支援拍照/相簿註冊、自動 / 學習與靈敏度調整。
-   7 | 對焦策略: 標準
-       ? 調整擴展 AI 追焦策略、追 / 焦風格、防背景搶焦，以及 / 副路高清加速（相片自動與 / 人物 / 影片人物）。
-   8 | 系統與恢復預設
-       ? 檢視擴展韌體版本、設定儲 / 存記錄、各模組運作狀態， / 或一鍵將全部擴展設定恢復 / 為預設值。
+   0 | 膠片顆粒與柔光: 關閉
+       ? 為照片和實況影片加入膠片顆 / 粒，以及高光周圍的柔光。
+   1 | 3D LUT: 關閉
+       ? 套用 .cube 調色檔案。檔案 / 在照片拍攝選單中選擇。
+   2 | 優化校準槽位: 64
+       ? 自訂優化校準可從 9 個增加 / 到 32 或 64 個。多出的儲存 / 在記憶卡上。
+   3 | 對焦策略: 標準
+       ? 設定對焦如何追蹤主體，以及 / 主體被遮擋時如何處理。
+   4 | 已註冊人臉: 1 人
+       ? 優先對焦已註冊的人物，最多 / 8 人，並以藍色框標示。
+   5 | 實況照片: 開啟
+       ? 拍照時同時記錄一小段影片。
+   6 | 直拍錄影: 關閉
+       ? 直持相機拍攝的影片，播放時 / 也是直向。
+   7 | 慢與快動作: 開啟
+       ? 拍攝慢動作和快動作影片。
+   8 | 診斷資訊
+       ? 韌體版本、設定儲存記錄和 / 運作計數。
    9 | 返回
        ? 返回上一層選單頁面。
 [ja]
   status EL1 (A)
-   0 | ライブフォト: ON
-       ? 静止画と同時に短い動画（ラ / イブフォト）を記録します。 / 形式、静音、再生ボタン、保 / 存先、ログを確認できます。
-   1 | フィルム / HDF: OFF
-       ? Zf 風グレインとブラック/ホ / ワイトミスト（HDF）を設定 / します。 / JPEG、NEF プレビュー、ライ / ブ動画、ライブビューに対応。
-   2 | 3D LUT 調整: OFF
-       ? カスタム 3D LUT（.cube）を / ライブビュー、JPEG、ライブ / 動画に適用します。 / LUT ファイルは静止画撮影メ / ニューで選びます。
-   3 | C64 枠: 64 (A:)
-       ? カスタムピクチャーコントロ / ール（C1-C9）を 32 または / 64 個へ拡張します。 / 拡張スロットはカードに保存 / されます。
-   4 | 縦動画モード: OFF
-       ? 縦位置での動画撮影と縦向き / メタデータ記録を有効にしま / す。 / 編集ソフトで回転せずに扱え / ます。
-   5 | スロー&クイック (S&Q): ON
-       ? スロー＆クイック（S&Q）動 / 画を有効にします。 / 動画撮影メニューや g1/g2 / ボタンから倍率を切り替えら / れます。
-   6 | 顔優先・登録: 登録優先 (1)
-       ? 最大 8 名の VIP 顔を登録し、 / 静止画・動画の両方で優先 / AF と青枠追尾を行います。 / 撮影/画像登録、自動学習、 / 感度調整に対応。
-   7 | AF 方式: 標準
-       ? 拡張 AI 追尾、AF スタイル、 / 背景抜け防止、Core2 高画質 / 補助（静止画の自動・人物/ / 動画人物）を設定します。
-   8 | 情報と初期化
-       ? 拡張バージョン、設定保存回 / 数、各モジュールの状態確認、 / および拡張設定の初期化を行 / います。
+   0 | グレインとグロー: OFF
+       ? 写真とライブ動画に、フィル / ムのような粒子と光のにじみ / を加えます。
+   1 | 3D LUT: OFF
+       ? .cube の色調を適用します。 / ファイルは静止画撮影メニ / ューで選びます。
+   2 | ピクチャーコントロール枠: 64
+       ? カスタムピクチャーコント / ロールを 9 個から 32 また / は 64 個に増やします。増え / た分はカードに保存します。
+   3 | AF 方式: 標準
+       ? 被写体の追い方と、手前に物 / が入ったときの動作を設定し / ます。
+   4 | 登録した顔: 1 人
+       ? 登録した人（8 人まで）に優 / 先してピントを合わせ、青い / 枠で示します。
+   5 | ライブフォト: ON
+       ? 写真と一緒に短い動画を記録 / します。
+   6 | 縦動画モード: OFF
+       ? 縦位置で撮った動画を、縦向 / きの動画として記録します。
+   7 | スロー&クイック: ON
+       ? スローモーションとクイック / モーションの動画を撮影しま / す。
+   8 | 診断情報
+       ? バージョン、設定の保存回数、 / 動作回数を表示します。
    9 | 戻る
        ? 前のメニュー画面に戻ります。
   OK 0
-    -> view 1 row 0 target 0x68c
+    -> view 2 row 0 target 0x68c
     first row < Back | now < Back
   OKx2 0
     -> view 0 row 0 target 0x68c
-    first row Live Photo: On | now Live Photo: On
+    first row Film grain and glow: Off | now Film grain and glow: Off
   OK 1
-    -> view 2 row 0 target 0x68c
-    first row < Back | now Film Grain: Off
-  OKx2 1
-    film style=1 strength=3 size=2 blur=0 hdf=0/0 scope=0 raw=0 live=0 preview=0 xm6=0
-    -> view 2 row 1 target 0x68c
-    first row < Back | now Film Grain: Off
-  OK 2
     -> view 3 row 0 target 0x68c
-    first row < Back | now Viewfinder Preview: Off
-  OKx2 2
-    lut master=0 preview=1 still=0 live=0
-    -> view 3 row 2 target 0x68c
-    first row < Back | now Viewfinder Preview: Off
-  OK 3
+    first row < Back | now Use 3D LUT: Off
+  OKx2 1
+    lut master=1 preview=0 still=0 live=0
+    -> view 3 row 1 target 0x68c
+    first row < Back | now Use 3D LUT: Off
+  OK 2
     -> view 4 row 0 target 0x68c
-    first row < Back | now Delete C10-64 (23) >
+    first row < Back | now Hide built-in Creative looks: Off
+  OKx2 2
+    c64 hide c20=1
+    -> view 4 row 2 target 0x68c
+    first row < Back | now Hide built-in Creative looks: Off
+  OK 3
+    -> view 10 row 0 target 0x68c
+    first row < Back | now AF strategy: On
   OKx2 3
-    -> view 13 row 0 target 0x68c
-    first row < Back | now [P] C-12  Portra
+    af master=0 preset=0 pol=0 b1=0 wave2=1
+    -> view 10 row 3 target 0x68c
+    first row < Back | now AF strategy: On
   OK 4
+    -> view 7 row 0 target 0x68c
+    first row < Back | now Blue frame on a match: On
+  OKx2 4
+    face mode=3 box=0 sens=0 policy=0 key=0
+    -> view 7 row 4 target 0x68c
+    first row < Back | now Blue frame on a match: On
+  OK 5
+    -> view 1 row 0 target 0x68c
+    first row < Back | now Folder: 100LIVE_, main card
+  OKx2 5
+    live storage=2
+    -> view 1 row 5 target 0x68c
+    first row < Back | now Folder: 100LIVE_, main card
+  OK 6
     portrait=1
     -> view 0 row 0 target 0x68c
-    first row Live Photo: On | now Portrait Video: Off
-  OKx2 4
-    portrait=1
-    portrait=1
-    -> view 0 row 4 target 0x68c
-    first row Live Photo: On | now Portrait Video: Off
-  OK 5
-    -> view 6 row 0 target 0x68c
-    first row < Back | now i-Menu (g1): None
-  OKx2 5
-    -> view 6 row 5 target 0x68c
-    first row < Back | now i-Menu (g1): None
-  OK 6
-    -> view 7 row 0 target 0x68c
-    first row < Back | now Multi-VIP Priority: List Order (#1..#8)
+    first row Film grain and glow: Off | now Portrait video: Off
   OKx2 6
-    face mode=3 box=1 sens=0 policy=1 key=0
-    -> view 7 row 6 target 0x68c
-    first row < Back | now Multi-VIP Priority: List Order (#1..#8)
+    portrait=1
+    portrait=1
+    -> view 0 row 6 target 0x68c
+    first row Film grain and glow: Off | now Portrait video: Off
   OK 7
-    -> view 10 row 0 target 0x68c
-    first row < Back | now Occlusion Coast: Off
+    -> view 6 row 0 target 0x68c
+    first row < Back | now Slow and quick: On
   OKx2 7
-    af master=1 preset=0 pol=0x2 b1=0x8 wave2=1
-    -> view 10 row 7 target 0x68c
-    first row < Back | now Occlusion Coast: Off
+    -> view 6 row 7 target 0x68c
+    first row < Back | now Slow and quick: On
   OK 8
     -> view 5 row 0 target 0x68c
-    first row < Back | now Diagnostics & Reset
+    first row < Back | now Diagnostics
   OKx2 8
     -> view 5 row 8 target 0x68c
-    first row < Back | now Diagnostics & Reset
+    first row < Back | now Diagnostics
   OK 9
     -> view 0 row 9 target 0x297
-    first row Live Photo: On | now Back
+    first row Film grain and glow: Off | now Back
   OKx2 9
     -> view 0 row 9 target 0x297
-    first row Live Photo: On | now Back
+    first row Film grain and glow: Off | now Back
   LEFT
     stock back
     -> view 0 target 0x297
@@ -162,20 +163,20 @@
   status Pure EL1 (A:)
    0 | < Back
        ? Return to the previous menu / page.
-   1 | Live Capture: On
+   1 | Record Live Photos: On
        ? Record a short video clip / alongside each photo (Live / Photo). Configure format, / mute, playback key, folder, / and diagnostics inside.
-   2 | Live Format: Apple Live Photo
-       ? Choose Live Photo export / format: Apple Live Photo / (JPG+MOV), Android Motion / Photo (single JPG), or Dual / output (both).
-   3 | Shutter Mute: On
-       ? Silence the simulated shutter / sound while recording Live / Photo clips so the clip audio / stays clean.
-   4 | Playback Key: REC
-       ? Allow pressing the REC button / during photo playback to play / the attached Live Photo video / clip.
-   5 | Live Folder: Primary 100LIVE_
-       ? Choose whether Live Photo / clips are stored in the main / card DCIM folder or the / legacy LIVE folder.
-   6 | Export Live Log
-       ? Flush the in-memory Live / Photo diagnostic ring buffer / to a log file on the card for / troubleshooting.
-   7 | Stats: RDY TX 12 ENC 12 PB 90
-       ? Read-only counters showing / completed Live Photo / recordings, playback / launches, and any dropped / clips.
+   2 | Format: Apple Live Photo
+       ? Apple: photo and MOV. / Android: one JPG. Dual: both.
+   3 | Mute shutter sound: On
+       ? Keeps the shutter sound out / of the clip.
+   4 | Playback button: REC
+       ? In playback, press REC to / play the clip of a photo.
+   5 | Folder: 100LIVE_, main card
+       ? The folder on the card that / keeps the clips.
+   6 | Save log to card
+       ? Saves a log file to the card, / for finding problems.
+   7 | Counters: RDY TX 12 ENC 12 PB 90
+       ? Clips recorded, clips played, / and clips lost.
 [zh-CN]
   status 纯净模式 (A卡)
    0 | < 返回上一级
@@ -183,17 +184,17 @@
    1 | 实况开关: 开启
        ? 拍照时同步记录一段实况短 / 视频（Live Photo）。 / 进入后可设置格式、静音、 / 回放按键、保存目录与日志。
    2 | 实况格式: Apple Live Photo
-       ? 选择实况照片导出格式： / Apple（JPG+MOV）、 / Android 动态照片（单 JPG / 内嵌视频）或双格式同时 / 输出。
+       ? 苹果：照片加 MOV。安卓：单 / 个 JPG。双输出：两者都存。
    3 | 快门静音: 开启
-       ? 实况拍照时自动关闭电子快 / 门提示音，避免快门声录进 / 实况视频里。
+       ? 避免快门声录入实况视频。
    4 | 回放按键: REC
-       ? 开启后，在回放照片界面按 / 机顶红色 REC 键即可直接 / 播放关联的实况短视频。
+       ? 回放照片时，按 REC 键播放 / 对应的实况视频。
    5 | 实况存储位置: 主卡 100LIVE_
-       ? 选择实况视频的保存位置： / 主卡照片目录（推荐，方便 / 随照片一起管理）或旧版 / LIVE 目录。
+       ? 实况视频在存储卡上的保存目 / 录。
    6 | 导出实况诊断日志
-       ? 将内存中的实况拍摄诊断日 / 志立刻写入存储卡，用于排 / 查录音、保存或回放异常。
+       ? 将日志文件保存到存储卡，便 / 于排查问题。
    7 | 统计: RDY TX 12 ENC 12 PB 90
-       ? 只读状态项：显示本次开机 / 以来实况视频的录制成功次 / 数、回放次数及异常统计。
+       ? 已录制、已播放和丢失的实况 / 视频数量。
 [zh-TW]
   status 純淨模式 (A卡)
    0 | < 返回上一層
@@ -201,17 +202,17 @@
    1 | 實況開關: 開啟
        ? 拍照時同步記錄一段實況短 / 片（Live Photo）。 / 進入後可設定格式、靜音、 / 重播按鍵、儲存目錄與日誌。
    2 | 實況格式: Apple Live Photo
-       ? 選擇實況照片匯出格式： / Apple（JPG+MOV）、 / Android 動態照片（單 JPG / 內嵌影片）或雙格式同時 / 輸出。
+       ? 蘋果：照片加 MOV。安卓：單 / 一 JPG。雙輸出：兩者都存。
    3 | 快門靜音: 開啟
-       ? 實況拍照時自動關閉電子快 / 門提示音，避免快門聲錄進 / 實況影片裡。
+       ? 避免快門聲錄入實況影片。
    4 | 重播按鍵: REC
-       ? 開啟後，在重播照片介面按 / 機頂紅色 REC 鍵即可直接 / 播放關聯的實況短片。
+       ? 重播照片時，按 REC 鍵播放 / 對應的實況影片。
    5 | 實況儲存位置: 主卡 100LIVE_
-       ? 選擇實況影片的儲存位置： / 主卡照片目錄（建議，方便 / 隨照片一起管理）或舊版 / LIVE 目錄。
+       ? 實況影片在記憶卡上的儲存目 / 錄。
    6 | 匯出實況記錄檔
-       ? 將記憶體中的實況拍攝診斷 / 日誌立刻寫入記憶卡，用於 / 排查錄音、儲存或重播異常。
+       ? 將日誌檔案儲存到記憶卡，便 / 於排查問題。
    7 | 統計: RDY TX 12 ENC 12 PB 90
-       ? 唯讀狀態項：顯示本次開機 / 以來實況影片的錄製成功次 / 數、重播次數及異常統計。
+       ? 已錄製、已播放和遺失的實況 / 影片數量。
 [ja]
   status EL1 (A)
    0 | < 戻る
@@ -219,81 +220,81 @@
    1 | ライブ撮影: ON
        ? 静止画と同時に短い動画（ラ / イブフォト）を記録します。 / 形式、静音、再生ボタン、保 / 存先、ログを確認できます。
    2 | 写真形式: Apple Live Photo
-       ? ライブ写真の保存形式を選び / ます：Apple（JPG+MOV）、 / Android モーションフォト / （単一 JPG）、または両形式 / で保存。
+       ? Apple: 写真と MOV。 / Android: JPG 一つ。両方も / 選べます。
    3 | シャッター静音: ON
-       ? ライブフォト撮影時のシャッ / ター音を消し、動画への混入 / を防ぎます。
+       ? シャッター音がライブ動画に / 入らないようにします。
    4 | 再生ボタン: REC
-       ? 写真再生中に REC ボタンを / 押すと、関連するライブ動画 / を再生します。
+       ? 再生中に REC ボタンでライ / ブ動画を再生します。
    5 | 保存先フォルダ: 主カード 100LIVE_
-       ? ライブ動画の保存先をメイン / フォルダー（推奨）または旧 / LIVE フォルダーから選びま / す。
+       ? ライブ動画を保存するカード / のフォルダーです。
    6 | ログを出力
-       ? メモリ内のライブフォト診断 / ログをカードへ書き出します。 / 不具合調査用です。
+       ? 不具合調査用のログをカード / に保存します。
    7 | 回数: RDY TX 12 ENC 12 PB 90
-       ? ライブ動画の記録回数、再生 / 回数、エラー件数を表示しま / す（表示専用）。
+       ? 記録、再生、失敗したライブ / 動画の数です。
   OK 0
     -> view 0 row 0 target 0x68c
-    first row Live Photo: On | now Live Photo: On
+    first row Film grain and glow: Off | now Film grain and glow: Off
   OKx2 0
-    -> view 1 row 0 target 0x68c
+    -> view 2 row 0 target 0x68c
     first row < Back | now < Back
   OK 1
     live req=0 mute=1 key=9
     -> view 1 row 0 target 0x68c
-    first row < Back | now Live Capture: On
+    first row < Back | now Record Live Photos: On
   OKx2 1
     live req=0 mute=1 key=9
     live req=0 mute=1 key=9
     -> view 1 row 1 target 0x68c
-    first row < Back | now Live Capture: On
+    first row < Back | now Record Live Photos: On
   OK 2
     -> view 14 row 0 target 0x68c
     first row < Back | now   Android Motion Photo
   OKx2 2
     live format=1
     -> view 1 row 0 target 0x68c
-    first row < Back | now Live Format: Apple Live Photo
+    first row < Back | now Format: Apple Live Photo
   OK 3
     live req=1 mute=0 key=9
     -> view 1 row 0 target 0x68c
-    first row < Back | now Shutter Mute: On
+    first row < Back | now Mute shutter sound: On
   OKx2 3
     live req=1 mute=0 key=9
     live req=1 mute=0 key=9
     -> view 1 row 3 target 0x68c
-    first row < Back | now Shutter Mute: On
+    first row < Back | now Mute shutter sound: On
   OK 4
     live req=1 mute=1 key=0
     -> view 1 row 0 target 0x68c
-    first row < Back | now Playback Key: REC
+    first row < Back | now Playback button: REC
   OKx2 4
     live req=1 mute=1 key=0
     live req=1 mute=1 key=0
     -> view 1 row 4 target 0x68c
-    first row < Back | now Playback Key: REC
+    first row < Back | now Playback button: REC
   OK 5
     live storage=2
     -> view 1 row 0 target 0x68c
-    first row < Back | now Live Folder: Primary 100LIVE_
+    first row < Back | now Folder: 100LIVE_, main card
   OKx2 5
     live storage=2
     live storage=2
     -> view 1 row 5 target 0x68c
-    first row < Back | now Live Folder: Primary 100LIVE_
+    first row < Back | now Folder: 100LIVE_, main card
   OK 6
     request 0x400
     -> view 1 row 0 target 0x68c
-    first row < Back | now Export Live Log
+    first row < Back | now Save log to card
   OKx2 6
     request 0x400
     request 0x400
     -> view 1 row 6 target 0x68c
-    first row < Back | now Export Live Log
+    first row < Back | now Save log to card
   OK 7
     -> view 1 row 0 target 0x68c
-    first row < Back | now Stats: RDY TX 12 ENC 12 PB 90
+    first row < Back | now Counters: RDY TX 12 ENC 12 PB 90
   OKx2 7
     -> view 1 row 7 target 0x68c
-    first row < Back | now Stats: RDY TX 12 ENC 12 PB 90
+    first row < Back | now Counters: RDY TX 12 ENC 12 PB 90
   LEFT
     -> view 0 target 0x68c
 == view 2
@@ -301,30 +302,30 @@
   status Pure EL1 (A:)
    0 | < Back
        ? Return to the previous menu / page.
-   1 | Film Grain: Off
+   1 | Film grain: Off
        ? Toggle Nikon Zf-style organic / film grain on JPEG/HEIF / photos. Adjust intensity, / size, and edge sharpness / below.
-   2 | Grain Strength: 0
+   2 | Strength: 0
        ? Set film grain visibility / from 0 (Off) to 6 / (Strongest). Values 2-3 give / a natural 35mm film look.
-   3 | Grain Size: Medium
+   3 | Size: Medium
        ? Choose grain particle size / from fine (1) to coarse (3) / to match high-ISO film / stocks.
-   4 | Grain Sharpness: Zf Exact
+   4 | Sharpness: Zf exact
        ? Switch between classic / soft-edged Zf grain and / crisper, higher-acutance / grain texture.
-   5 | Optical HDF: Off
-       ? Apply Highlight Diffusion / Filter (HDF) bloom to bright / light sources. Start with Low / for portraits or night / scenes.
-   6 | HDF Style: Standard
-       ? Black Mist preserves shadow / contrast and adds subtle / halation; White Mist lifts / shadows for a dreamy look.
-   7 | Apply Mode: Global
-       ? Apply one global Film/HDF / setting across all Picture / Controls, or store separate / settings per NP3 slot.
-   8 | RAW (NEF) Preview: Off
-       ? Apply Film/HDF effects to the / embedded NEF preview image / only. Raw sensor data remains / 100% untouched.
-   9 | Live Link: Off
-       ? Also apply active Film Grain / and HDF settings to Live / Photo video clips so stills / and clips match.
-  10 | Live View Preview: Off
-       ? Show a real-time WYSIWYG / preview of grain and HDF / effects in Live View and EVF / before pressing the shutter.
-  11 | XM6 Engine: Auto
-       ? Auto uses the CEVA-XM6 DSP / accelerator for fast / processing and falls back to / ARM safely; ARM Only disables / DSP.
-  12 | XM6 Self-Test: Run
-       ? Run a built-in bit-exact / self-test on the CEVA-XM6 DSP / kernels and show the pass / mask.
+   5 | Glow (HDF): Off
+       ? A soft glow around bright / lights. Weak suits portraits / and night scenes.
+   6 - Glow style: Standard
+       ? Black mist keeps shadows / dark. White mist lifts them / for a dreamy look.
+   7 | Applies to: All photos
+       ? One setting for all photos, / or a separate one for each / Picture Control.
+   8 | RAW preview: Off
+       ? Changes the preview inside / RAW files. The RAW data / itself stays as shot.
+   9 | Live Photo video: Off
+       ? Gives Live Photo clips the / same grain and glow as the / photo.
+  10 | Live view preview: Off
+       ? Shows grain and glow on the / screen before you shoot.
+  11 | Processor: Auto
+       ? Auto is faster. Choose ARM / only if photos come out / wrong.
+  12 | Processor test: Run
+       ? Checks the fast processor and / shows the result.
 [zh-CN]
   status 纯净模式 (A卡)
    0 | < 返回上一级
@@ -337,22 +338,22 @@
        ? 调整颗粒粗细程度（1 细腻， / 3 粗大）。 / 数值越大颗粒感越重，适合 / 复古高感风格。
    4 | 颗粒锐度: Zf 原版
        ? 选择颗粒边缘质感：原版柔 / 和过渡，或更清晰锐利的颗 / 粒轮廓。
-   5 | 光学柔焦 HDF: 关闭
-       ? 为画面高光与点光源添加柔 / 焦光晕（HDF）。 / 建议人像或夜景先从弱档开 / 始，避免高光过度溢出。
-   6 | 光学柔焦风格: 标准
-       ? 切换柔光滤镜风格： / 黑柔保留暗部反差、仅柔和 / 强高光； / 白柔整体降低对比度，画面 / 更梦幻柔和。
-   7 | 应用模式: 全局
-       ? 设置生效范围： / 全局共用同一套颗粒/柔光 / 参数，或为每个自定义优化 / 校准（NP3）单独保存参数。
+   5 | 柔光 (HDF): 关闭
+       ? 让明亮光源周围柔和发光。人 / 像和夜景建议用「弱」。
+   6 - 柔光风格: 标准
+       ? 黑柔保持暗部深沉，白柔提亮 / 暗部，画面更梦幻。
+   7 | 应用范围: 全部
+       ? 所有照片共用一组设置，或每 / 个优化校准单独设置。
    8 | RAW 预览应用: 关闭
-       ? 决定是否把颗粒/柔光写入 / RAW（NEF）内嵌预览图。 / 注意：RAW 原始传感数据始 / 终 100% 保持无损。
+       ? 只改变 RAW 文件内的预览 / 图，RAW 数据保持不变。
    9 | 实况视频联动: 关闭
-       ? 开启后同步将胶片颗粒与柔 / 光效果应用到实况短视频， / 使动态画面与静态照片观感 / 一致。
+       ? 让实况视频与照片有相同的颗 / 粒和柔光。
   10 | 取景实时预览: 关闭
-       ? 开启后在屏幕和取景器中实 / 时预览颗粒与柔光效果（所 / 见即所得），方便拍摄前判 / 断强度。
-  11 | XM6 加速: 自动
-       ? 选择图像处理引擎： / 自动模式优先调用 XM6 协 / 处理器加速（异常自动回退 / ARM）； / 仅 ARM 模式关闭协处理器， / 便于对比排查。
-  12 | XM6 硬件自检: 点击运行
-       ? 运行内置 XM6 协处理器自 / 检，逐比特比对 DSP 与 / ARM 结果并显示通过项数 / （4/4 为完全正常）。
+       ? 拍摄前在画面上显示颗粒和柔 / 光效果。
+  11 | 处理器: 自动
+       ? 「自动」速度更快。照片效果 / 异常时选「仅 ARM」。
+  12 | 处理器自检: 点击运行
+       ? 检查高速处理器并显示结果。
 [zh-TW]
   status 純淨模式 (A卡)
    0 | < 返回上一層
@@ -365,22 +366,22 @@
        ? 調整顆粒粗細程度（1 細膩， / 3 粗大）。 / 數值越大顆粒感越重，適合 / 復古高感風格。
    4 | 顆粒銳度: Zf 原版
        ? 選擇顆粒邊緣質感：原版柔 / 和過渡，或更清晰銳利的顆 / 粒輪廓。
-   5 | 光學柔焦 HDF: 關閉
-       ? 為畫面高光與點光源加入柔 / 焦光暈（HDF）。 / 建議人像或夜景先從弱檔開 / 始，避免高光過度溢出。
-   6 | 光學柔焦風格: 標準
-       ? 切換柔光濾鏡風格： / 黑柔保留暗部反差、僅柔和 / 強高光； / 白柔整體降低對比度，畫面 / 更夢幻柔和。
-   7 | 套用模式: 全局
-       ? 設定生效範圍： / 全域共用同一套顆粒/柔光 / 參數，或為每個自訂優化校 / 準（NP3）單獨儲存參數。
+   5 | 柔光 (HDF): 關閉
+       ? 讓明亮光源周圍柔和發光。人 / 像和夜景建議用「弱」。
+   6 - 柔光風格: 標準
+       ? 黑柔保持暗部深沉，白柔提亮 / 暗部，畫面更夢幻。
+   7 | 套用範圍: 全部
+       ? 所有照片共用一組設定，或每 / 個優化校準單獨設定。
    8 | RAW 預覽套用: 關閉
-       ? 決定是否把顆粒/柔光寫入 / RAW（NEF）內嵌預覽圖。 / 注意：RAW 原始感測資料始 / 終 100% 保持無損。
+       ? 只改變 RAW 檔案內的預覽 / 圖，RAW 資料保持不變。
    9 | 實況影片聯動: 關閉
-       ? 開啟後同步將膠片顆粒與柔 / 光效果套用到實況短片，使 / 動態畫面與靜態照片觀感一 / 致。
+       ? 讓實況影片與照片有相同的顆 / 粒和柔光。
   10 | 取景即時預覽: 關閉
-       ? 開啟後在螢幕和觀景器中即 / 時預覽顆粒與柔光效果（所 / 見即所得），方便拍攝前判 / 斷強度。
-  11 | XM6 加速: 自動
-       ? 選擇影像處理引擎： / 自動模式優先呼叫 XM6 協 / 處理器加速（異常自動回退 / ARM）； / 僅 ARM 模式關閉協處理器， / 便於對比排查。
-  12 | XM6 硬體自檢: 按 OK 執行
-       ? 執行內建 XM6 協處理器自 / 檢，逐位元比對 DSP 與 / ARM 結果並顯示通過項數 / （4/4 為完全正常）。
+       ? 拍攝前在畫面上顯示顆粒和柔 / 光效果。
+  11 | 處理器: 自動
+       ? 「自動」速度更快。照片效果 / 異常時選「僅 ARM」。
+  12 | 處理器自檢: 按 OK 執行
+       ? 檢查高速處理器並顯示結果。
 [ja]
   status EL1 (A)
    0 | < 戻る
@@ -393,136 +394,133 @@
        ? グレイン粒子の大きさを 1 / （細）〜 3（粗）から選びま / す。
    4 | グレインシャープ: Zf 標準
        ? グレインの輪郭を標準（ソフ / ト）またはシャープから選び / ます。
-   5 | HDF 効果: OFF
-       ? ハイライト拡散（HDF）で強 / い光源を柔らかくにじませま / す。 / 人物や夜景は弱から試すのが / おすすめです。
-   6 | HDF スタイル: 標準
-       ? 黒ミストは暗部のコントラス / トを保ち光源を柔らかくしま / す。 / 白ミストは全体を淡くソフト / に仕上げます。
-   7 | 適用モード: 全体
-       ? 全ピクチャーコントロール共 / 通で適用するか、NP3 ごとに / 個別保存するかを選びます。
+   5 | グロー (HDF): OFF
+       ? 明るい光のまわりを柔らかく / にじませます。人物や夜景は / 「弱」がおすすめです。
+   6 - グローの種類: 標準
+       ? ブラックミストは暗部を保 / ち、ホワイトミストは暗部を / 明るくします。
+   7 | 適用範囲: 全体
+       ? 全体で一つの設定か、ピクチ / ャーコントロールごとの設定 / かを選びます。
    8 | RAW プレビュー: OFF
-       ? NEF 内のプレビュー画像にの / み効果を反映します。 / RAW 生データ自体は一切変更 / されません。
+       ? RAW 内のプレビュー画像だけ / に適用します。RAW データは / 変わりません。
    9 | ライブ連動: OFF
-       ? ライブ動画にも同じグレイン / /HDF を適用し、静止画と見 / た目を揃えます。
+       ? ライブ動画にも写真と同じ粒 / 子とにじみを加えます。
   10 | ライブプレビュー: OFF
-       ? 撮影前のライブビュー/EVF / にグレインや HDF の効果を / リアルタイム表示します。
-  11 | XM6 エンジン: オート
-       ? 自動は XM6 DSP で高速処理 / し異常時は ARM へ自動切替 / します。 / ARM のみは DSP を使わずに / 処理します。
-  12 | XM6 テスト: 実行
-       ? XM6 DSP の内蔵セルフテスト / を実行し、ARM とのビット一 / 致結果を表示します。
+       ? 撮影前に粒子とにじみの効果 / を画面に表示します。
+  11 | プロセッサー: オート
+       ? 自動の方が高速です。写真の / 仕上がりがおかしいときは / ARM のみを選びます。
+  12 | プロセッサーのテスト: 実行
+       ? 高速プロセッサーを検査し、 / 結果を表示します。
   OK 0
     -> view 0 row 0 target 0x68c
-    first row Live Photo: On | now Live Photo: On
+    first row Film grain and glow: Off | now Film grain and glow: Off
   OKx2 0
-    -> view 1 row 0 target 0x68c
+    -> view 2 row 0 target 0x68c
     first row < Back | now < Back
   OK 1
     film style=1 strength=3 size=2 blur=0 hdf=0/0 scope=0 raw=0 live=0 preview=0 xm6=0
     -> view 2 row 0 target 0x68c
-    first row < Back | now Film Grain: Off
+    first row < Back | now Film grain: Off
   OKx2 1
     film style=1 strength=3 size=2 blur=0 hdf=0/0 scope=0 raw=0 live=0 preview=0 xm6=0
     film style=1 strength=3 size=2 blur=0 hdf=0/0 scope=0 raw=0 live=0 preview=0 xm6=0
     -> view 2 row 1 target 0x68c
-    first row < Back | now Film Grain: Off
+    first row < Back | now Film grain: Off
   OK 2
     film style=1 strength=1 size=2 blur=0 hdf=0/0 scope=0 raw=0 live=0 preview=0 xm6=0
     -> view 2 row 0 target 0x68c
-    first row < Back | now Grain Strength: 0
+    first row < Back | now Strength: 0
   OKx2 2
     film style=1 strength=1 size=2 blur=0 hdf=0/0 scope=0 raw=0 live=0 preview=0 xm6=0
     film style=1 strength=1 size=2 blur=0 hdf=0/0 scope=0 raw=0 live=0 preview=0 xm6=0
     -> view 2 row 2 target 0x68c
-    first row < Back | now Grain Strength: 0
+    first row < Back | now Strength: 0
   OK 3
     film style=0 strength=0 size=3 blur=0 hdf=0/0 scope=0 raw=0 live=0 preview=0 xm6=0
     -> view 2 row 0 target 0x68c
-    first row < Back | now Grain Size: Medium
+    first row < Back | now Size: Medium
   OKx2 3
     film style=0 strength=0 size=3 blur=0 hdf=0/0 scope=0 raw=0 live=0 preview=0 xm6=0
     film style=0 strength=0 size=3 blur=0 hdf=0/0 scope=0 raw=0 live=0 preview=0 xm6=0
     -> view 2 row 3 target 0x68c
-    first row < Back | now Grain Size: Medium
+    first row < Back | now Size: Medium
   OK 4
     film style=0 strength=0 size=2 blur=1 hdf=0/0 scope=0 raw=0 live=0 preview=0 xm6=0
     -> view 2 row 0 target 0x68c
-    first row < Back | now Grain Sharpness: Zf Exact
+    first row < Back | now Sharpness: Zf exact
   OKx2 4
     film style=0 strength=0 size=2 blur=1 hdf=0/0 scope=0 raw=0 live=0 preview=0 xm6=0
     film style=0 strength=0 size=2 blur=1 hdf=0/0 scope=0 raw=0 live=0 preview=0 xm6=0
     -> view 2 row 4 target 0x68c
-    first row < Back | now Grain Sharpness: Zf Exact
+    first row < Back | now Sharpness: Zf exact
   OK 5
     film style=0 strength=0 size=2 blur=0 hdf=1/0 scope=0 raw=0 live=0 preview=0 xm6=0
     -> view 2 row 0 target 0x68c
-    first row < Back | now Optical HDF: Off
+    first row < Back | now Glow (HDF): Off
   OKx2 5
     film style=0 strength=0 size=2 blur=0 hdf=1/0 scope=0 raw=0 live=0 preview=0 xm6=0
     film style=0 strength=0 size=2 blur=0 hdf=1/0 scope=0 raw=0 live=0 preview=0 xm6=0
     -> view 2 row 5 target 0x68c
-    first row < Back | now Optical HDF: Off
+    first row < Back | now Glow (HDF): Off
   OK 6
-    film style=0 strength=0 size=2 blur=0 hdf=0/1 scope=0 raw=0 live=0 preview=0 xm6=0
     -> view 2 row 0 target 0x68c
-    first row < Back | now HDF Style: Standard
+    first row < Back | now Glow style: Standard
   OKx2 6
-    film style=0 strength=0 size=2 blur=0 hdf=0/1 scope=0 raw=0 live=0 preview=0 xm6=0
-    film style=0 strength=0 size=2 blur=0 hdf=0/1 scope=0 raw=0 live=0 preview=0 xm6=0
     -> view 2 row 6 target 0x68c
-    first row < Back | now HDF Style: Standard
+    first row < Back | now Glow style: Standard
   OK 7
     film style=0 strength=0 size=2 blur=0 hdf=0/0 scope=1 raw=0 live=0 preview=0 xm6=0
     -> view 2 row 0 target 0x68c
-    first row < Back | now Apply Mode: Global
+    first row < Back | now Applies to: All photos
   OKx2 7
     film style=0 strength=0 size=2 blur=0 hdf=0/0 scope=1 raw=0 live=0 preview=0 xm6=0
     film style=0 strength=0 size=2 blur=0 hdf=0/0 scope=1 raw=0 live=0 preview=0 xm6=0
     -> view 2 row 7 target 0x68c
-    first row < Back | now Apply Mode: Global
+    first row < Back | now Applies to: All photos
   OK 8
     film style=0 strength=0 size=2 blur=0 hdf=0/0 scope=0 raw=1 live=0 preview=0 xm6=0
     -> view 2 row 0 target 0x68c
-    first row < Back | now RAW (NEF) Preview: Off
+    first row < Back | now RAW preview: Off
   OKx2 8
     film style=0 strength=0 size=2 blur=0 hdf=0/0 scope=0 raw=1 live=0 preview=0 xm6=0
     film style=0 strength=0 size=2 blur=0 hdf=0/0 scope=0 raw=1 live=0 preview=0 xm6=0
     -> view 2 row 8 target 0x68c
-    first row < Back | now RAW (NEF) Preview: Off
+    first row < Back | now RAW preview: Off
   OK 9
     film style=0 strength=0 size=2 blur=0 hdf=0/0 scope=0 raw=0 live=1 preview=0 xm6=0
     -> view 2 row 0 target 0x68c
-    first row < Back | now Live Link: Off
+    first row < Back | now Live Photo video: Off
   OKx2 9
     film style=0 strength=0 size=2 blur=0 hdf=0/0 scope=0 raw=0 live=1 preview=0 xm6=0
     film style=0 strength=0 size=2 blur=0 hdf=0/0 scope=0 raw=0 live=1 preview=0 xm6=0
     -> view 2 row 9 target 0x68c
-    first row < Back | now Live Link: Off
+    first row < Back | now Live Photo video: Off
   OK 10
     film style=0 strength=0 size=2 blur=0 hdf=0/0 scope=0 raw=0 live=0 preview=1 xm6=0
     -> view 2 row 0 target 0x68c
-    first row < Back | now Live View Preview: Off
+    first row < Back | now Live view preview: Off
   OKx2 10
     film style=0 strength=0 size=2 blur=0 hdf=0/0 scope=0 raw=0 live=0 preview=1 xm6=0
     film style=0 strength=0 size=2 blur=0 hdf=0/0 scope=0 raw=0 live=0 preview=1 xm6=0
     -> view 2 row 10 target 0x68c
-    first row < Back | now Live View Preview: Off
+    first row < Back | now Live view preview: Off
   OK 11
     film style=0 strength=0 size=2 blur=0 hdf=0/0 scope=0 raw=0 live=0 preview=0 xm6=1
     -> view 2 row 0 target 0x68c
-    first row < Back | now XM6 Engine: Auto
+    first row < Back | now Processor: Auto
   OKx2 11
     film style=0 strength=0 size=2 blur=0 hdf=0/0 scope=0 raw=0 live=0 preview=0 xm6=1
     film style=0 strength=0 size=2 blur=0 hdf=0/0 scope=0 raw=0 live=0 preview=0 xm6=1
     -> view 2 row 11 target 0x68c
-    first row < Back | now XM6 Engine: Auto
+    first row < Back | now Processor: Auto
   OK 12
     request 0x40
     -> view 2 row 0 target 0x68c
-    first row < Back | now XM6 Self-Test: Run
+    first row < Back | now Processor test: Run
   OKx2 12
     request 0x40
     request 0x40
     -> view 2 row 12 target 0x68c
-    first row < Back | now XM6 Self-Test: Run
+    first row < Back | now Processor test: Run
   LEFT
     -> view 0 target 0x68c
 == view 3
@@ -530,26 +528,26 @@
   status Pure EL1 (A:)
    0 | < Back
        ? Return to the previous menu / page.
-   1 | 3D LUT Master: Off
-       ? Master switch for 3D LUT / color grading. When enabled, / outputs toggled below receive / the loaded .cube LUT.
-   2 | Viewfinder Preview: Off
+   1 | Use 3D LUT: Off
+       ? Turns the LUT on for / everything switched on below.
+   2 | Live view preview: Off
        ? Preview the active 3D LUT in / real time on the LCD and EVF / while framing.
-   3 | Still JPEG: Off
+   3 | JPEG photos: Off
        ? Bake the active 3D LUT into / saved JPEG photos directly / in-camera.
-   4 | Live Photo Video: Off
+   4 | Live Photo video: Off
        ? Apply the active 3D LUT to / recorded Live Photo video / clips.
-   5 | Clear Active LUT
+   5 | Remove current LUT
        ? Unload the active LUT from / memory and return to normal / colors. The .cube file on the / card is not deleted.
-   6 | Reset Preview Pool
+   6 | Restart preview
        ? Reset the Live View LUT / preview buffer if the preview / color ever appears stale or / frozen.
-   7 | Active: TEAL.CUBE
+   7 | Current LUT: TEAL.CUBE
        ? Shows the filename and card / path of the currently loaded / 3D LUT.
 [zh-CN]
   status 纯净模式 (A卡)
    0 | < 返回上一级
        ? 返回上一级菜单页面。
    1 | 3D LUT 总开关: 关闭
-       ? 3D LUT 调色总开关。 / 开启后，下方已打开的预览、 / 直出照片或实况视频将应用 / 当前载入的 .cube LUT。
+       ? 对下方已开启的各项应用 / LUT。
    2 | 实时取景预览: 关闭
        ? 在取景器与背屏实时预览 / LUT 调色效果，便于现场把 / 控曝光与色调。
    3 | 照片直出应用: 关闭
@@ -567,7 +565,7 @@
    0 | < 返回上一層
        ? 返回上一層選單頁面。
    1 | 3D LUT 總開關: 關閉
-       ? 3D LUT 調色總開關。 / 開啟後，下方已開啟的預覽、 / 直出照片或實況影片將套用 / 目前載入的 .cube LUT。
+       ? 對下方已開啟的各項套用 / LUT。
    2 | 即時取景預覽: 關閉
        ? 在觀景器與背螢幕即時預覽 / LUT 調色效果，便於現場把 / 控曝光與色調。
    3 | 照片直出套用: 關閉
@@ -585,7 +583,7 @@
    0 | < 戻る
        ? 前のメニュー画面に戻ります。
    1 | 3D LUT 全体: OFF
-       ? 3D LUT のマスタースイッチ / です。 / オンにすると下で有効にした / 出力へ .cube LUT を適用し / ます。
+       ? 下で ON にした項目に LUT / を適用します。
    2 | ライブ表示: OFF
        ? 撮影中のモニターと EVF に / LUT の色味をリアルタイム表 / 示します。
    3 | 静止画 JPEG: OFF
@@ -600,70 +598,70 @@
        ? 現在読み込まれている LUT / ファイル名を表示します（表 / 示専用）。
   OK 0
     -> view 0 row 0 target 0x68c
-    first row Live Photo: On | now Live Photo: On
+    first row Film grain and glow: Off | now Film grain and glow: Off
   OKx2 0
-    -> view 1 row 0 target 0x68c
+    -> view 2 row 0 target 0x68c
     first row < Back | now < Back
   OK 1
     lut master=1 preview=0 still=0 live=0
     -> view 3 row 0 target 0x68c
-    first row < Back | now 3D LUT Master: Off
+    first row < Back | now Use 3D LUT: Off
   OKx2 1
     lut master=1 preview=0 still=0 live=0
     lut master=1 preview=0 still=0 live=0
     -> view 3 row 1 target 0x68c
-    first row < Back | now 3D LUT Master: Off
+    first row < Back | now Use 3D LUT: Off
   OK 2
     lut master=0 preview=1 still=0 live=0
     -> view 3 row 0 target 0x68c
-    first row < Back | now Viewfinder Preview: Off
+    first row < Back | now Live view preview: Off
   OKx2 2
     lut master=0 preview=1 still=0 live=0
     lut master=0 preview=1 still=0 live=0
     -> view 3 row 2 target 0x68c
-    first row < Back | now Viewfinder Preview: Off
+    first row < Back | now Live view preview: Off
   OK 3
     lut master=0 preview=0 still=1 live=0
     -> view 3 row 0 target 0x68c
-    first row < Back | now Still JPEG: Off
+    first row < Back | now JPEG photos: Off
   OKx2 3
     lut master=0 preview=0 still=1 live=0
     lut master=0 preview=0 still=1 live=0
     -> view 3 row 3 target 0x68c
-    first row < Back | now Still JPEG: Off
+    first row < Back | now JPEG photos: Off
   OK 4
     lut master=0 preview=0 still=0 live=1
     -> view 3 row 0 target 0x68c
-    first row < Back | now Live Photo Video: Off
+    first row < Back | now Live Photo video: Off
   OKx2 4
     lut master=0 preview=0 still=0 live=1
     lut master=0 preview=0 still=0 live=1
     -> view 3 row 4 target 0x68c
-    first row < Back | now Live Photo Video: Off
+    first row < Back | now Live Photo video: Off
   OK 5
     lut clear
     -> view 3 row 0 target 0x68c
-    first row < Back | now Clear Active LUT
+    first row < Back | now Remove current LUT
   OKx2 5
     lut clear
     lut clear
     -> view 3 row 5 target 0x68c
-    first row < Back | now Clear Active LUT
+    first row < Back | now Remove current LUT
   OK 6
     lut reset preview
     -> view 3 row 0 target 0x68c
-    first row < Back | now Reset Preview Pool
+    first row < Back | now Restart preview
   OKx2 6
     lut reset preview
     lut reset preview
     -> view 3 row 6 target 0x68c
-    first row < Back | now Reset Preview Pool
+    first row < Back | now Restart preview
   OK 7
     -> view 3 row 0 target 0x68c
-    first row < Back | now Active: TEAL.CUBE
+    first row < Back | now Current LUT: TEAL.CUBE
   OKx2 7
     -> view 3 row 7 target 0x68c
-    first row < Back | now Active: TEAL.CUBE
+    first row < Back | now Current LUT: TEAL.CUBE
   LEFT
     -> view 0 target 0x68c
 == view 4
@@ -671,25 +669,25 @@
   status Pure EL1 (A:)
    0 | < Back
        ? Return to the previous menu / page.
-   1 | C64 Slot Limit: 64
+   1 | Number of slots: 64
        ? Select how many Custom / Picture Control slots are / available: 9 (stock), 32, or / 64.
-   2 | Hide Stock C20: Off
+   2 | Hide built-in Creative looks: Off
        ? Hide Nikon's 20 built-in / Creative Picture Controls / (Dream-Carbon) from Shooting / Menu, i-menu, and Fn dial. / Existing photos and RAW / playback are untouched.
-   3 | Delete C10-64 (23) >
+   3 | Delete C10-C64 (23) >
        ? Delete occupied in-camera / C10-C64 Picture Control / slots without deleting any / .NP3 files on the memory / card. You can also use / Manage Picture Control > / Delete.
-   4 | Preferred Card: Auto
+   4 | Preferred card: Auto
        ? Choose whether extended / custom slots prefer CFexpress / (A), SD (B), or Auto / detection.
-   5 | Sync C64 to Card
+   5 | Save slots to card now
        ? Immediately write any newly / edited or imported custom / Picture Control slots to the / memory card.
-   6 | Slots: 23  Gen 0  Save 0
+   6 | Slots in use: 23  Gen 0  Save 0
        ? Read-only status showing how / many extended custom slots / are populated and total card / commits.
-   7 | Active Card: A: (CFx)
+   7 | Card in use: A: (CFx)
        ? Shows which card slot (A or / B) currently backs the / extended Picture Control / database.
 [zh-CN]
   status 纯净模式 (A卡)
    0 | < 返回上一级
        ? 返回上一级菜单页面。
-   1 | C64 槽位上限: 64
+   1 | 槽位数量: 64
        ? 设置可用的自定义优化校准 / 槽位数量： / 9（原厂默认）、32 或 64 / 个。 / 切换后建议同步一次存储卡。
    2 | 屏蔽原厂 C20: 关闭
        ? 在照片/视频拍摄菜单、i 菜 / 单与 Fn 拨盘中隐藏 20 个 / 原厂创意优化校准（梦幻至 / 炭黑），方便快速切换自定 / 义预设。 / 不影响已有照片回放与 RAW。
@@ -707,7 +705,7 @@
   status 純淨模式 (A卡)
    0 | < 返回上一層
        ? 返回上一層選單頁面。
-   1 | C64 槽位上限: 64
+   1 | 槽位數量: 64
        ? 設定可用的自訂優化校準槽 / 位數量： / 9（原廠預設）、32 或 64 / 個。 / 切換後建議同步一次記憶卡。
    2 | 隱藏內建 C20: 關閉
        ? 在相片/影片拍攝選單、i 選 / 單與 Fn 轉盤中隱藏 20 個 / 內建創意優化校準（夢幻至 / 炭黑），方便快速切換自訂 / 預設。 / 不影響已有照片重播與 RAW。
@@ -725,7 +723,7 @@
   status EL1 (A)
    0 | < 戻る
        ? 前のメニュー画面に戻ります。
-   1 | C64 上限: 64
+   1 | 枠の数: 64
        ? カスタムピクチャーコントロ / ールの上限を 9（純正）、32、 / 64 から選びます。
    2 | 内蔵 C20 非表示: OFF
        ? 内蔵クリエイティブピクチャ / ーコントロール 20 種を撮影 / メニュー、i メニュー、Fn ダ / イヤルから非表示にします。 / 撮影済み画像や RAW 再生に / は影響しません。
@@ -741,28 +739,28 @@
        ? 拡張スロットを管理している / カード（A/B）を表示します / （表示専用）。
   OK 0
     -> view 0 row 0 target 0x68c
-    first row Live Photo: On | now Live Photo: On
+    first row Film grain and glow: Off | now Film grain and glow: Off
   OKx2 0
-    -> view 1 row 0 target 0x68c
+    -> view 2 row 0 target 0x68c
     first row < Back | now < Back
   OK 1
-    c64 limit=32
+    c64 limit=9
     -> view 4 row 0 target 0x68c
-    first row < Back | now C64 Slot Limit: 64
+    first row < Back | now Number of slots: 64
   OKx2 1
-    c64 limit=32
-    c64 limit=32
+    c64 limit=9
+    c64 limit=9
     -> view 4 row 1 target 0x68c
-    first row < Back | now C64 Slot Limit: 64
+    first row < Back | now Number of slots: 64
   OK 2
     c64 hide c20=1
     -> view 4 row 0 target 0x68c
-    first row < Back | now Hide Stock C20: Off
+    first row < Back | now Hide built-in Creative looks: Off
   OKx2 2
     c64 hide c20=1
     c64 hide c20=1
     -> view 4 row 2 target 0x68c
-    first row < Back | now Hide Stock C20: Off
+    first row < Back | now Hide built-in Creative looks: Off
   OK 3
     -> view 13 row 0 target 0x68c
     first row < Back | now [P] C-12  Portra
@@ -772,33 +770,33 @@
   OK 4
     card=1
     -> view 4 row 0 target 0x68c
-    first row < Back | now Preferred Card: Auto
+    first row < Back | now Preferred card: Auto
   OKx2 4
     card=1
     card=1
     -> view 4 row 4 target 0x68c
-    first row < Back | now Preferred Card: Auto
+    first row < Back | now Preferred card: Auto
   OK 5
     request 0x20
     -> view 4 row 0 target 0x68c
-    first row < Back | now Sync C64 to Card
+    first row < Back | now Save slots to card now
   OKx2 5
     request 0x20
     request 0x20
     -> view 4 row 5 target 0x68c
-    first row < Back | now Sync C64 to Card
+    first row < Back | now Save slots to card now
   OK 6
     -> view 4 row 0 target 0x68c
-    first row < Back | now Slots: 23  Gen 0  Save 0
+    first row < Back | now Slots in use: 23  Gen 0  Save 0
   OKx2 6
     -> view 4 row 6 target 0x68c
-    first row < Back | now Slots: 23  Gen 0  Save 0
+    first row < Back | now Slots in use: 23  Gen 0  Save 0
   OK 7
     -> view 4 row 0 target 0x68c
-    first row < Back | now Active Card: A: (CFx)
+    first row < Back | now Card in use: A: (CFx)
   OKx2 7
     -> view 4 row 7 target 0x68c
-    first row < Back | now Active Card: A: (CFx)
+    first row < Back | now Card in use: A: (CFx)
   LEFT
     -> view 0 target 0x68c
 == view 5
@@ -808,7 +806,7 @@
        ? Return to the previous menu / page.
    1 | Firmware: C 4.71r2 AI+S&Q EL1
        ? Shows the active Z8 extension / firmware build version and / active memory card slot.
-   2 | Config Saves: OK 0 ERR 0
+   2 | Settings saved: OK 0 ERR 0
        ? Shows how many dual-slot / CRC32 config writes succeeded / or failed since boot.
    3 | LP:12 FS:0 XM6:0
        ? Displays runtime counters for / Live Photo, Film/HDF / processing, and XM6 DSP jobs.
@@ -860,9 +858,9 @@
        ? OK を 2 回押すと拡張設定を / 初期化します。 / 写真や登録済み顔データは削 / 除されません。
   OK 0
     -> view 0 row 0 target 0x68c
-    first row Live Photo: On | now Live Photo: On
+    first row Film grain and glow: Off | now Film grain and glow: Off
   OKx2 0
-    -> view 1 row 0 target 0x68c
+    -> view 2 row 0 target 0x68c
     first row < Back | now < Back
   OK 1
     -> view 5 row 0 target 0x68c
@@ -872,10 +870,10 @@
     first row < Back | now Firmware: C 4.71r2 AI+S&Q EL1
   OK 2
     -> view 5 row 0 target 0x68c
-    first row < Back | now Config Saves: OK 0 ERR 0
+    first row < Back | now Settings saved: OK 0 ERR 0
   OKx2 2
     -> view 5 row 2 target 0x68c
-    first row < Back | now Config Saves: OK 0 ERR 0
+    first row < Back | now Settings saved: OK 0 ERR 0
   OK 3
     -> view 5 row 0 target 0x68c
     first row < Back | now LP:12 FS:0 XM6:0
@@ -894,7 +892,7 @@
   OKx2 5
     request 0x80
     -> view 5 row 5 target 0x68c
-    first row < Back | now Defaults Restored
+    first row < Back | now Default settings restored
   LEFT
     -> view 0 target 0x68c
 == view 6
@@ -902,28 +900,28 @@
   status Pure EL1 (A:)
    0 | < Back
        ? Return to the previous menu / page.
-   1 | S&Q Master: On
-       ? Master toggle for Slow & / Quick motion. Enable here, / then choose the playback / multiplier in Movie Menu or / i-menu.
-   2 | Active Mode: Off
+   1 | Slow and quick: On
+       ? Turns slow and quick on. / Choose the speed in the Video / Recording Menu or the i menu.
+   2 | Speed: Off
        ? Displays the currently / selected S&Q slow-motion or / fast-motion speed ratio.
-   3 | Reset Mode to Off
-       ? Reset movie playback speed / back to normal 1x without / clearing your g1/g2 shortcut / assignments.
-   4 | Hotkey (g2): [A] None
+   3 | Back to normal speed
+       ? Sets movies back to normal / speed. Your buttons stay / assigned.
+   4 | Buttons (g2): [A] None
        ? Read-only summary of custom / movie buttons assigned to S&Q / toggle in Custom Setting g2.
-   5 | i-Menu (g1): None
+   5 | i menu (g1): None
        ? Read-only summary of video / i-menu tile positions / assigned to S&Q in Custom / Setting g1.
-   6 | Stats: R 0 D 0 K 0 i 0
+   6 | Counters: R 0 D 0 K 0 i 0
        ? Shows completed S&Q / recordings, any dropped / frames, and how many times / shortcuts were used.
 [zh-CN]
   status 纯净模式 (A卡)
    0 | < 返回上一级
        ? 返回上一级菜单页面。
-   1 | S&Q 总开关: 开启
-       ? S&Q 慢快动作总开关。 / 在此开启后，即可在视频拍 / 摄菜单或 i 菜单中选择具 / 体慢放/快放倍率。
+   1 | 慢与快动作: 开启
+       ? 开启慢与快动作。倍率在视频 / 拍摄菜单或 i 菜单中选择。
    2 | 当前模式: 关闭
        ? 只读状态项：显示当前已选 / 中的慢放或快放倍率（如 / 0.5x / 2x）。
    3 | 重置当前模式 (关闭)
-       ? 一键恢复正常 1 倍速录制， / 同时保留你在 g1/g2 中配 / 置好的快捷切换按键。
+       ? 视频恢复正常速度，已分配的 / 按键保留。
    4 | 快捷键 (g2): [A] 无
        ? 只读状态项：显示在视频自 / 定义设定 g2 中已分配给 / S&Q 切换的实体按键。
    5 | i 菜单 (g1): 无
@@ -934,12 +932,12 @@
   status 純淨模式 (A卡)
    0 | < 返回上一層
        ? 返回上一層選單頁面。
-   1 | S&Q 總開關: 開啟
-       ? S&Q 慢快動作總開關。 / 在此開啟後，即可在影片拍 / 攝選單或 i 選單中選擇具 / 體慢放/快放倍率。
+   1 | 慢與快動作: 開啟
+       ? 開啟慢與快動作。倍率在影片 / 拍攝選單或 i 選單中選擇。
    2 | 目前模式: 關閉
        ? 唯讀狀態項：顯示目前已選 / 中的慢放或快放倍率（如 / 0.5x / 2x）。
    3 | 重設目前模式 (關閉)
-       ? 一鍵恢復正常 1 倍速錄製， / 同時保留你在 g1/g2 中設 / 定好的快捷切換按鍵。
+       ? 影片恢復正常速度，已指定的 / 按鍵保留。
    4 | 快捷鍵 (g2): [A] 無
        ? 唯讀狀態項：顯示在影片自 / 訂設定 g2 中已分配給 S&Q / 切換的實體按鍵。
    5 | i 選單 (g1): 無
@@ -950,12 +948,12 @@
   status EL1 (A)
    0 | < 戻る
        ? 前のメニュー画面に戻ります。
-   1 | S&Q 全体: ON
-       ? S&Q 機能のマスタースイッチ / です。 / オンにすると動画メニューや / i メニューで速度を選べます。
+   1 | スロー&クイック: ON
+       ? スロー&クイックを使いま / す。速度は動画撮影メニュー / か i メニューで選びます。
    2 | 現在モード: OFF
        ? 現在選択中のスロー/クイッ / ク倍率を表示します（表示専 / 用）。
    3 | S&Q を OFF に戻す
-       ? g1/g2 のボタン割り当てを残 / したまま通常速度（1x）へ戻 / します。
+       ? 動画を通常の速度に戻しま / す。ボタンの割り当ては残り / ます。
    4 | ボタン (g2): [A] なし
        ? カスタムメニュー g2 で S&Q / 切替に割り当てたボタンを表 / 示します。
    5 | i メニュー (g1): なし
@@ -964,52 +962,52 @@
        ? S&Q 記録回数、コマ抜け数、 / ショートカット使用回数を表 / 示します。
   OK 0
     -> view 0 row 0 target 0x68c
-    first row Live Photo: On | now Live Photo: On
+    first row Film grain and glow: Off | now Film grain and glow: Off
   OKx2 0
-    -> view 1 row 0 target 0x68c
+    -> view 2 row 0 target 0x68c
     first row < Back | now < Back
   OK 1
     sq master=0
     -> view 6 row 0 target 0x68c
-    first row < Back | now S&Q Master: On
+    first row < Back | now Slow and quick: On
   OKx2 1
     sq master=0
     sq master=0
     -> view 6 row 1 target 0x68c
-    first row < Back | now S&Q Master: On
+    first row < Back | now Slow and quick: On
   OK 2
     -> view 6 row 0 target 0x68c
-    first row < Back | now Active Mode: Off
+    first row < Back | now Speed: Off
   OKx2 2
     -> view 6 row 2 target 0x68c
-    first row < Back | now Active Mode: Off
+    first row < Back | now Speed: Off
   OK 3
     sq reset mode
     -> view 6 row 0 target 0x68c
-    first row < Back | now Reset Mode to Off
+    first row < Back | now Back to normal speed
   OKx2 3
     sq reset mode
     sq reset mode
     -> view 6 row 3 target 0x68c
-    first row < Back | now Reset Mode to Off
+    first row < Back | now Back to normal speed
   OK 4
     -> view 6 row 0 target 0x68c
-    first row < Back | now Hotkey (g2): [A] None
+    first row < Back | now Buttons (g2): [A] None
   OKx2 4
     -> view 6 row 4 target 0x68c
-    first row < Back | now Hotkey (g2): [A] None
+    first row < Back | now Buttons (g2): [A] None
   OK 5
     -> view 6 row 0 target 0x68c
-    first row < Back | now i-Menu (g1): None
+    first row < Back | now i menu (g1): None
   OKx2 5
     -> view 6 row 5 target 0x68c
-    first row < Back | now i-Menu (g1): None
+    first row < Back | now i menu (g1): None
   OK 6
     -> view 6 row 0 target 0x68c
-    first row < Back | now Stats: R 0 D 0 K 0 i 0
+    first row < Back | now Counters: R 0 D 0 K 0 i 0
   OKx2 6
     -> view 6 row 6 target 0x68c
-    first row < Back | now Stats: R 0 D 0 K 0 i 0
+    first row < Back | now Counters: R 0 D 0 K 0 i 0
   LEFT
     -> view 0 target 0x68c
 == view 7
@@ -1017,105 +1015,105 @@
   status Pure EL1 (A:)
    0 | < Back
        ? Return to the previous menu / page.
-   1 | Priority Mode: Registered VIP
-       ? Choose face AF priority mode: / Off, Registered VIP / (prioritize enrolled people), / Leftmost Face, or Rightmost / Face.
-   2 | Register person >
-       ? Start registering a new VIP / face from a live photo or / album photo, or tap again to / cancel active registration.
-   3 | Registered People: 1/8 >
-       ? Open the 2x4 visual avatar / grid to manage up to 8 / registered people, reorder / priority, inspect samples, or / delete.
-   4 | VIP Blue Focus Box: On
-       ? Draw a blue confirmation box / around the recognized VIP / face so you can tell at a / glance that the right person / is locked.
-   5 | Match Sensitivity: Loose
-       ? Adjust VIP recognition / threshold: / Loose catches side/distant / faces easily; Strict prevents / misidentifying similar faces.
-   6 | Multi-VIP Priority: List Order (#1..#8)
-       ? When multiple VIPs appear / together, prioritize either / List Order (#1 first) or Best / Match (highest confidence).
-   7 | Auto Learn: Off
-       ? Automatically save / high-confidence new angles of / a locked VIP into adaptive / memory to improve future / tracking.
-   8 | Reload Card Gallery
-       ? Re-read the VIP face gallery / and sample vault from the / active memory card right / away.
+   1 | Priority: Registered faces
+       ? Whose face gets the focus / when several people are in / the frame.
+   2 | Register a person >
+       ? Registers a face from a new / photo or one on the card. / Press OK again to stop.
+   3 | People: 1/8 >
+       ? Shows the registered people. / Change their order, view / their photos, or delete them.
+   4 | Blue frame on a match: On
+       ? Draws a blue frame around a / registered person.
+   5 | Match sensitivity: Loose
+       ? Loose finds more side and / distant faces. Strict / confuses fewer people.
+   6 | With several matches: List order
+       ? With several registered / people: the first in the / list, or the surest match.
+   7 | Learn automatically: Off
+       ? Learns new angles of a / registered person while you / shoot.
+   8 | Reload faces from card
+       ? Reads the registered faces / from the card again.
    9 | Status: IDLE P:0 B:0
-       ? Read-only status showing / which face/body AI models / (FACENP, LAND5, A1A, BODYNP) / are loaded in memory.
+       ? The face and body models that / are loaded.
 [zh-CN]
   status 纯净模式 (A卡)
    0 | < 返回上一级
        ? 返回上一级菜单页面。
    1 | 优先模式: 已注册优先
-       ? 选择多人脸对焦优先策略： / 关闭、已注册优先（优先锁 / 定 VIP 列表人物）、最左 / 人脸或最右人脸。
+       ? 画面中有多人时，优先对焦哪 / 张脸。
    2 | 人像注册 >
-       ? 注册新 VIP 人脸（支持现 / 场拍照或从相册照片选取）。 / 若当前正在注册，点此可立 / 即取消。
+       ? 用新拍的照片或卡内照片注册 / 人脸。再按 OK 可取消。
    3 | 已注册人脸: 1/8 >
-       ? 打开 2x4 头像网格管理已 / 注册人物（最多 8 人）。 / 可调整优先排序、查看/补 / 充多角度样本或删除。
+       ? 显示已注册人物，可调整顺 / 序、查看样本或删除。
    4 | 识别时显示蓝框: 开启
-       ? 识别并锁定已注册 VIP 时 / 在取景画面绘制蓝色对焦框。 / 方便在人群中一眼确认没有 / 认错人。
+       ? 在已注册的人物周围显示蓝色 / 框。
    5 | 识别灵敏度: 宽松
-       ? 调整人脸匹配门槛： / 宽松更易识别侧脸与远景； / 标准兼顾稳定； / 严格大幅减少相似人脸误认。
+       ? 宽松更易识别侧脸和远处的 / 脸，严格更少认错人。
    6 | 多目标优先级: 按列表顺序
-       ? 画面中同时出现多位已注册 / VIP 时的取舍规则： / 按列表顺序（#1 最高优先） / 或按相似度最佳匹配。
+       ? 有多位已注册人物时，选列表 / 靠前的，或最相似的。
    7 | 自动学习: 关闭
-       ? 开启后在实拍确认高置信度 / 匹配时，自动补充该人物的 / 新角度/光线特征，越拍越 / 稳。
+       ? 拍摄时自动学习已注册人物的 / 新角度。
    8 | 重新载入人脸库
-       ? 立即从存储卡重新加载人脸 / 特征库与样本库（适合在电 / 脑替换卡内文件后刷新）。
+       ? 从存储卡重新读取已注册的人 / 脸。
    9 | 状态: IDLE P:0 B:0
-       ? 只读状态项：显示当前已加 / 载的人脸/人体模型 / （FACENP、LAND5、A1A、 / BODYNP）与注册人数。
+       ? 已加载的人脸和人体识别模 / 型。
 [zh-TW]
   status 純淨模式 (A卡)
    0 | < 返回上一層
        ? 返回上一層選單頁面。
    1 | 優先模式: 已註冊優先
-       ? 選擇多人臉對焦優先策略： / 關閉、已註冊優先（優先鎖 / 定 VIP 清單人物）、最左 / 人臉或最右人臉。
+       ? 畫面中有多人時，優先對焦哪 / 張臉。
    2 | 人像註冊 >
-       ? 註冊新 VIP 人臉（支援現 / 場拍照或從相簿照片選取）。 / 若目前正在註冊，點此可立 / 即取消。
+       ? 用新拍的照片或卡內照片註冊 / 人臉。再按 OK 可取消。
    3 | 已註冊人臉列表: 1/8 >
-       ? 開啟 2x4 頭像網格管理已 / 註冊人物（最多 8 人）。 / 可調整優先排序、檢視/補 / 充多角度樣本或刪除。
+       ? 顯示已註冊人物，可調整順 / 序、檢視樣本或刪除。
    4 | 識別成功藍色對焦框: 開啟
-       ? 識別並鎖定已註冊 VIP 時 / 在取景畫面繪製藍色對焦框。 / 方便在人群中一眼確認沒有 / 認錯人。
+       ? 在已註冊的人物周圍顯示藍色 / 框。
    5 | 識別靈敏度: 寬容
-       ? 調整人臉符合門檻： / 寬鬆更易識別側臉與遠景； / 標準兼顧穩定； / 精準大幅減少相似人臉誤認。
+       ? 寬鬆更易識別側臉和遠處的 / 臉，嚴格更少認錯人。
    6 | 多目標優先級: 按列表順序
-       ? 畫面中同時出現多位已註冊 / VIP 時的取捨規則： / 依清單順序（#1 最高優先） / 或依相似度最佳符合。
+       ? 有多位已註冊人物時，選清單 / 靠前的，或最相似的。
    7 | 自動補充記憶: 關閉
-       ? 開啟後在實拍確認高置信度 / 符合時，自動補充該人物的 / 新角度/光線特徵，越拍越 / 穩。
+       ? 拍攝時自動學習已註冊人物的 / 新角度。
    8 | 重新載入人臉庫
-       ? 立即從記憶卡重新載入人臉 / 特徵庫與樣本庫（適合在電 / 腦替換卡內檔案後重新整理） / 。
+       ? 從記憶卡重新讀取已註冊的人 / 臉。
    9 | 狀態: IDLE P:0 B:0
-       ? 唯讀狀態項：顯示目前已載 / 入的人臉/人體模型 / （FACENP、LAND5、A1A、 / BODYNP）與註冊人數。
+       ? 已載入的人臉和人體識別模 / 型。
 [ja]
   status EL1 (A)
    0 | < 戻る
        ? 前のメニュー画面に戻ります。
    1 | 優先モード: 登録優先
-       ? 人物優先モードを選びます： / OFF、登録優先（VIP 人物を / 優先）、左優先、右優先。
+       ? 複数の人が写るとき、誰の顔 / を優先するかを選びます。
    2 | 人物登録 >
-       ? 新しい VIP 顔を撮影または / 保存済み写真から登録します。 / 登録中はここから中止できま / す。
+       ? 新しい写真かカード内の写真 / から顔を登録します。もう一 / 度 OK で中止します。
    3 | 登録リスト: 1/8 >
-       ? 登録済みの人物（最大 8 人） / を一覧表示し、優先順変更、 / サンプル確認・追加、削除を / 行います。
+       ? 登録した人を表示し、順番の / 変更、写真の確認、削除がで / きます。
    4 | 認識時ブルー枠: ON
-       ? 登録済みの VIP を認識した / 際に青い枠を表示し、正しく / 追尾できているか一目で確認 / できます。
+       ? 登録した人を青い枠で囲みま / す。
    5 | 認識感度: 低
-       ? 顔一致のしきい値を調整しま / す。 / 低は横顔や遠距離に強く、高 / は別人の誤認識を抑えます。
+       ? 緩いと横顔や遠い顔も見つけ / ます。厳しいと人違いが減り / ます。
    6 | 複数時の優先: リスト順
-       ? 複数の VIP が同時に写った / 時、登録リスト順（#1 優先） / か一致度優先かを選びます。
+       ? 登録した人が複数いるとき、 / リスト順か一致度で選びま / す。
    7 | 自動最適化: OFF
-       ? 確実に一致した VIP の別角 / 度や光条件を自動で学習し、 / 次回以降の認識精度を高めま / す。
+       ? 撮影中に登録した人の新しい / 角度を学習します。
    8 | 顔データ再読込
-       ? カード上の顔データベースと / サンプルを再読込します。
+       ? 登録した顔をカードから読み / 直します。
    9 | 状態: IDLE P:0 B:0
-       ? 読み込み済みの顔/人体認識 / モデルと登録人数を表示しま / す（表示専用）。
+       ? 読み込み済みの顔と人体の認 / 識モデルです。
   OK 0
     -> view 0 row 0 target 0x68c
-    first row Live Photo: On | now Live Photo: On
+    first row Film grain and glow: Off | now Film grain and glow: Off
   OKx2 0
-    -> view 1 row 0 target 0x68c
+    -> view 2 row 0 target 0x68c
     first row < Back | now < Back
   OK 1
     face mode=1 box=1 sens=0 policy=0 key=0
     -> view 7 row 0 target 0x68c
-    first row < Back | now Priority Mode: Registered VIP
+    first row < Back | now Priority: Registered faces
   OKx2 1
     face mode=1 box=1 sens=0 policy=0 key=0
     face mode=1 box=1 sens=0 policy=0 key=0
     -> view 7 row 1 target 0x68c
-    first row < Back | now Priority Mode: Registered VIP
+    first row < Back | now Priority: Registered faces
   OK 2
     -> view 12 row 1 target 0x68c
     first row < Back | now Choose from photos
@@ -1134,48 +1132,48 @@
   OK 4
     face mode=3 box=0 sens=0 policy=0 key=0
     -> view 7 row 0 target 0x68c
-    first row < Back | now VIP Blue Focus Box: On
+    first row < Back | now Blue frame on a match: On
   OKx2 4
     face mode=3 box=0 sens=0 policy=0 key=0
     face mode=3 box=0 sens=0 policy=0 key=0
     -> view 7 row 4 target 0x68c
-    first row < Back | now VIP Blue Focus Box: On
+    first row < Back | now Blue frame on a match: On
   OK 5
     face mode=3 box=1 sens=1 policy=0 key=0
     -> view 7 row 0 target 0x68c
-    first row < Back | now Match Sensitivity: Loose
+    first row < Back | now Match sensitivity: Loose
   OKx2 5
     face mode=3 box=1 sens=1 policy=0 key=0
     face mode=3 box=1 sens=1 policy=0 key=0
     -> view 7 row 5 target 0x68c
-    first row < Back | now Match Sensitivity: Loose
+    first row < Back | now Match sensitivity: Loose
   OK 6
     face mode=3 box=1 sens=0 policy=1 key=0
     -> view 7 row 0 target 0x68c
-    first row < Back | now Multi-VIP Priority: List Order (#1..#8)
+    first row < Back | now With several matches: List order
   OKx2 6
     face mode=3 box=1 sens=0 policy=1 key=0
     face mode=3 box=1 sens=0 policy=1 key=0
     -> view 7 row 6 target 0x68c
-    first row < Back | now Multi-VIP Priority: List Order (#1..#8)
+    first row < Back | now With several matches: List order
   OK 7
     face learn=1
     -> view 7 row 0 target 0x68c
-    first row < Back | now Auto Learn: Off
+    first row < Back | now Learn automatically: Off
   OKx2 7
     face learn=1
     face learn=1
     -> view 7 row 7 target 0x68c
-    first row < Back | now Auto Learn: Off
+    first row < Back | now Learn automatically: Off
   OK 8
     request 0x10000
     -> view 7 row 0 target 0x68c
-    first row < Back | now Reload Card Gallery
+    first row < Back | now Reload faces from card
   OKx2 8
     request 0x10000
     request 0x10000
     -> view 7 row 8 target 0x68c
-    first row < Back | now Reload Card Gallery
+    first row < Back | now Reload faces from card
   OK 9
     -> view 7 row 0 target 0x68c
     first row < Back | now Status: IDLE P:0 B:0
@@ -1190,31 +1188,31 @@
    0 | < Back
        ? Return to the previous menu / page.
    1 | #1  On  VIP 1 (2/4) >
-       ? Open this VIP person's detail / page to toggle inclusion, / move priority, view samples, / add angles, or delete.
+       ? Opens this person: photos, / order, on or off, delete.
 [zh-CN]
   status 纯净模式 (A卡)
    0 | < 返回上一级
        ? 返回上一级菜单页面。
    1 | #1  开启  VIP 1 (2/4) >
-       ? 进入此人物的详情页，可开 / 启/暂停优先、调整排序、 / 查看或补充不同角度样本以 / 及删除。
+       ? 打开此人的页面：样本、顺 / 序、启用、删除。
 [zh-TW]
   status 純淨模式 (A卡)
    0 | < 返回上一層
        ? 返回上一層選單頁面。
    1 | #1  開啟  VIP 1 (2/4) >
-       ? 進入此人物的詳情頁，可開 / 啟/暫停優先、調整排序、 / 檢視或補充不同角度樣本以 / 及刪除。
+       ? 開啟此人的頁面：樣本、順 / 序、啟用、刪除。
 [ja]
   status EL1 (A)
    0 | < 戻る
        ? 前のメニュー画面に戻ります。
    1 | #1  ON  VIP 1 (2/4) >
-       ? この人物の詳細画面を開き、 / 優先順変更、サンプル確認・ / 追加、削除を行います。
+       ? この人のページを開きます。 / 写真、順番、ON/OFF、削除。
   OK 0
     -> view 7 row 0 target 0x68c
     first row < Back | now < Back
   OKx2 0
     -> view 0 row 0 target 0x68c
-    first row Live Photo: On | now Live Photo: On
+    first row Film grain and glow: Off | now Film grain and glow: Off
   OK 1
     -> view 9 row 0 target 0x68c
     first row < Back | now #1 VIP 1: On
@@ -1240,7 +1238,7 @@
    5 | View Sample Photos (2/4) >
        ? Open the full-screen sample / viewer to inspect all saved / face crops for this person.
    6 | Add sample (2/4) >
-       ? Add another angle, / expression, or lighting / sample (up to 4 manual / samples) to make recognition / far more reliable.
+       ? Another angle or light makes / recognition surer. Up to 4 / photos.
    7 | Reset Learned Data (0/4)
        ? Erase only the auto-learned / adaptive samples while / keeping all manually / registered photos intact.
    8 | Delete Person
@@ -1260,7 +1258,7 @@
    5 | 查看样本照片 (2/4) >
        ? 打开样本查看器，直观查看 / 此人已保存的手动注册与自 / 动学习人脸截图。
    6 | 补充学习样本 (2/4) >
-       ? 为此人补充正脸/微侧脸/不 / 同光线样本（最多 4 张手 / 动样本），可显著提高复杂 / 场景识别率。
+       ? 补充不同角度或光线的照片， / 识别更可靠。最多 4 张。
    7 | 重置学习样本 (0/4)
        ? 仅清除自动学习积累的样本， / 保留你手动注册的原始样本。 / 怀疑学偏时可点此重置。
    8 | 删除此人
@@ -1280,7 +1278,7 @@
    5 | 檢視樣本照片 (2/4) >
        ? 開啟樣本檢視器，直覺瀏覽 / 此人已儲存的手動註冊與自 / 動學習人臉截圖。
    6 | 補充樣本 (2/4) >
-       ? 為此人補充正臉/微側臉/不 / 同光線樣本（最多 4 張手 / 動樣本），可顯著提高複雜 / 場景識別率。
+       ? 補充不同角度或光線的照片， / 識別更可靠。最多 4 張。
    7 | 重設記憶樣本 (0/4)
        ? 僅清除自動學習累積的樣本， / 保留你手動註冊的原始樣本。 / 懷疑學偏時可點此重設。
    8 | 刪除此人物
@@ -1300,7 +1298,7 @@
    5 | 登録サンプル確認 (2/4) >
        ? この人物の登録済み顔サンプ / ル画像を一覧で確認します。
    6 | サンプル追加 (2/4) >
-       ? 別角度や異なる光条件のサン / プルを追加し、認識の安定性 / を高めます。
+       ? 別の角度や光の写真を加える / と確実になります。4 枚まで / です。
    7 | 自動データ消去 (0/4)
        ? 自動学習で追加されたサンプ / ルだけを消去し、手動登録分 / を残します。
    8 | 削除
@@ -1375,26 +1373,26 @@
   status Pure EL1 (A:)
    0 | < Back
        ? Return to the previous menu / page.
-   1 | Enable Bird AF Boost (beta): On
+   1 | Bird AF boost (beta): On
        ? Finds, holds and focuses on / birds by itself while Photo / Subject Detection is Birds. / Needs BIRDFIND.BIN and / BIRDEXAM.BIN in FWEXT. / Off: stock Nikon AF.
    2 | Bird AF settings >
        ? When a bird counts as in / flight, vibration reduction / for each case, Dynamic-area / AF and the FTZ focus limiter.
-   3 | AI AF Enhancement: On
-       ? Master switch for the / extension AF tracking engine. / Turn off to fall back / completely to stock Nikon AF / policy.
-   4 | Follow Subject Detection: Off
-       ? Automatically switch the / tracking scene preset to / match Nikon Subject / Detection. Auto/Off keeps / your manual scene; AF Style / never changes.
-   5 | Scene Preset: Wildlife
-       ? Pick the tracking scene / preset (Wildlife, Portrait, / Sports, Motorsport, Custom). / Turn off Follow Subject / Detection to edit manually.
-   6 | AF Style: Standard
-       ? Choose AF tracking feel: / Standard (balanced), / Panasonic (sticky), Sony / (snappy re-lock), or Hybrid. / Stays fixed across scenes.
-   7 | Occlusion Coast: Off
+   3 | AF strategy: On
+       ? Turns these focus rules on. / Off is Nikon's own autofocus.
+   4 | Follow subject detection: Off
+       ? Picks the scene from Nikon's / Subject Detection. With Auto / or Off your own scene stays.
+   5 | Scene: Wildlife
+       ? What you photograph. Turn off / Follow subject detection to / choose it here.
+   6 | AF style: Standard
+       ? Standard is balanced. / Panasonic holds on longer. / Sony switches faster.
+   7 | Hold behind obstacles: Off
        ? Hold the subject box briefly / when the subject passes / behind an obstacle. Turn off / for instant switching.
-   8 | Part Stability: Off
-       ? Smooth out rapid jitter / between eye, head, and body / boxes when the subject turns / or moves quickly.
-   9 | Core 2 HD Sub-NPU: Off
-       ? Enable Core 2 Slot 36 HD / Sub-NPU (default: On (Auto)): / On (Auto): Photo Auto/People / + Video People / People Only: Photo & Video / FACE_C2 + BODYNP / Auto HD 480: Photo M1U480 / full-frame HD / Off: stock only (Video VIP / unaffected).
-  10 | Advanced AF >
-       ? Open Advanced AF settings: / Anti-Decoy Lock, AF Depth / Shrink, Wave 2 Eye assist, / and live telemetry counters.
+   8 | Steady eye and head: Off
+       ? Keeps the frame from jumping / between eye, head and body.
+   9 | High-detail detection: Off
+       ? Looks at a sharper picture to / find small faces and / subjects. Works in photo / mode, and for people in / video.
+  10 | Advanced >
+       ? More focus rules, and / counters.
 [zh-CN]
   status 纯净模式 (A卡)
    0 | < 返回上一级
@@ -1403,22 +1401,22 @@
        ? 拍照时主体识别选「鸟类」 / 即自动运行，找鸟、锁定和 / 合焦均无需设置。 / 需在 FWEXT 放入 / BIRDFIND.BIN 和 / BIRDEXAM.BIN。 / 关闭则使用原厂对焦。
    2 | 鸟类对焦设置 >
        ? 飞版的快门挡位、飞版和静 / 版各自的减震、多点识别与 / FTZ 限位器。
-   3 | 策略开关: 开启
-       ? 扩展 AI 追焦策略总开关。 / 开启后应用下方追焦场景、 / 风格与防抢焦优化；关闭则 / 完全回到原厂对焦策略。
+   3 | 对焦策略: 开启
+       ? 启用以下对焦规则。关闭则使 / 用原厂对焦。
    4 | 跟随主体识别: 关闭
-       ? 按主体识别自动切换对应追 / 焦场景（如选人物自动切人 / 像活动）。 / 主体为自动或关闭时沿用手 / 动预设，对焦风格保持不变。
+       ? 按尼康的主体识别自动选择场 / 景。设为自动或关闭时沿用手 / 动场景。
    5 | 场景预设: 野生动物
-       ? 选择追焦场景预设（野生动 / 物、人像活动、运动抓拍、 / 交通赛车或自定义）。 / 关闭「跟随主体识别」后可 / 手动切换。
+       ? 选择拍摄题材。先关闭「跟随 / 主体识别」才能在此选择。
    6 | 对焦风格: 标准
-       ? 选择追焦风格： / 标准（均衡）、松下风格 / （粘性强稳守主体）、索尼 / 风格（反应快瞬时咬合）、 / 融合（兼顾响应与粘性）。 / 切换主体时追焦风格保持不 / 变。
+       ? 标准均衡，松下风格更粘主 / 体，索尼风格切换更快。
    7 | 遮挡续追: 关闭
        ? 主体被树干、前景或路人短 / 暂遮挡时保持惯性续追，避 / 免立刻跑焦到背景。 / 需要频繁快速切目标时可关 / 闭。
    8 | 部位稳定: 关闭
-       ? 减少主体转身或快速移动时 / 焦点在眼部、头部、身体之 / 间来回跳动，提升连拍合焦 / 率。
+       ? 防止对焦框在眼睛、头部和身 / 体之间跳动。
    9 | 副路高清加速: 关闭
-       ? 启用 Core2 副路高清算力 / （默认：开启/自动联动）： / 开启（自动联动）：照片自 / 动与人物 + 视频人物（推 / 荐） / 仅人像放大：照片+视频启 / 用 FACE_C2 远景放大与 / BODYNP / 仅自动高清：照片 M1U480 / 480p 自动主体高清检测 / 关闭：仅原厂单路（视频 / VIP 识别不受影响）。
+       ? 用更清晰的画面寻找较小的人 / 脸和主体。用于拍照，以及视 / 频中的人物。
   10 | 高级设置 >
-       ? 进入高级对焦设置：调整防 / 背景抢焦、景深缩窗、 / Wave2 眼部辅助， / 并查看实时运行计数。
+       ? 更多对焦规则和运行计数。
 [zh-TW]
   status 純淨模式 (A卡)
    0 | < 返回上一層
@@ -1427,22 +1425,22 @@
        ? 拍照時主體識別選「鳥類」 / 即自動運作，找鳥、鎖定和 / 合焦均無需設定。 / 需在 FWEXT 放入 / BIRDFIND.BIN 和 / BIRDEXAM.BIN。 / 關閉則使用原廠對焦。
    2 | 鳥類對焦設定 >
        ? 飛版的快門檔位、飛版和靜 / 版各自的減震、多點識別與 / FTZ 限位器。
-   3 | 策略開關: 開啟
-       ? 擴展 AI 追焦策略總開關。 / 開啟後套用下方追焦場景、 / 風格與防搶焦優化；關閉則 / 完全回到原廠對焦策略。
+   3 | 對焦策略: 開啟
+       ? 啟用以下對焦規則。關閉則使 / 用原廠對焦。
    4 | 跟隨主體識別: 關閉
-       ? 依主體識別自動切換對應追 / 焦場景（如選人物自動切人 / 像活動）。 / 主體為自動或關閉時沿用手 / 動預設，對焦風格保持不變。
+       ? 按尼康的主體識別自動選擇場 / 景。設為自動或關閉時沿用手 / 動場景。
    5 | 場景預設: 野生動物
-       ? 選擇追焦場景預設（野生動 / 物、人像活動、運動抓拍、 / 交通賽車或自訂）。 / 關閉「跟隨主體識別」後可 / 手動切換。
+       ? 選擇拍攝題材。先關閉「跟隨 / 主體識別」才能在此選擇。
    6 | 對焦風格: 標準
-       ? 選擇追焦風格： / 標準（均衡）、松下風格 / （黏性強穩守主體）、索尼 / 風格（反應快瞬時咬合）、 / 融合（兼顧反應與黏性）。 / 切換主體時追焦風格保持不 / 變。
+       ? 標準均衡，松下風格更黏主 / 體，索尼風格切換更快。
    7 | 遮擋續追: 關閉
        ? 主體被樹幹、前景或路人短 / 暫遮擋時保持慣性續追，避 / 免立刻跑焦到背景。 / 需要頻繁快速切目標時可關 / 閉。
    8 | 部位穩定: 關閉
-       ? 減少主體轉身或快速移動時 / 焦點在眼部、頭部、身體之 / 間來回跳動，提升連拍合焦 / 率。
+       ? 防止對焦框在眼睛、頭部和身 / 體之間跳動。
    9 | 副路高清加速: 關閉
-       ? 啟用 Core2 副路高清算力 / （預設：開啟/自動連動）： / 開啟（自動連動）：相片自 / 動與人物 + 影片人物（建 / 議） / 僅人像放大：相片+影片啟 / 用 FACE_C2 遠景放大與 / BODYNP / 僅自動高清：相片 M1U480 / 480p 自動主體高清偵測 / 關閉：僅原廠單路（影片 / VIP 識別不受影響）。
+       ? 用更清晰的畫面尋找較小的人 / 臉和主體。用於拍照，以及影 / 片中的人物。
   10 | 進階設定 >
-       ? 進入進階對焦設定：調整防 / 背景搶焦、景深縮窗、 / Wave2 眼部輔助， / 並檢視即時運作計數。
+       ? 更多對焦規則和運作計數。
 [ja]
   status EL1 (A)
    0 | < 戻る
@@ -1451,113 +1449,113 @@
        ? 静止画の被写体検出が「鳥」 / のとき自動で動作し、設定は / 不要です。 / FWEXT に BIRDFIND.BIN と / BIRDEXAM.BIN が必要です。 / OFF: 標準の AF を使います。
    2 | 鳥 AF の設定 >
        ? 飛行とみなす速度、飛行時と / 静止時の手ブレ補正、ダイナ / ミックエリア AF、FTZ の / フォーカスリミッター。
-   3 | AI AF 強化: ON
-       ? 拡張 AI 追尾エンジンのマス / タースイッチです。 / オフにすると純正 AF 動作へ / 戻ります。
+   3 | AF 方式: ON
+       ? 以下の AF 設定を使います。 / OFF はカメラ標準の AF で / す。
    4 | 被写体検出に連動: OFF
-       ? 被写体検出に合わせて追尾シ / ーンを自動切替します。 / 自動/OFF 時は手動設定を使 / い、AF スタイルは固定です。
+       ? 被写体検出に合わせてシーン / を選びます。オートと OFF / では手動の設定のままです。
    5 | シーン設定: 動物
-       ? 追尾シーン（動物・人物・ス / ポーツ・乗り物・カスタム） / を選びます。 / 連動中は変更できません。
+       ? 撮影する対象です。選ぶには / 「被写体検出に連動」を OFF / にします。
    6 | AF スタイル: 標準
-       ? 追尾の挙動を選びます： / 標準、パナソニック風（粘り / 重視）、ソニー風（即応重視） / 、MIX。 / シーン変更時も維持されます。
+       ? 標準は中間、パナソニック風 / は粘り強く、ソニー風は素早 / く切り替えます。
    7 | 一時見失い追尾: OFF
        ? 被写体が障害物で一時的に隠 / れても追尾を維持します。 / 素早く別対象へ移りたい時は / オフにします。
    8 | 瞳・部位安定: OFF
-       ? 被写体が動く際の目・頭・体 / ボックス間の細かな跳ねを抑 / え、連写時の歩留まりを高め / ます。
+       ? 枠が目、頭、体の間で飛ぶの / を防ぎます。
    9 | Core2 高画質補助: OFF
-       ? Core2 高画質補助（既定：ON / 自動連動）： / ON（自動連動）：静止画は自 / 動・人物、動画は人物に対応 / 人物のみ：静止画+動画 / FACE_C2 拡大と BODYNP / 自動 HD 480：静止画 M1U480 / 高解像度検出 / OFF：純正のみ（動画 VIP 認 / 識は有効）。
+       ? より細かい画像で小さな顔や / 被写体を探します。写真と、 / 動画の人物で働きます。
   10 | 詳細設定 >
-       ? 詳細設定を開きます：背景抜 / け防止、深度 ROI、Wave2 補 / 助、リアルタイム動作回数を / 確認できます。
+       ? その他の AF 設定と動作回数 / です。
   OK 0
     -> view 0 row 0 target 0x68c
-    first row Live Photo: On | now Live Photo: On
+    first row Film grain and glow: Off | now Film grain and glow: Off
   OKx2 0
-    -> view 1 row 0 target 0x68c
+    -> view 2 row 0 target 0x68c
     first row < Back | now < Back
   OK 1
     af bird=0
     -> view 10 row 0 target 0x68c
-    first row < Back | now Enable Bird AF Boost (beta): On
+    first row < Back | now Bird AF boost (beta): On
   OKx2 1
     af bird=0
     af bird=0
     -> view 10 row 1 target 0x68c
-    first row < Back | now Enable Bird AF Boost (beta): On
+    first row < Back | now Bird AF boost (beta): On
   OK 2
     -> view 16 row 0 target 0x68c
-    first row < Back | now VR while perched: Off
+    first row < Back | now VR while perched: Camera setting
   OKx2 2
     af bird flight=0 vr=0x1 switches=0
     -> view 16 row 2 target 0x68c
-    first row < Back | now VR while perched: Off
+    first row < Back | now VR while perched: Camera setting
   OK 3
     af master=0 preset=0 pol=0 b1=0 wave2=1
     -> view 10 row 0 target 0x68c
-    first row < Back | now AI AF Enhancement: On
+    first row < Back | now AF strategy: On
   OKx2 3
     af master=0 preset=0 pol=0 b1=0 wave2=1
     af master=0 preset=0 pol=0 b1=0 wave2=1
     -> view 10 row 3 target 0x68c
-    first row < Back | now AI AF Enhancement: On
+    first row < Back | now AF strategy: On
   OK 4
     af follow=1
     -> view 10 row 0 target 0x68c
-    first row < Back | now Follow Subject Detection: Off
+    first row < Back | now Follow subject detection: Off
   OKx2 4
     af follow=1
     af follow=1
     -> view 10 row 4 target 0x68c
-    first row < Back | now Follow Subject Detection: Off
+    first row < Back | now Follow subject detection: Off
   OK 5
     af master=1 preset=1 pol=0x11 b1=0x1 wave2=1
     -> view 10 row 0 target 0x68c
-    first row < Back | now Scene Preset: Wildlife
+    first row < Back | now Scene: Wildlife
   OKx2 5
     af master=1 preset=1 pol=0x11 b1=0x1 wave2=1
     af master=1 preset=1 pol=0x11 b1=0x1 wave2=1
     -> view 10 row 5 target 0x68c
-    first row < Back | now Scene Preset: Wildlife
+    first row < Back | now Scene: Wildlife
   OK 6
     af master=1 preset=0 pol=0 b1=0x40000000 wave2=1
     -> view 10 row 0 target 0x68c
-    first row < Back | now AF Style: Standard
+    first row < Back | now AF style: Standard
   OKx2 6
     af master=1 preset=0 pol=0 b1=0x40000000 wave2=1
     af master=1 preset=0 pol=0 b1=0x40000000 wave2=1
     -> view 10 row 6 target 0x68c
-    first row < Back | now AF Style: Standard
+    first row < Back | now AF style: Standard
   OK 7
     af master=1 preset=0 pol=0x2 b1=0x8 wave2=1
     -> view 10 row 0 target 0x68c
-    first row < Back | now Occlusion Coast: Off
+    first row < Back | now Hold behind obstacles: Off
   OKx2 7
     af master=1 preset=0 pol=0x2 b1=0x8 wave2=1
     af master=1 preset=0 pol=0x2 b1=0x8 wave2=1
     -> view 10 row 7 target 0x68c
-    first row < Back | now Occlusion Coast: Off
+    first row < Back | now Hold behind obstacles: Off
   OK 8
     af master=1 preset=0 pol=0x8 b1=0x4 wave2=1
     -> view 10 row 0 target 0x68c
-    first row < Back | now Part Stability: Off
+    first row < Back | now Steady eye and head: Off
   OKx2 8
     af master=1 preset=0 pol=0x8 b1=0x4 wave2=1
     af master=1 preset=0 pol=0x8 b1=0x4 wave2=1
     -> view 10 row 8 target 0x68c
-    first row < Back | now Part Stability: Off
+    first row < Back | now Steady eye and head: Off
   OK 9
     af c2=1
     -> view 10 row 0 target 0x68c
-    first row < Back | now Core 2 HD Sub-NPU: Off
+    first row < Back | now High-detail detection: Off
   OKx2 9
     af c2=1
     af c2=1
     -> view 10 row 9 target 0x68c
-    first row < Back | now Core 2 HD Sub-NPU: Off
+    first row < Back | now High-detail detection: Off
   OK 10
     -> view 11 row 0 target 0x68c
-    first row < Back | now Advanced AF >
+    first row < Back | now Advanced >
   OKx2 10
     -> view 11 row 10 target 0x68c
-    first row < Back | now Advanced AF >
+    first row < Back | now Advanced >
   LEFT
     -> view 0 target 0x68c
 == view 11
@@ -1565,11 +1563,11 @@
   status Pure EL1 (A:)
    0 | < Back
        ? Return to the previous menu / page.
-   1 | Anti-Decoy Lock: Off
-       ? Reject sudden focus jumps / onto cluttered backgrounds, / fences, or high-contrast / foliage behind the subject.
-   2 | AF Depth Shrink: Off
-       ? Tighten the active AF ROI / around the subject's depth / plane to reduce foreground / and background interference.
-   3 | Wave 2 AI Eye: On
+   1 | Ignore background: Off
+       ? Stops the focus from jumping / to a busy background.
+   2 | Narrow area by depth: Off
+       ? Leaves out what is clearly / nearer or farther than the / subject.
+   3 | Eye assist: On
        ? Use Wave 2 AI eye cues to / keep focus locked on the / person's eye.
    4 | Status: P 0 B1 0 W2 0
        ? Live counters for tracking / interventions, AF ROI / shrinks, Wave 2 assists, and / Core 2 Sub-NPU inferences.
@@ -1578,9 +1576,9 @@
    0 | < 返回上一级
        ? 返回上一级菜单页面。
    1 | 防背景抢焦: 关闭
-       ? 背景杂乱、有栏杆或茂密枝 / 叶时抑制焦点突然脱锁甩到 / 背景上。
+       ? 防止焦点跳到杂乱的背景上。
    2 | 景深缩窗: 关闭
-       ? 结合景深距离差自动收紧有 / 效对焦窗口，减少前后景杂 / 物干扰。
+       ? 排除明显比主体更近或更远的 / 物体。
    3 | Wave2 眼部: 开启
        ? 利用 Wave2 眼部微距特征 / 辅助锁定人眼。
    4 | 状态: P 0 B1 0 W2 0
@@ -1590,9 +1588,9 @@
    0 | < 返回上一層
        ? 返回上一層選單頁面。
    1 | 防背景誤焦: 關閉
-       ? 背景雜亂、有欄杆或茂密枝 / 葉時抑制焦點突然脫鎖甩到 / 背景上。
+       ? 防止焦點跳到雜亂的背景上。
    2 | 景深縮窗: 關閉
-       ? 結合景深距離差自動收緊有 / 效對焦視窗，減少前後景雜 / 物干擾。
+       ? 排除明顯比主體更近或更遠的 / 物體。
    3 | Wave2 眼部: 開啟
        ? 利用 Wave2 眼部微距特徵 / 輔助鎖定人眼。
    4 | 狀態: P 0 B1 0 W2 0
@@ -1602,9 +1600,9 @@
    0 | < 戻る
        ? 前のメニュー画面に戻ります。
    1 | 背景抜け防止: OFF
-       ? 背景が複雑な場面で、背後の / 枝や柵へピントが抜けるのを / 抑えます。
+       ? ピントが背景に飛ぶのを防ぎ / ます。
    2 | 深度 ROI 最適化: OFF
-       ? 被写体との距離差に応じて / AF 範囲を絞り、前後ボケや / 障害物の影響を抑えます。
+       ? 被写体より明らかに近い物や / 遠い物を除きます。
    3 | Wave2 AI 補助: ON
        ? Wave2 の瞳情報を使い、人物 / の瞳へのピントを補助します。
    4 | 状態: P 0 B1 0 W2 0
@@ -1614,34 +1612,34 @@
     first row < Back | now < Back
   OKx2 0
     -> view 0 row 0 target 0x68c
-    first row Live Photo: On | now Live Photo: On
+    first row Film grain and glow: Off | now Film grain and glow: Off
   OK 1
     af master=1 preset=0 pol=0x1 b1=0 wave2=1
     -> view 11 row 0 target 0x68c
-    first row < Back | now Anti-Decoy Lock: Off
+    first row < Back | now Ignore background: Off
   OKx2 1
     af master=1 preset=0 pol=0x1 b1=0 wave2=1
     af master=1 preset=0 pol=0x1 b1=0 wave2=1
     -> view 11 row 1 target 0x68c
-    first row < Back | now Anti-Decoy Lock: Off
+    first row < Back | now Ignore background: Off
   OK 2
     af master=1 preset=0 pol=0 b1=0x3 wave2=1
     -> view 11 row 0 target 0x68c
-    first row < Back | now AF Depth Shrink: Off
+    first row < Back | now Narrow area by depth: Off
   OKx2 2
     af master=1 preset=0 pol=0 b1=0x3 wave2=1
     af master=1 preset=0 pol=0 b1=0x3 wave2=1
     -> view 11 row 2 target 0x68c
-    first row < Back | now AF Depth Shrink: Off
+    first row < Back | now Narrow area by depth: Off
   OK 3
     af master=1 preset=0 pol=0 b1=0 wave2=0
     -> view 11 row 0 target 0x68c
-    first row < Back | now Wave 2 AI Eye: On
+    first row < Back | now Eye assist: On
   OKx2 3
     af master=1 preset=0 pol=0 b1=0 wave2=0
     af master=1 preset=0 pol=0 b1=0 wave2=0
     -> view 11 row 3 target 0x68c
-    first row < Back | now Wave 2 AI Eye: On
+    first row < Back | now Eye assist: On
   OK 4
     -> view 11 row 0 target 0x68c
     first row < Back | now Status: P 0 B1 0 W2 0
@@ -1817,7 +1815,7 @@
     first row < Back | now < Back
   OKx2 0
     -> view 0 row 0 target 0x68c
-    first row Live Photo: On | now Live Photo: On
+    first row Film grain and glow: Off | now Film grain and glow: Off
   OK 1
     -> view 13 row 0 target 0x68c
     first row < Back | now Tap OK to delete: P C-10
@@ -1902,60 +1900,60 @@
    0 | < Back
        ? Return to the previous menu / page.
    1 | * Apple Live Photo
-       ? Choose Live Photo export / format: Apple Live Photo / (JPG+MOV), Android Motion / Photo (single JPG), or Dual / output (both).
+       ? Apple: photo and MOV. / Android: one JPG. Dual: both.
    2 |   Android Motion Photo
-       ? Choose Live Photo export / format: Apple Live Photo / (JPG+MOV), Android Motion / Photo (single JPG), or Dual / output (both).
+       ? Apple: photo and MOV. / Android: one JPG. Dual: both.
    3 |   Dual output
-       ? Choose Live Photo export / format: Apple Live Photo / (JPG+MOV), Android Motion / Photo (single JPG), or Dual / output (both).
+       ? Apple: photo and MOV. / Android: one JPG. Dual: both.
 [zh-CN]
   status 纯净模式 (A卡)
    0 | < 返回上一级
        ? 返回上一级菜单页面。
    1 | * Apple Live Photo
-       ? 选择实况照片导出格式： / Apple（JPG+MOV）、 / Android 动态照片（单 JPG / 内嵌视频）或双格式同时 / 输出。
+       ? 苹果：照片加 MOV。安卓：单 / 个 JPG。双输出：两者都存。
    2 |   Android Motion Photo
-       ? 选择实况照片导出格式： / Apple（JPG+MOV）、 / Android 动态照片（单 JPG / 内嵌视频）或双格式同时 / 输出。
+       ? 苹果：照片加 MOV。安卓：单 / 个 JPG。双输出：两者都存。
    3 |   双格式输出
-       ? 选择实况照片导出格式： / Apple（JPG+MOV）、 / Android 动态照片（单 JPG / 内嵌视频）或双格式同时 / 输出。
+       ? 苹果：照片加 MOV。安卓：单 / 个 JPG。双输出：两者都存。
 [zh-TW]
   status 純淨模式 (A卡)
    0 | < 返回上一層
        ? 返回上一層選單頁面。
    1 | * Apple Live Photo
-       ? 選擇實況照片匯出格式： / Apple（JPG+MOV）、 / Android 動態照片（單 JPG / 內嵌影片）或雙格式同時 / 輸出。
+       ? 蘋果：照片加 MOV。安卓：單 / 一 JPG。雙輸出：兩者都存。
    2 |   Android Motion Photo
-       ? 選擇實況照片匯出格式： / Apple（JPG+MOV）、 / Android 動態照片（單 JPG / 內嵌影片）或雙格式同時 / 輸出。
+       ? 蘋果：照片加 MOV。安卓：單 / 一 JPG。雙輸出：兩者都存。
    3 |   雙格式輸出
-       ? 選擇實況照片匯出格式： / Apple（JPG+MOV）、 / Android 動態照片（單 JPG / 內嵌影片）或雙格式同時 / 輸出。
+       ? 蘋果：照片加 MOV。安卓：單 / 一 JPG。雙輸出：兩者都存。
 [ja]
   status EL1 (A)
    0 | < 戻る
        ? 前のメニュー画面に戻ります。
    1 | * Apple Live Photo
-       ? ライブ写真の保存形式を選び / ます：Apple（JPG+MOV）、 / Android モーションフォト / （単一 JPG）、または両形式 / で保存。
+       ? Apple: 写真と MOV。 / Android: JPG 一つ。両方も / 選べます。
    2 |   Android Motion Photo
-       ? ライブ写真の保存形式を選び / ます：Apple（JPG+MOV）、 / Android モーションフォト / （単一 JPG）、または両形式 / で保存。
+       ? Apple: 写真と MOV。 / Android: JPG 一つ。両方も / 選べます。
    3 |   両形式で保存
-       ? ライブ写真の保存形式を選び / ます：Apple（JPG+MOV）、 / Android モーションフォト / （単一 JPG）、または両形式 / で保存。
+       ? Apple: 写真と MOV。 / Android: JPG 一つ。両方も / 選べます。
   OK 0
     -> view 1 row 0 target 0x68c
     first row < Back | now < Back
   OKx2 0
     -> view 0 row 0 target 0x68c
-    first row Live Photo: On | now Live Photo: On
+    first row Film grain and glow: Off | now Film grain and glow: Off
   OK 1
     live format=0
     -> view 1 row 0 target 0x68c
-    first row < Back | now Live Capture: On
+    first row < Back | now Record Live Photos: On
   OKx2 1
     live format=0
     live req=0 mute=1 key=9
     -> view 1 row 1 target 0x68c
-    first row < Back | now Live Capture: On
+    first row < Back | now Record Live Photos: On
   OK 2
     live format=1
     -> view 1 row 0 target 0x68c
-    first row < Back | now Live Format: Apple Live Photo
+    first row < Back | now Format: Apple Live Photo
   OKx2 2
     live format=1
     -> view 14 row 0 target 0x68c
@@ -1963,12 +1961,12 @@
   OK 3
     live format=2
     -> view 1 row 0 target 0x68c
-    first row < Back | now Shutter Mute: On
+    first row < Back | now Mute shutter sound: On
   OKx2 3
     live format=2
     live req=1 mute=0 key=9
     -> view 1 row 3 target 0x68c
-    first row < Back | now Shutter Mute: On
+    first row < Back | now Mute shutter sound: On
   LEFT
     -> view 1 target 0x68c
 == view 16
@@ -1978,10 +1976,10 @@
        ? Return to the previous menu / page.
    1 | Flight from: 1/1250
        ? From this shutter speed on a / bird is followed in flight, / slower as one that sits.
-   2 | VR while perched: Off
-       ? Off: as the camera is set. / VR off: a bird that sits gets / none. / A VR switch on the lens rules.
-   3 | VR in flight: Off
-       ? Off: as the camera is set. / VR off: a bird in flight gets / none. / A VR switch on the lens rules.
+   2 | VR while perched: Camera setting
+       ? VR while a bird sits still. / A VR switch on the lens rules.
+   3 | VR in flight: Camera setting
+       ? VR while a bird flies. / A VR switch on the lens rules.
    4 | Birds in Dynamic S/M/L: On
        ? This firmware finds the bird / in Dynamic-area AF, with the / frame in its true size. / Off: stock Nikon AF.
    5 | FTZ focus limiter: Off
@@ -1992,10 +1990,10 @@
        ? 返回上一级菜单页面。
    1 | 飞版对焦挡位: 1/1250
        ? 快门等于或快于所选值时， / 按飞行的鸟对焦；更慢时按 / 静止的鸟对焦。
-   2 | 静版减震: 关
-       ? 关：用相机当前的减震设定。 / 减震关闭：静版挡位不减震。 / 镜头有减震开关时以镜头为 / 准。
-   3 | 飞版减震: 关
-       ? 关：用相机当前的减震设定。 / 减震关闭：飞版挡位不减震。 / 镜头有减震开关时以镜头为 / 准。
+   2 | 静版减震: 相机设定
+       ? 鸟静止时使用的减震模式。 / 镜头有减震开关时以镜头为 / 准。
+   3 | 飞版减震: 相机设定
+       ? 鸟飞行时使用的减震模式。 / 镜头有减震开关时以镜头为 / 准。
    4 | 解锁多点SML识别: 开启
        ? 动态区域 AF（S、M、L）由 / 本固件识别鸟类并对焦，框 / 按鸟的实际大小显示。 / 关闭则使用原厂对焦。
    5 | 解锁FTZ限位器: 关闭
@@ -2006,10 +2004,10 @@
        ? 返回上一層選單頁面。
    1 | 飛版對焦檔位: 1/1250
        ? 快門等於或快於所選值時， / 按飛行的鳥對焦；更慢時按 / 靜止的鳥對焦。
-   2 | 靜版減震: 關
-       ? 關：用相機目前的減震設定。 / 減震關閉：靜版檔位不減震。 / 鏡頭有減震開關時以鏡頭為 / 準。
-   3 | 飛版減震: 關
-       ? 關：用相機目前的減震設定。 / 減震關閉：飛版檔位不減震。 / 鏡頭有減震開關時以鏡頭為 / 準。
+   2 | 靜版減震: 相機設定
+       ? 鳥靜止時使用的減震模式。 / 鏡頭有減震開關時以鏡頭為 / 準。
+   3 | 飛版減震: 相機設定
+       ? 鳥飛行時使用的減震模式。 / 鏡頭有減震開關時以鏡頭為 / 準。
    4 | 解鎖多點SML識別: 開啟
        ? 動態區域 AF（S、M、L）由 / 本固件識別鳥類並對焦，框 / 按鳥的實際大小顯示。 / 關閉則使用原廠對焦。
    5 | 解鎖FTZ限位器: 關閉
@@ -2020,10 +2018,10 @@
        ? 前のメニュー画面に戻ります。
    1 | 飛行モードにする速度: 1/1250
        ? この速度以上では飛ぶ鳥とし / て、遅いときは止まった鳥と / して AF を行います。
-   2 | 静止時の手ブレ補正: OFF
-       ? OFF: カメラの設定のまま。 / 補正しない：止まった鳥では / 補正しません。 / レンズの VR スイッチが優先 / です。
-   3 | 飛行時の手ブレ補正: OFF
-       ? OFF: カメラの設定のまま。 / 補正しない：飛ぶ鳥では補正 / しません。 / レンズの VR スイッチが優先 / です。
+   2 | 静止時の手ブレ補正: カメラの設定
+       ? 止まった鳥での手ブレ補正で / す。 / レンズの VR スイッチが優先 / です。
+   3 | 飛行時の手ブレ補正: カメラの設定
+       ? 飛ぶ鳥での手ブレ補正です。 / レンズの VR スイッチが優先 / です。
    4 | ダイナミック S/M/L で鳥認識: ON
        ? ダイナミックエリア AF でも / 鳥を認識し、枠は実際の大き / さで表示します。 / OFF: 標準の AF を使います。
    5 | FTZ フォーカスリミッター: OFF
@@ -2033,7 +2031,7 @@
     first row < Back | now < Back
   OKx2 0
     -> view 0 row 0 target 0x68c
-    first row Live Photo: On | now Live Photo: On
+    first row Film grain and glow: Off | now Film grain and glow: Off
   OK 1
     af bird flight=6 vr=0 switches=0
     -> view 16 row 0 target 0x68c
@@ -2046,21 +2044,21 @@
   OK 2
     af bird flight=0 vr=0x1 switches=0
     -> view 16 row 0 target 0x68c
-    first row < Back | now VR while perched: Off
+    first row < Back | now VR while perched: Camera setting
   OKx2 2
     af bird flight=0 vr=0x1 switches=0
     af bird flight=0 vr=0x1 switches=0
     -> view 16 row 2 target 0x68c
-    first row < Back | now VR while perched: Off
+    first row < Back | now VR while perched: Camera setting
   OK 3
     af bird flight=0 vr=0x4 switches=0
     -> view 16 row 0 target 0x68c
-    first row < Back | now VR in flight: Off
+    first row < Back | now VR in flight: Camera setting
   OKx2 3
     af bird flight=0 vr=0x4 switches=0
     af bird flight=0 vr=0x4 switches=0
     -> view 16 row 3 target 0x68c
-    first row < Back | now VR in flight: Off
+    first row < Back | now VR in flight: Camera setting
   OK 4
     af bird flight=0 vr=0 switches=0x1
     -> view 16 row 0 target 0x68c
@@ -2088,8 +2086,8 @@
        ? Safe Bypass is active: all / extension hooks are dormant / and the camera runs as stock / firmware.
    1 | Create FWEXT/ on Card
        ? Create the FWEXT folder on / the active memory card so / extension configs and AI / models can load / automatically.
-   2 | Diagnostics & Reset
-       ? Inspect firmware version, / config save counts, module / status, or reset all / extension settings back to / defaults.
+   2 | Diagnostics
+       ? Firmware version, saved / settings and counters.
    3 | Back
        ? Return to the previous menu / page.
 [zh-CN]
@@ -2098,8 +2096,8 @@
        ? 当前处于安全旁路模式：全 / 部扩展功能均已暂停，相机 / 完全按原厂固件逻辑运行。
    1 | 在存储卡创建 FWEXT 目录
        ? 在当前存储卡根目录创建 / FWEXT 文件夹。 / 创建后即可自动加载扩展配 / 置文件与 AI 模型。
-   2 | 诊断与恢复默认
-       ? 查看扩展固件版本、配置保 / 存记录、各模块运行状态， / 或一键将全部扩展设置恢复 / 为默认值。
+   2 | 诊断信息
+       ? 固件版本、设置保存记录和 / 运行计数。
    3 | 返回
        ? 返回上一级菜单页面。
 [zh-TW]
@@ -2108,8 +2106,8 @@
        ? 目前處於安全旁路模式：全 / 部擴展功能均已暫停，相機 / 完全按原廠韌體邏輯運作。
    1 | 在記憶卡建立 FWEXT 目錄
        ? 在目前記憶卡根目錄建立 / FWEXT 資料夾。 / 建立後即可自動載入擴展設 / 定檔與 AI 模型。
-   2 | 系統與恢復預設
-       ? 檢視擴展韌體版本、設定儲 / 存記錄、各模組運作狀態， / 或一鍵將全部擴展設定恢復 / 為預設值。
+   2 | 診斷資訊
+       ? 韌體版本、設定儲存記錄和 / 運作計數。
    3 | 返回
        ? 返回上一層選單頁面。
 [ja]
@@ -2118,8 +2116,8 @@
        ? セーフバイパス動作中です。 / すべての拡張機能は停止し、 / 純正ファームウェアと同様に / 動作します。
    1 | カードに FWEXT 作成
        ? カードに FWEXT フォルダー / を作成します。 / 作成すると拡張設定と AI モ / デルが有効になります。
-   2 | 情報と初期化
-       ? 拡張バージョン、設定保存回 / 数、各モジュールの状態確認、 / および拡張設定の初期化を行 / います。
+   2 | 診断情報
+       ? バージョン、設定の保存回数、 / 動作回数を表示します。
    3 | 戻る
        ? 前のメニュー画面に戻ります。
   OK 0
@@ -2139,10 +2137,10 @@
     first row Extensions dormant (0 B) | now Create FWEXT/ on Card
   OK 2
     -> view 5 row 0 target 0x68c
-    first row < Back | now Config Saves: OK 0 ERR 0
+    first row < Back | now Settings saved: OK 0 ERR 0
   OKx2 2
     -> view 5 row 2 target 0x68c
-    first row < Back | now Config Saves: OK 0 ERR 0
+    first row < Back | now Settings saved: OK 0 ERR 0
   OK 3
     -> view 0 row 3 target 0x297
     first row Extensions dormant (0 B) | now Back
@@ -2159,8 +2157,8 @@
        ? Safe Bypass is active: all / extension hooks are dormant / and the camera runs as stock / firmware.
    1 | Delete SAFE.FLAG & restart
        ? SAFE.FLAG was detected on the / card, forcing safe bypass. / Delete SAFE.FLAG on a / computer and restart to / re-enable extensions.
-   2 | Diagnostics & Reset
-       ? Inspect firmware version, / config save counts, module / status, or reset all / extension settings back to / defaults.
+   2 | Diagnostics
+       ? Firmware version, saved / settings and counters.
    3 | Back
        ? Return to the previous menu / page.
 [zh-CN]
@@ -2169,8 +2167,8 @@
        ? 当前处于安全旁路模式：全 / 部扩展功能均已暂停，相机 / 完全按原厂固件逻辑运行。
    1 | 删除卡上 SAFE.FLAG 后重启
        ? 检测到存储卡存在 / SAFE.FLAG，已强制进入安 / 全旁路。 / 请用电脑删除卡内 / SAFE.FLAG 后重启相机以恢 / 复扩展。
-   2 | 诊断与恢复默认
-       ? 查看扩展固件版本、配置保 / 存记录、各模块运行状态， / 或一键将全部扩展设置恢复 / 为默认值。
+   2 | 诊断信息
+       ? 固件版本、设置保存记录和 / 运行计数。
    3 | 返回
        ? 返回上一级菜单页面。
 [zh-TW]
@@ -2179,8 +2177,8 @@
        ? 目前處於安全旁路模式：全 / 部擴展功能均已暫停，相機 / 完全按原廠韌體邏輯運作。
    1 | 刪除卡上 SAFE.FLAG 後重啟
        ? 偵測到記憶卡存在 / SAFE.FLAG，已強制進入安 / 全旁路。 / 請用電腦刪除卡內 / SAFE.FLAG 後重啟相機以恢 / 復擴展。
-   2 | 系統與恢復預設
-       ? 檢視擴展韌體版本、設定儲 / 存記錄、各模組運作狀態， / 或一鍵將全部擴展設定恢復 / 為預設值。
+   2 | 診斷資訊
+       ? 韌體版本、設定儲存記錄和 / 運作計數。
    3 | 返回
        ? 返回上一層選單頁面。
 [ja]
@@ -2189,8 +2187,8 @@
        ? セーフバイパス動作中です。 / すべての拡張機能は停止し、 / 純正ファームウェアと同様に / 動作します。
    1 | SAFE.FLAG 削除後に再起動
        ? カード上の SAFE.FLAG によ / り安全停止中です。 / PC で SAFE.FLAG を削除して / 再起動してください。
-   2 | 情報と初期化
-       ? 拡張バージョン、設定保存回 / 数、各モジュールの状態確認、 / および拡張設定の初期化を行 / います。
+   2 | 診断情報
+       ? バージョン、設定の保存回数、 / 動作回数を表示します。
    3 | 戻る
        ? 前のメニュー画面に戻ります。
   OK 0
@@ -2207,10 +2205,10 @@
     first row Extensions dormant (0 B) | now Delete SAFE.FLAG & restart
   OK 2
     -> view 5 row 0 target 0x68c
-    first row < Back | now Config Saves: OK 0 ERR 0
+    first row < Back | now Settings saved: OK 0 ERR 0
   OKx2 2
     -> view 5 row 2 target 0x68c
-    first row < Back | now Config Saves: OK 0 ERR 0
+    first row < Back | now Settings saved: OK 0 ERR 0
   OK 3
     -> view 0 row 3 target 0x297
     first row Extensions dormant (0 B) | now Back
