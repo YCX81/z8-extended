@@ -31,16 +31,24 @@ void filmsim_play_pressed(void);
 uint32_t filmsim_play_sequence(void);
 uint32_t filmsim_runtime_pool_suspend(void);
 void     filmsim_runtime_pool_resume(void);
+/* Return idle fixed NFSP arenas to Class 0x24 before a stock layout switch
+ * (notably Menu -> Playback) may need the contiguous playback carve. */
+void     filmsim_runtime_release_idle_arenas(void);
 
 /* C 4.67 True Asynchronous Background HDF/Grain coordination ('HDA1'):
- * - playback_enter(): O(1) non-blocking Playback priority handoff (0 ms HDF wait!).
- *   Pauses Layer 0 / Live without suspending or waiting on the independent Async HDF pool.
- * - playback_exit(): clears Playback priority so deferred HDF DCF .JPG commits drain cleanly.
+ * - playback_enter(): wait boundedly for the target NFSP/active HDA shot to
+ *   reach its handoff state, then return idle fixed arenas before the layout switch.
+ * - playback_exit(): clear Playback priority and drain state so deferred HDF
+ *   DCF .JPG commits and queued NFSP shots drain cleanly.
  * - async_hdf(): returns initialized Z8HdfAsyncEngine* when active, else NULL.
  * - async_is_busy(): 1 while async FIFO has in-flight XM6 or atomic commit work.
  * - notify_dcf_closed(): feeds closed DSC_xxxx.JPG events from src-fix37/runtime.c. */
 struct z8_hdf_async_engine *filmsim_runtime_async_hdf(void);
 void filmsim_runtime_playback_enter(void);
+/* Mark an already-open real playback without blocking the worker/UI path. */
+void filmsim_runtime_playback_mark(void);
+/* Promote a pending PLAY once either the playback view or photo playback page is active. */
+void filmsim_runtime_playback_sync(void);
 void filmsim_runtime_playback_exit(void);
 int  filmsim_runtime_async_is_busy(void);
 int  filmsim_hda_path_pending(const char *path);
