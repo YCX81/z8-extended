@@ -525,7 +525,7 @@ Expands Photo & Video Custom Picture Controls from 9 stock slots (`C-1..C-9`) up
 
 ### High-Speed Burst Rate (`modules/hs-rate`, C30 at 40 fps and C120 at 140 fps)
 
-This option appears only in builds that include `--with-nfp` (or `--with-nfp-bundle`), because it uses the NFP `v0.5.2` RAW pre-capture pipeline. Builds without NFP do not contain the module and keep all stock burst rates.
+This option appears only in builds that include `--with-nfp` (or `--with-nfp-bundle` / `--with-nfp-toolkit`), because it uses the NFP `v0.5.2` RAW pre-capture pipeline. Builds without NFP do not contain the module and keep all stock burst rates.
 
 1. Open `Setup Menu → Z8 Extensions → Burst speed`.
 2. Select `C30 speed` to switch between `30 fps` (default) and `40 fps`.

@@ -217,6 +217,21 @@ def scan_physical_aliases_dual(img: bytes, banks: list[tuple[str, int, int]]) ->
     regs: dict[int, tuple[int, int]] = {}
     for i, w in enumerate(text_words):
         if (w & 0xDF800000) != 0xD2800000:
+            # This is not a MOVZ/MOVK: invalidate every register it may write. The data-processing
+            # and load/store classes put Rd/Rt in bits 4:0 (load/store pairs also write Rt2 in
+            # bits 14:10). Branch/system boundaries end the straight-line window for all registers.
+            # Without this, a stale value from an earlier MOVZ/MOVK chain could be combined with a
+            # later unrelated MOVK and fabricate an alias the instruction stream never computes.
+            if ((w >> 25) & 0xF) in (0b1010, 0b1011):
+                regs.clear()
+                continue
+            d = w & 31
+            if d != 31:
+                regs.pop(d, None)
+            if (w & 0x38000000) == 0x28000000:  # load/store pair: Rt2 in bits 14:10
+                d2 = (w >> 10) & 31
+                if d2 != 31:
+                    regs.pop(d2, None)
             continue
         op = w & 0xFF800000
         reg = w & 31
@@ -992,6 +1007,7 @@ def run_build(
     font_path: Path | None = None,
     with_nfp_repo: Path | None = None,
     with_nfp_bundle: Path | None = None,
+    with_nfp_toolkit: Path | None = None,
     with_spaf_repo: Path | None = None,
     with_z8ui_repo: Path | None = None,
     bird_spaf_gates: bool = False,
@@ -1003,6 +1019,10 @@ def run_build(
     """Execute full Stage 0-4 modular build from official Z_8_0311.bin."""
     if os.name != 'posix':
         raise RuntimeError('From-source AArch64 compilation requires Linux, WSL2, or POSIX LLVM 21 toolchain')
+    if with_nfp_toolkit is not None and (
+        with_nfp_repo is not None or with_nfp_bundle is not None
+    ):
+        raise ValueError('--with-nfp-toolkit cannot be combined with --with-nfp or --with-nfp-bundle')
 
     ui_direct_paint = bool(ui_direct_paint or plan.get('ui_direct_paint'))
     missing = check_paths_for_plan(plan, font_path=font_path, with_z8ui_repo=with_z8ui_repo)
@@ -1059,11 +1079,21 @@ def run_build(
     if plan['compat_nfp_enabled']:
         bundle_dir = with_nfp_bundle
         if bundle_dir is None:
-            if with_nfp_repo is None:
-                raise ValueError('compat/nfp enabled: pass --with-nfp <upstream-repo> or --with-nfp-bundle <dir>')
-            print('=== [Stage 0 / compat/nfp] Relocating external upstream NikonFirmwarePatch v0.5.2 ===', flush=True)
             reloc_mod = load_mod('z8ext_relocate_nfp', REPO_ROOT / 'compat/nfp/relocate_nfp.py')
-            bundle_dir = reloc_mod.build_relocated_bundle(with_nfp_repo, stock_main_path, s0 / 'nfp_relocated')
+            if with_nfp_toolkit is not None:
+                print('=== [Stage 0 / compat/nfp] Using explicit NFP v0.5.2 toolkit prebuilt units ===', flush=True)
+                toolkit_root, _ = reloc_mod.resolve_nfp_toolkit(with_nfp_toolkit)
+                bundle_dir = reloc_mod.build_relocated_bundle(
+                    toolkit_root, stock_main_path, s0 / 'nfp_relocated', toolkit=with_nfp_toolkit
+                )
+            else:
+                if with_nfp_repo is None:
+                    raise ValueError(
+                        'compat/nfp enabled: pass --with-nfp <upstream-repo>, '
+                        '--with-nfp-toolkit <toolkit-dir>, or --with-nfp-bundle <dir>'
+                    )
+                print('=== [Stage 0 / compat/nfp] Relocating external upstream NikonFirmwarePatch v0.5.2 ===', flush=True)
+                bundle_dir = reloc_mod.build_relocated_bundle(with_nfp_repo, stock_main_path, s0 / 'nfp_relocated')
         apply_nfp = load_mod('z8ext_apply_nfp', REPO_ROOT / 'compat/nfp/apply_nfp.py')
         nfp_receipt = apply_nfp.apply(img, bundle_dir=bundle_dir)
         end = apply_nfp.compact_language_blocks(img)

@@ -61,7 +61,7 @@
 | **`modules/filmsim-hdf`** | 必选 | **胶片模拟与光学 HDF（`C 4.71`）**：三风格光学 HDF（`标准` / `黑柔` / `白柔`）+ 18 档扭曲环面胶片颗粒（**固件内置洁净室算法合成，免外置文件开箱即用**；亦支持卡上自定义 `ZF_GRAIN.BIN` 自动优先覆盖）、**HDA1 后台异步调色**（连拍安全有界任务池 + 回放延迟提交 DCF，连拍与回放零卡顿）、**HIF10 10-bit HEIF XM6 DSP** 加速、**自动图像查看**等比缩放预览以及 **RAW（`.NEF`）预览**支持。 |
 | **`modules/lut-3d`** | **可选** | 流式 `.cube` 解析器、照片拍摄菜单第 47 行（`Page 0x5D6`）、528 KiB L2 常驻实时预览、静态 JPEG 调色（`.NEF` 零差异）。使用 `--disable lut-3d` / `--profile core-no-lut` 关闭可释放 128 KiB ROM 并保证 EVF/AF-C 稳帧 60 fps（同时完整保留光学 HDF + Zf 颗粒）。 |
 | **`modules/lut-dial`** | **可选** | **前拨轮切换 LUT**：按住已分配「设定优化校准」的按键时，前拨轮在原厂拨轮界面里选择卡上的任意 LUT；还可以把「选择 LUT」放到照片 `i` 菜单的格子里（`f1`）。原厂 20 款创意优化校准仍用前拨轮调节效果级别。只在 LUT 总开关开启时有效，依赖 `lut-3d`。使用 `--disable lut-dial` 可不包含。 |
-| **`modules/hs-rate`** | **可选** | **连拍速度（C30 40 张/秒、C120 140 张/秒）**：将 C30 从 30 张/秒提升到 40 张/秒（支持 FX 和 DX），并将 C120 从 120 张/秒提升到 140 张/秒（FX，最慢快门 1/160 秒），在「设定 → Z8 扩展设置 → 连拍速度」开关，默认关闭。输出走 `compat/nfp`（`v0.5.2`）的 RAW 预拍管线，因此只在带 `--with-nfp`（或 `--with-nfp-bundle`）的构建里启用，其余构建链接零开销桩。使用 `--disable hs-rate` 关闭。 |
+| **`modules/hs-rate`** | **可选** | **连拍速度（C30 40 张/秒、C120 140 张/秒）**：将 C30 从 30 张/秒提升到 40 张/秒（支持 FX 和 DX），并将 C120 从 120 张/秒提升到 140 张/秒（FX，最慢快门 1/160 秒），在「设定 → Z8 扩展设置 → 连拍速度」开关，默认关闭。输出走 `compat/nfp`（`v0.5.2`）的 RAW 预拍管线，因此只在带 `--with-nfp`（或 `--with-nfp-bundle` / `--with-nfp-toolkit`）的构建里启用，其余构建链接零开销桩。使用 `--disable hs-rate` 关闭。 |
 | **`modules/c-burst`** | **可选（默认关闭，测试版）** | **C 系列连拍写满不停**：`C15`、`C30`、`C60`、`C120` 拍 RAW 时，缓存写满后降速继续拍，不停拍；快门声也从平稳的连续声变成一声一声的，靠听就知道满了。剩余张数一张一张地显示。只拍 JPEG 时，写满仍会停。只在带 `--with-nfp` 的构建里有。用 `--enable c-burst` 启用，见[使用说明](docs/features-and-usage.zh-CN.md#c-系列连拍缓存写满以后--enable-c-burst)。 |
 | **`modules/bird-af`** | **可选** | **鸟类对焦增强（beta）**：照片模式下主体识别选「鸟类」即自动运行；自定义设定 a1–a3 与对焦限位器对它同样有效。主路在全画面找鸟（`BIRDFIND.BIN`），副路逐个放大检查（`BIRDEXAM.BIN`，Core 2），同一套规则在树枝、多鸟与短暂丢失时锁住同一只鸟，并按距离层从相位格读取它的距离。使用 `--disable bird-af` 去掉；未装模块或缺少这两个文件时，鸟类由原厂固件处理。 |
 | **`modules/burst-precapture`** | **可选（默认关闭，测试版）** | **CL / CH RAW 预拍**：和 C 系列一样由 `d3` 预拍开关控制，`CL`、`CH` 每一档速度都能用。半按可以一直按住；全按时，保留 `d3` 时间之前到松开为止的照片（每秒 20 张时最多 0.5 秒，选 1 秒也一样）。其余照片在图像处理之前就丢弃，不会把缓存占满。`d3` 关闭时，`CL`、`CH` 和原厂一样。用 `--enable burst-precapture` 启用，见[使用说明](docs/features-and-usage.zh-CN.md#cl--ch-raw-预拍--enable-burst-precapture)。 |
@@ -118,7 +118,9 @@
 ```bash
 git clone https://github.com/YCX81/z8-extended.git && cd z8-extended
 
-# 探测本机工具链（Python、Clang 21、LLVM 工具、内置字体与容器兜底）
+# 创建虚拟环境，探测本机工具链（Python、Clang 21、LLVM 工具、内置字体与容器兜底）
+python3 -m venv .venv
+source .venv/bin/activate
 python3 -B compat/nfp/packager.py --probe-toolchain
 
 # 列出模块、配置档与无冲突 ROM Bank 规划
@@ -166,7 +168,16 @@ python3 -B compat/nfp/packager.py --patch \
   --groups video-recording,log-colour,still-photo-tools,raw-precapture \
   --version 04.71 --tag p3
 
-# D. 可选：叠加外部单点 AF 主体侦测适配器（South-Bridge v36-lite，外部仓库，不内置数据）
+# D. （Linux / WSL2 推荐）组合 z8-extended C 4.71 + NikonFirmwarePatch v0.5.2预编译补丁（非 Fork，需从仓库Releases下载NikonFirmwarePatch-v0.5.2-toolkit.zip并自行解压）
+python3 -B compat/nfp/packager.py --patch \
+  --stock /path/to/Z_8_0311.bin \
+  --output build/z8-extended-plus-nfp/Z_8_0471.bin \
+  --profile full \
+  --with-nfp-toolkit /path/to/nfp-toolkit \
+  --groups video-recording,log-colour,still-photo-tools,raw-precapture \
+  --version 04.71 --tag p3
+
+# E. 可选：叠加外部单点 AF 主体侦测适配器（South-Bridge v36-lite，外部仓库，不内置数据）
 git clone https://github.com/South-Bridge/z8-single-point-subject-detection.git /tmp/z8-single-point
 # 支持直接传给 build.py，也支持与 --with-nfp 一并传给 compat/nfp/packager.py：
 python3 -B compat/nfp/packager.py --patch \
@@ -181,14 +192,14 @@ python3 -B compat/nfp/packager.py --patch \
 # 校验成品固件包（CRC-16、外层 SHA-1、非 MAIN 原厂区一致性、机型标识与 build_id）
 python3 -B compat/nfp/packager.py --verify build/z8-extended-plus-nfp/Z_8_0471.bin
 
-# E. 可选：内置卡内 CUSTOM_SOUND WAV 快门声（固定体积打包）
+# F. 可选：内置卡内 CUSTOM_SOUND WAV 快门声（固定体积打包）
 python3 -B build.py \
   --stock /path/to/Z_8_0311.bin \
   --output-dir build/z8-extended-wav \
   --profile full --enable card-wav \
   --version 04.71 --tag p3
 
-# F. 可选：D9 成品包组合（SPAF，外部仓库）
+# G. 可选：D9 成品包组合（SPAF，外部仓库）
 python3 -B compat/d9/compose.py \
   --base /path/to/Z8_0471_d9_Unified_Diag/Z_8_0471.bin \
   --stock /path/to/Z_8_0311.bin \

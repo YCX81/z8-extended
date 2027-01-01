@@ -66,6 +66,28 @@ def _create_mock_upstream_nfp(root: Path, *, tag: str = 'v0.5.2', commit: str = 
     return root
 
 
+def _create_mock_nfp_toolkit(root: Path, *, tag: str = 'v0.5.2') -> Path:
+    """Create a minimal synthetic extracted NFP release toolkit with one prebuilt unit."""
+    _create_mock_upstream_nfp(root, tag=tag)
+    (root / 'patches').mkdir(parents=True, exist_ok=True)
+    unit = b'\x00\x01\x02\x03'
+    (root / 'resources' / 'mock-unit.bin').write_bytes(unit)
+    compiled = {
+        'schema': 1,
+        'units': {
+            'mock-unit': {
+                'bytes': len(unit),
+                'sha256': hashlib.sha256(unit).hexdigest(),
+                'symbols': {},
+            },
+        },
+    }
+    (root / 'resources' / 'compiled.json').write_text(
+        json.dumps(compiled, indent=2), encoding='utf-8',
+    )
+    return root
+
+
 def _create_mock_upstream_app(parent: Path) -> Path:
     """Create a minimal synthetic upstream macOS .app bundle for attach testing."""
     app = parent / 'Z8 Patch Builder.app'
@@ -256,6 +278,84 @@ class PackagerCliTests(unittest.TestCase):
             self.assertNotEqual(r_bad.returncode, 0)
             self.assertIn('Unknown NFP feature group', r_bad.stderr)
 
+    def test_dry_run_with_nfp_toolkit_and_conflicts(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            toolkit = _create_mock_nfp_toolkit(root / 'nfp-toolkit' / 'NikonFirmwarePatch-v0.5.2')
+            mock_nfp = _create_mock_upstream_nfp(root / 'mock-nfp')
+            bundle = root / 'bundle'
+            bundle.mkdir()
+
+            for toolkit_arg in (toolkit, toolkit / 'resources', toolkit.parent):
+                r = self._run_py(
+                    PACKAGER_PY, '--patch', '--profile', 'full',
+                    '--with-nfp-toolkit', str(toolkit_arg), '--dry-run',
+                )
+                self.assertEqual(r.returncode, 0, r.stderr)
+                d = json.loads(r.stdout)
+                self.assertTrue(d['ok'])
+                self.assertTrue(d['plan']['compat_nfp_enabled'])
+                self.assertTrue(d['nfp']['enabled'])
+                self.assertEqual(d['nfp']['source'], 'toolkit')
+                self.assertEqual(d['nfp']['toolkit_path'], str(toolkit.resolve()))
+                self.assertEqual(
+                    d['nfp']['toolkit_resources'], str((toolkit / 'resources').resolve())
+                )
+                self.assertEqual(d['nfp']['upstream_inspection']['detected_tag'], 'v0.5.2')
+                cmd = d['build_command']
+                self.assertIn('--with-nfp-toolkit', cmd)
+                self.assertEqual(
+                    cmd[cmd.index('--with-nfp-toolkit') + 1], str(toolkit.resolve())
+                )
+                self.assertNotIn('--with-nfp', cmd)
+                self.assertNotIn('--with-nfp-bundle', cmd)
+
+            # --with-nfp alone must stay in repo mode and never enable toolkit mode.
+            r_repo = self._run_py(
+                PACKAGER_PY, '--patch', '--profile', 'full',
+                '--with-nfp', str(mock_nfp), '--dry-run',
+            )
+            self.assertEqual(r_repo.returncode, 0, r_repo.stderr)
+            d_repo = json.loads(r_repo.stdout)
+            self.assertEqual(d_repo['nfp']['source'], 'repo')
+            self.assertIsNone(d_repo['nfp']['toolkit_path'])
+            self.assertIsNone(d_repo['nfp']['toolkit_resources'])
+            self.assertNotIn('--with-nfp-toolkit', d_repo['build_command'])
+
+            # No NFP source => NFP stays disabled.
+            r_none = self._run_py(PACKAGER_PY, '--patch', '--profile', 'full', '--dry-run')
+            self.assertEqual(r_none.returncode, 0, r_none.stderr)
+            d_none = json.loads(r_none.stdout)
+            self.assertFalse(d_none['plan']['compat_nfp_enabled'])
+            self.assertFalse(d_none['nfp']['enabled'])
+            self.assertEqual(d_none['nfp']['source'], 'none')
+            self.assertIsNone(d_none['nfp']['toolkit_path'])
+
+            # Toolkit is mutually exclusive with both other NFP sources.
+            for extra in (
+                ['--with-nfp', str(mock_nfp)],
+                ['--with-nfp-bundle', str(bundle)],
+            ):
+                r_bad = self._run_py(
+                    PACKAGER_PY, '--patch', '--profile', 'full',
+                    '--with-nfp-toolkit', str(toolkit), *extra, '--dry-run',
+                )
+                self.assertNotEqual(r_bad.returncode, 0)
+                self.assertIn('--with-nfp-toolkit cannot be combined', r_bad.stderr)
+                r_build_bad = self._run_py(
+                    REPO_ROOT / 'build.py', '--plan',
+                    '--with-nfp-toolkit', str(toolkit), *extra,
+                )
+                self.assertNotEqual(r_build_bad.returncode, 0)
+                self.assertIn('--with-nfp-toolkit cannot be combined', r_build_bad.stderr)
+
+            with self.assertRaisesRegex(ValueError, 'cannot be combined'):
+                packager.build_packager_plan(with_nfp=mock_nfp, with_nfp_toolkit=toolkit)
+            with self.assertRaisesRegex(ValueError, 'cannot be combined'):
+                packager.build_packager_plan(with_nfp_bundle=bundle, with_nfp_toolkit=toolkit)
+            with self.assertRaises(FileNotFoundError):
+                packager.build_packager_plan(with_nfp_toolkit=root / 'missing-toolkit')
+
     def test_missing_or_modified_bundled_font_never_uses_system_fonts(self):
         with tempfile.TemporaryDirectory() as td:
             missing = Path(td).resolve() / 'missing.ttf'
@@ -440,6 +540,48 @@ class MacOSBridgeTests(unittest.TestCase):
 
 
 class NonForkAndHygieneTests(unittest.TestCase):
+    def test_toolkit_resolver_validation_and_explicit_only_wiring(self):
+        from compat.nfp import relocate_nfp
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            toolkit = _create_mock_nfp_toolkit(root / 'nfp-toolkit' / 'NikonFirmwarePatch-v0.5.2')
+
+            got_root, got_resources = relocate_nfp.resolve_nfp_toolkit(toolkit)
+            self.assertEqual(got_root, toolkit.resolve())
+            self.assertEqual(got_resources, (toolkit / 'resources').resolve())
+            self.assertEqual(relocate_nfp.resolve_nfp_toolkit(toolkit / 'resources')[0], toolkit.resolve())
+            self.assertEqual(relocate_nfp.resolve_nfp_toolkit(toolkit.parent)[0], toolkit.resolve())
+
+            bad_tag = _create_mock_nfp_toolkit(
+                root / 'other' / 'NikonFirmwarePatch-v0.5.3', tag='v0.5.3'
+            )
+            with self.assertRaisesRegex(ValueError, 'release tag'):
+                relocate_nfp.resolve_nfp_toolkit(bad_tag)
+
+            missing_bin = _create_mock_nfp_toolkit(root / 'missing-bin' / 'toolkit')
+            (missing_bin / 'resources' / 'mock-unit.bin').unlink()
+            with self.assertRaisesRegex(ValueError, 'missing 1 prebuilt unit'):
+                relocate_nfp.resolve_nfp_toolkit(missing_bin)
+
+            with patch.object(relocate_nfp, '_run_relocate') as run:
+                with patch.object(relocate_nfp, 'resolve_nfp_toolkit') as resolve:
+                    relocate_nfp.build_relocated_bundle(
+                        root / 'repo', root / 'stock', root / 'out'
+                    )
+                    run.assert_called_once_with()
+                    resolve.assert_not_called()
+                    self.assertIsNone(relocate_nfp.TOOLKIT_RESOURCES)
+
+            with patch.object(relocate_nfp, '_run_relocate') as run:
+                relocate_nfp.build_relocated_bundle(
+                    toolkit, root / 'stock', root / 'out', toolkit=toolkit
+                )
+                run.assert_called_once_with()
+                self.assertEqual(
+                    relocate_nfp.TOOLKIT_RESOURCES, (toolkit / 'resources').resolve()
+                )
+
     def test_zero_vendored_upstream_nfp_files_in_macos_dir(self):
         forbidden_names = {
             'Z8PatchBuilder',
