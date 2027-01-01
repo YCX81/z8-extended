@@ -169,7 +169,6 @@ def main(argv: list[str] | None = None) -> int:
         with_nfp_repo=args.with_nfp,
         with_nfp_bundle=args.with_nfp_bundle,
         with_nfp_toolkit=args.with_nfp_toolkit,
-        with_nfp_toolkit=args.with_nfp_toolkit,
         with_spaf_repo=args.with_spaf,
         with_wav_repo=args.with_wav,
         with_z8ui_repo=args.with_z8ui,
