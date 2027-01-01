@@ -262,9 +262,11 @@ def scan_physical_aliases_dual(img: bytes, banks: list[tuple[str, int, int]], *,
                         'kind': 'lit_0x0A' if hi32 == 0x0A else 'lit_0x0E',
                     })
 
+
     mov_hits = _scan_alias_instructions(mv, TEXT_SCAN_LO, TEXT_SCAN_HI, alias_pages)
     for lo, hi in extra_text:
         mov_hits.extend(_scan_alias_instructions(mv, lo, hi, alias_pages))
+
     return {
         'banks_scanned': len(banks),
         'alias_pages': len(alias_pages) // 2,
@@ -1212,6 +1214,7 @@ def run_build(
     with_nfp_repo: Path | None = None,
     with_nfp_bundle: Path | None = None,
     with_wav_repo: Path | None = None,
+    with_nfp_toolkit: Path | None = None,
     with_spaf_repo: Path | None = None,
     with_z8ui_repo: Path | None = None,
     bird_spaf_gates: bool = False,
@@ -1223,6 +1226,10 @@ def run_build(
     """Execute full Stage 0-4 modular build from official Z_8_0311.bin."""
     if os.name != 'posix':
         raise RuntimeError('From-source AArch64 compilation requires Linux, WSL2, or POSIX LLVM 21 toolchain')
+    if with_nfp_toolkit is not None and (
+        with_nfp_repo is not None or with_nfp_bundle is not None
+    ):
+        raise ValueError('--with-nfp-toolkit cannot be combined with --with-nfp or --with-nfp-bundle')
 
     enabled = set(plan['enabled_modules'])
     af_runtime = 'af-runtime' in plan['core_services']
@@ -1283,11 +1290,21 @@ def run_build(
     if plan['compat_nfp_enabled']:
         bundle_dir = with_nfp_bundle
         if bundle_dir is None:
-            if with_nfp_repo is None:
-                raise ValueError('compat/nfp enabled: pass --with-nfp <upstream-repo> or --with-nfp-bundle <dir>')
-            print('=== [Stage 0 / compat/nfp] Relocating external upstream NikonFirmwarePatch v0.5.2 ===', flush=True)
             reloc_mod = load_mod('z8ext_relocate_nfp', REPO_ROOT / 'compat/nfp/relocate_nfp.py')
-            bundle_dir = reloc_mod.build_relocated_bundle(with_nfp_repo, stock_main_path, s0 / 'nfp_relocated')
+            if with_nfp_toolkit is not None:
+                print('=== [Stage 0 / compat/nfp] Using explicit NFP v0.5.2 toolkit prebuilt units ===', flush=True)
+                toolkit_root, _ = reloc_mod.resolve_nfp_toolkit(with_nfp_toolkit)
+                bundle_dir = reloc_mod.build_relocated_bundle(
+                    toolkit_root, stock_main_path, s0 / 'nfp_relocated', toolkit=with_nfp_toolkit
+                )
+            else:
+                if with_nfp_repo is None:
+                    raise ValueError(
+                        'compat/nfp enabled: pass --with-nfp <upstream-repo>, '
+                        '--with-nfp-toolkit <toolkit-dir>, or --with-nfp-bundle <dir>'
+                    )
+                print('=== [Stage 0 / compat/nfp] Relocating external upstream NikonFirmwarePatch v0.5.2 ===', flush=True)
+                bundle_dir = reloc_mod.build_relocated_bundle(with_nfp_repo, stock_main_path, s0 / 'nfp_relocated')
         apply_nfp = load_mod('z8ext_apply_nfp', REPO_ROOT / 'compat/nfp/apply_nfp.py')
         nfp_receipt = apply_nfp.apply(img, bundle_dir=bundle_dir)
         end = apply_nfp.compact_language_blocks(img)

@@ -61,6 +61,9 @@ def main(argv: list[str] | None = None) -> int:
                     help='Path to an unmodified local clone of upstream XinmiaoZhao/NikonFirmwarePatch (non-fork)')
     ap.add_argument('--with-nfp-bundle', type=Path, default=None,
                     help='Path to a pre-generated relocated NFP v0.5.2 bundle directory (from compat/nfp/relocate_nfp.py)')
+    ap.add_argument('--with-nfp-toolkit', type=Path, default=None,
+                    help='Path to an extracted official XinmiaoZhao/NikonFirmwarePatch v0.5.2 release toolkit '
+                         '(uses its bit-pinned prebuilt units; cannot be combined with --with-nfp or --with-nfp-bundle)')
     ap.add_argument('--with-spaf', type=Path, default=None,
                     help='Path to an unmodified local checkout of South-Bridge/z8-single-point-subject-detection (v36-lite)')
 
@@ -104,8 +107,12 @@ def main(argv: list[str] | None = None) -> int:
         ap.error('--ui-backend lvgl requires --with-z8ui <path>')
     if args.ui_backend != 'lvgl' and args.with_z8ui is not None:
         ap.error('--with-z8ui requires --ui-backend lvgl')
+    if args.with_nfp_toolkit is not None and (
+        args.with_nfp is not None or args.with_nfp_bundle is not None
+    ):
+        ap.error('--with-nfp-toolkit cannot be combined with --with-nfp or --with-nfp-bundle')
 
-    with_nfp = bool(args.with_nfp or args.with_nfp_bundle)
+    with_nfp = bool(args.with_nfp or args.with_nfp_bundle or args.with_nfp_toolkit)
     if 'hs-rate' in args.enable and not with_nfp:
         ap.error('--enable hs-rate requires --with-nfp or --with-nfp-bundle')
     plan = build_plan(
@@ -161,6 +168,7 @@ def main(argv: list[str] | None = None) -> int:
         font_path=args.font,
         with_nfp_repo=args.with_nfp,
         with_nfp_bundle=args.with_nfp_bundle,
+        with_nfp_toolkit=args.with_nfp_toolkit,
         with_spaf_repo=args.with_spaf,
         with_wav_repo=args.with_wav,
         with_z8ui_repo=args.with_z8ui,

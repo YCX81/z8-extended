@@ -54,6 +54,7 @@ from core.package.z8_package import (
 from core.pipeline.builder import BUNDLED_CJK_FONT, check_paths_for_plan, cjk_font_path
 from core.pipeline.builder import find_default_font as detect_default_cjk_font
 from core.pipeline.registry import build_plan, load_nfp_manifest, load_registry
+from compat.nfp.relocate_nfp import resolve_nfp_toolkit
 
 NFP_CANONICAL_GROUPS: tuple[str, ...] = (
     'video-recording',
@@ -539,8 +540,13 @@ def probe_toolchain(
     }
 
 
-def build_unified_catalog(with_nfp: Path | None = None) -> dict[str, Any]:
+def build_unified_catalog(
+    with_nfp: Path | None = None,
+    with_nfp_toolkit: Path | None = None,
+) -> dict[str, Any]:
     """Build a unified JSON catalog of z8-extended + optional external upstream NFP."""
+    if with_nfp_toolkit is not None and with_nfp is not None:
+        raise ValueError('--with-nfp-toolkit cannot be combined with --with-nfp')
     reg = load_registry()
     adapter = load_nfp_adapter_metadata()
 
@@ -568,7 +574,10 @@ def build_unified_catalog(with_nfp: Path | None = None) -> dict[str, Any]:
         'upstream_nfp': None,
     }
 
-    if with_nfp is not None:
+    if with_nfp_toolkit is not None:
+        toolkit_root, _ = resolve_nfp_toolkit(with_nfp_toolkit)
+        catalog['upstream_nfp'] = inspect_upstream_nfp_dir(Path(toolkit_root))
+    elif with_nfp is not None:
         catalog['upstream_nfp'] = inspect_upstream_nfp_dir(with_nfp)
 
     return catalog
@@ -614,7 +623,7 @@ def format_catalog_text(catalog: dict[str, Any]) -> str:
         for om in unfp.get('omitted_upstream_items', []):
             lines.append(f"  x {om['id']:18s}  [OMITTED] {om['reason']}")
     else:
-        lines.append('\n  (Pass --with-nfp <upstream-nfp-dir> to inspect external upstream NFP feature groups)')
+        lines.append('\n  (Pass --with-nfp <upstream-nfp-dir> or --with-nfp-toolkit <toolkit-dir> to inspect external upstream NFP feature groups)')
 
     return '\n'.join(lines)
 
@@ -728,6 +737,7 @@ def build_packager_plan(
     disable: list[str] | None = None,
     with_nfp: Path | None = None,
     with_nfp_bundle: Path | None = None,
+    with_nfp_toolkit: Path | None = None,
     with_spaf: Path | None = None,
     nfp_groups: list[str] | None = None,
     allow_nfp_superset: bool = False,
@@ -746,15 +756,35 @@ def build_packager_plan(
     write_sha256: bool = True,
 ) -> dict[str, Any]:
     """Validate inputs, resolve build plan, inspect NFP/toolchain, and build exact command."""
+    if with_nfp_toolkit is not None and (with_nfp is not None or with_nfp_bundle is not None):
+        raise ValueError('--with-nfp-toolkit cannot be combined with --with-nfp or --with-nfp-bundle')
     _validate_version_tag(version, tag)
     en_list = _parse_module_list(enable)
     dis_list = _parse_module_list(disable)
-    nfp_enabled = bool(with_nfp or with_nfp_bundle)
+    nfp_enabled = (
+        with_nfp is not None or with_nfp_bundle is not None or with_nfp_toolkit is not None
+    )
+    toolkit_root: Path | None = None
+    toolkit_resources: Path | None = None
+    if with_nfp_toolkit is not None:
+        toolkit_root, toolkit_resources = resolve_nfp_toolkit(with_nfp_toolkit)
+        toolkit_root = Path(toolkit_root)
+        toolkit_resources = Path(toolkit_resources)
+    nfp_source = 'none'
+    if with_nfp_toolkit is not None:
+        nfp_source = 'toolkit'
+    elif with_nfp_bundle is not None:
+        nfp_source = 'bundle'
+    elif with_nfp is not None:
+        nfp_source = 'repo'
     groups_requested = parse_nfp_groups(nfp_groups) if nfp_enabled else []
 
     nfp_is_subset = nfp_enabled and (set(groups_requested) != set(NFP_CANONICAL_GROUPS))
     nfp_selection: dict[str, Any] = {
         'enabled': nfp_enabled,
+        'source': nfp_source,
+        'toolkit_path': str(toolkit_root) if toolkit_root is not None else None,
+        'toolkit_resources': str(toolkit_resources) if toolkit_resources is not None else None,
         'adapter': load_nfp_adapter_metadata(),
         'groups_requested': groups_requested,
         'groups_effective': list(NFP_CANONICAL_GROUPS) if nfp_enabled else [],
@@ -773,6 +803,8 @@ def build_packager_plan(
 
     if with_nfp is not None:
         nfp_selection['upstream_inspection'] = inspect_upstream_nfp_dir(with_nfp)
+    elif with_nfp_toolkit is not None:
+        nfp_selection['upstream_inspection'] = inspect_upstream_nfp_dir(toolkit_root)
 
     plan = build_plan(
         profile=profile,
@@ -834,6 +866,8 @@ def build_packager_plan(
         cmd.extend(['--with-nfp', str(Path(with_nfp).expanduser().resolve())])
     if with_nfp_bundle is not None:
         cmd.extend(['--with-nfp-bundle', str(Path(with_nfp_bundle).expanduser().resolve())])
+    if with_nfp_toolkit is not None:
+        cmd.extend(['--with-nfp-toolkit', str(toolkit_root)])
     if with_spaf is not None:
         cmd.extend(['--with-spaf', str(Path(with_spaf).expanduser().resolve())])
     if stock is not None:
@@ -891,6 +925,7 @@ def execute_patch(
     disable: list[str] | None = None,
     with_nfp: Path | None = None,
     with_nfp_bundle: Path | None = None,
+    with_nfp_toolkit: Path | None = None,
     with_spaf: Path | None = None,
     nfp_groups: list[str] | None = None,
     allow_nfp_superset: bool = False,
@@ -915,6 +950,7 @@ def execute_patch(
         disable=disable,
         with_nfp=with_nfp,
         with_nfp_bundle=with_nfp_bundle,
+        with_nfp_toolkit=with_nfp_toolkit,
         with_spaf=with_spaf,
         nfp_groups=nfp_groups,
         allow_nfp_superset=allow_nfp_superset,
@@ -1113,6 +1149,10 @@ def _build_arg_parser() -> argparse.ArgumentParser:
                     help='Path to external unmodified upstream XinmiaoZhao/NikonFirmwarePatch checkout')
     ap.add_argument('--with-nfp-bundle', type=Path, default=None,
                     help='Path to pre-generated relocated NFP bundle directory')
+    ap.add_argument('--with-nfp-toolkit', type=Path, default=None, metavar='DIR',
+                    help='Path to extracted official XinmiaoZhao/NikonFirmwarePatch v0.5.2 release toolkit '
+                         '(uses its bit-pinned prebuilt units; enables NFP; cannot be combined with '
+                         '--with-nfp or --with-nfp-bundle)')
     ap.add_argument('--with-spaf', type=Path, default=None,
                     help='Path to external unmodified upstream South-Bridge/z8-single-point-subject-detection checkout')
     ap.add_argument('--groups', action='append', default=[],
@@ -1142,6 +1182,10 @@ def _build_arg_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     ap = _build_arg_parser()
     args = ap.parse_args(argv)
+    if args.with_nfp_toolkit is not None and (
+        args.with_nfp is not None or args.with_nfp_bundle is not None
+    ):
+        ap.error('--with-nfp-toolkit cannot be combined with --with-nfp or --with-nfp-bundle')
 
     # Resolve positional [stock] [output]
     stock_path: Path | None = args.stock
@@ -1165,7 +1209,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.catalog_json or args.list:
-        cat = build_unified_catalog(with_nfp=args.with_nfp)
+        cat = build_unified_catalog(with_nfp=args.with_nfp, with_nfp_toolkit=args.with_nfp_toolkit)
         if args.catalog_json:
             print(json.dumps(cat, ensure_ascii=False, indent=2))
         else:
@@ -1197,6 +1241,7 @@ def main(argv: list[str] | None = None) -> int:
             disable=args.disable,
             with_nfp=args.with_nfp,
             with_nfp_bundle=args.with_nfp_bundle,
+            with_nfp_toolkit=args.with_nfp_toolkit,
             with_spaf=args.with_spaf,
             nfp_groups=raw_groups or None,
             allow_nfp_superset=args.allow_nfp_superset,
@@ -1228,6 +1273,7 @@ def main(argv: list[str] | None = None) -> int:
             disable=args.disable,
             with_nfp=args.with_nfp,
             with_nfp_bundle=args.with_nfp_bundle,
+            with_nfp_toolkit=args.with_nfp_toolkit,
             with_spaf=args.with_spaf,
             nfp_groups=raw_groups or None,
             allow_nfp_superset=args.allow_nfp_superset,

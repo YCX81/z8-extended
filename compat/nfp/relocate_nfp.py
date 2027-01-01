@@ -64,6 +64,7 @@ UPSTREAM_URL = 'https://github.com/XinmiaoZhao/NikonFirmwarePatch.git'
 UPSTREAM: pathlib.Path | None = None
 STOCK_MAIN_PATH: pathlib.Path | None = None
 OUT_DIR: pathlib.Path | None = None
+TOOLKIT_RESOURCES: pathlib.Path | None = None
 EXPECTED_STOCK_SHA = '2b43a31c9de838f84b12416de4348a7004e65be07f853ec56ec2b10f3a8e3853'
 
 BASE = 0x40160000
@@ -302,9 +303,81 @@ def _rewrite_asm_source(name: str, src_text: str) -> str:
     return src_text
 
 
-def compile_and_relocate_tree(src_dir: pathlib.Path, reloc_dir: pathlib.Path, tag_label: str) -> dict:
+def resolve_nfp_toolkit(toolkit_path: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path]:
+    """Resolve an explicit --with-nfp-toolkit path to (toolkit_root, resources_dir).
+
+    Accepts the extracted official release toolkit root, its resources/ directory,
+    or a parent directory holding exactly one versioned toolkit directory. No
+    implicit filesystem search is performed: the caller must pass the flag.
+    """
+    raw = pathlib.Path(toolkit_path).expanduser()
+    if not raw.exists():
+        raise FileNotFoundError(f'--with-nfp-toolkit path not found: {raw}')
+
+    def _is_toolkit_root(cand: pathlib.Path) -> bool:
+        return (
+            (cand / 'features.py').is_file()
+            and (cand / 'patches').is_dir()
+            and (cand / 'resources' / 'compiled.json').is_file()
+        )
+
+    root: pathlib.Path | None = None
+    p = raw.resolve()
+    if _is_toolkit_root(p):
+        root = p
+    elif p.name == 'resources' and (p / 'compiled.json').is_file() and _is_toolkit_root(p.parent):
+        root = p.parent
+    elif p.is_dir():
+        matches = [d for d in sorted(p.iterdir()) if d.is_dir() and _is_toolkit_root(d)]
+        if len(matches) == 1:
+            root = matches[0]
+    if root is None:
+        raise ValueError(
+            '--with-nfp-toolkit must point to an extracted official NikonFirmwarePatch '
+            'release toolkit (contains features.py, patches/ and resources/compiled.json) '
+            f'or its resources/ directory: {p}'
+        )
+
+    resources = root / 'resources'
+    rel_manifest = root / 'release-manifest.json'
+    if rel_manifest.is_file():
+        try:
+            tag = json.loads(rel_manifest.read_text(encoding='utf-8')).get('tag')
+        except (OSError, ValueError):
+            tag = None
+        if tag and tag != TARGET_TAG:
+            raise ValueError(f'--with-nfp-toolkit release tag {tag!r} != required {TARGET_TAG!r}: {root}')
+
+    try:
+        units = json.loads((resources / 'compiled.json').read_text(encoding='utf-8')).get('units', {})
+    except (OSError, ValueError) as exc:
+        raise ValueError(f'--with-nfp-toolkit resources/compiled.json unreadable: {resources}') from exc
+    if not isinstance(units, dict) or not units:
+        raise ValueError(f'--with-nfp-toolkit resources/compiled.json has no units: {resources}')
+    missing = [uname for uname in sorted(units) if not (resources / f'{uname}.bin').is_file()]
+    if missing:
+        raise ValueError(
+            f'--with-nfp-toolkit is missing {len(missing)} prebuilt unit(s) in {resources}: '
+            + ', '.join(missing[:5])
+        )
+    return root, resources
+
+
+def compile_and_relocate_tree(
+    src_dir: pathlib.Path,
+    reloc_dir: pathlib.Path,
+    tag_label: str,
+    *,
+    toolkit_resources: pathlib.Path | None = None,
+) -> dict:
     """Compile all 29 upstream v0.5.2 units bit-exact, then compile & bit-audit the 18
-    relocated/modified units and patch reloc_dir Python/JSON/.S sources."""
+    relocated/modified units and patch reloc_dir Python/JSON/.S sources.
+
+    When toolkit_resources is supplied (only via an explicit --with-nfp-toolkit),
+    the official prebuilt unit binaries are read from that directory and still
+    checked against compiled.json. Otherwise every unit is compiled from source;
+    no toolkit auto-discovery or environment fallback is performed.
+    """
     import_fresh(src_dir)
     from patches.z8patch import compiled as up_compiled
     from patches.z8patch.asm import link_elf as asm_link_elf
@@ -312,12 +385,22 @@ def compile_and_relocate_tree(src_dir: pathlib.Path, reloc_dir: pathlib.Path, ta
 
     cjson_up = json.loads((src_dir / 'resources/compiled.json').read_text(encoding='utf-8'))['units']
     compiler_ver = subprocess.check_output(['clang', '--version'], text=True).splitlines()[0]
+    prebuilt_root = toolkit_resources
 
     # 1. Compile ALL 29 upstream units verbatim and assert 100% bit-exact match with compiled.json
     orig_bins: dict[str, bytes] = {}
     for uname in sorted(cjson_up):
-        code, meta = up_compiled.compile_unit(uname, 'clang')
         exp = cjson_up[uname]
+        prebuilt = prebuilt_root / f'{uname}.bin' if prebuilt_root is not None else None
+        if prebuilt is not None:
+            if not prebuilt.is_file():
+                raise FileNotFoundError(f'{tag_label} explicit toolkit prebuilt unit missing: {prebuilt}')
+            # Official v0.5.2 Release toolkit units (reviewed with Apple clang 21.0.0).
+            # Still strictly verified against the reviewed compiled.json recipe below.
+            code = prebuilt.read_bytes()
+            meta = dict(symbols=exp['symbols'])
+        else:
+            code, meta = up_compiled.compile_unit(uname, 'clang')
         assert len(code) == exp['bytes'], f'{tag_label} {uname}: len {len(code)} != {exp["bytes"]}'
         assert sha(code) == exp['sha256'], f'{tag_label} {uname}: sha mismatch'
         assert meta['symbols'] == exp['symbols'], f'{tag_label} {uname}: symbols mismatch'
@@ -845,11 +928,25 @@ def _load_stock_main(stock_path: pathlib.Path) -> bytes:
     return main_data
 
 
-def build_relocated_bundle(upstream_repo: pathlib.Path, stock_path: pathlib.Path, out_dir: pathlib.Path) -> pathlib.Path:
-    global UPSTREAM, STOCK_MAIN_PATH, OUT_DIR
-    UPSTREAM = upstream_repo.resolve()
-    STOCK_MAIN_PATH = stock_path.resolve()
-    OUT_DIR = out_dir.resolve()
+def build_relocated_bundle(
+    upstream_repo: pathlib.Path,
+    stock_path: pathlib.Path,
+    out_dir: pathlib.Path,
+    *,
+    toolkit: pathlib.Path | None = None,
+) -> pathlib.Path:
+    global UPSTREAM, STOCK_MAIN_PATH, OUT_DIR, TOOLKIT_RESOURCES
+    resolved_repo = pathlib.Path(upstream_repo).expanduser().resolve()
+    if toolkit is not None:
+        toolkit_root, toolkit_resources = resolve_nfp_toolkit(toolkit)
+        if toolkit_root != resolved_repo:
+            raise ValueError(f'--with-nfp-toolkit root mismatch: {toolkit_root} != {resolved_repo}')
+        TOOLKIT_RESOURCES = toolkit_resources
+    else:
+        TOOLKIT_RESOURCES = None
+    UPSTREAM = resolved_repo
+    STOCK_MAIN_PATH = pathlib.Path(stock_path).expanduser().resolve()
+    OUT_DIR = pathlib.Path(out_dir).expanduser().resolve()
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     _run_relocate()
     return OUT_DIR
@@ -863,14 +960,21 @@ def main() -> None:
                     help='Path to a local clone of https://github.com/XinmiaoZhao/NikonFirmwarePatch')
     ap.add_argument('--fetch-upstream', action='store_true',
                     help='Clone upstream XinmiaoZhao/NikonFirmwarePatch (read-only) into a temporary directory')
+    ap.add_argument('--nfp-toolkit', type=pathlib.Path,
+                    help='Path to an extracted official NikonFirmwarePatch v0.5.2 release toolkit (bit-pinned prebuilt units)')
     ap.add_argument('--stock', required=True, type=pathlib.Path,
                     help='Path to official Nikon Z8 C3.11 Z_8_0311.bin or extracted 81,807,709 B stock.main')
     ap.add_argument('--output', required=True, type=pathlib.Path,
                     help='Output directory for relocated manifest.json and v050_bundle.bin')
     args = ap.parse_args()
-    if not args.upstream_nfp and not args.fetch_upstream:
-        ap.error('Pass --upstream-nfp /path/to/NikonFirmwarePatch (or --fetch-upstream to clone read-only)')
-    if args.fetch_upstream:
+    if sum(bool(x) for x in (args.upstream_nfp, args.fetch_upstream, args.nfp_toolkit)) > 1:
+        ap.error('--nfp-toolkit cannot be combined with --upstream-nfp or --fetch-upstream')
+    if not args.upstream_nfp and not args.fetch_upstream and not args.nfp_toolkit:
+        ap.error('Pass --upstream-nfp /path/to/NikonFirmwarePatch, --nfp-toolkit /path/to/toolkit, or --fetch-upstream')
+    if args.nfp_toolkit:
+        toolkit_root, _ = resolve_nfp_toolkit(args.nfp_toolkit)
+        build_relocated_bundle(toolkit_root, args.stock, args.output, toolkit=args.nfp_toolkit)
+    elif args.fetch_upstream:
         with tempfile.TemporaryDirectory(prefix='nfp-upstream-') as clone_td:
             clone_dir = pathlib.Path(clone_td) / 'NikonFirmwarePatch'
             subprocess.run(['git', 'clone', '--quiet', UPSTREAM_URL, str(clone_dir)], check=True)
@@ -907,7 +1011,9 @@ def _run_relocate() -> None:
             export_git_tag(UPSTREAM, TARGET_TAG, v052_src)
         else:
             shutil.copytree(UPSTREAM, v052_src, ignore=shutil.ignore_patterns('__pycache__', '*.pyc', '.git'))
-        units_man = compile_and_relocate_tree(v052_src, v052_rel, TARGET_TAG)
+        units_man = compile_and_relocate_tree(
+            v052_src, v052_rel, TARGET_TAG, toolkit_resources=TOOLKIT_RESOURCES
+        )
 
         # 2a. Compose un-relocated v0.5.2 & cross-check against upstream combinations.json
         import_fresh(v052_src)
