@@ -1758,8 +1758,8 @@ static void load_all_configs(ExtCfgCtx *ctx, char drv) {
             ExtAfOptCfg tmp;
             uint32_t got = 0u;
             make_fen_path(p, drv, s ? "AFOPT1.CFG" : "AFOPT0.CFG");
-            if (read_small_file(p, &tmp, sizeof(tmp), &got) && got == sizeof(tmp) &&
-                ext_af_cfg_valid(&tmp) && (!found || tmp.seq > best_seq)) {
+            if (read_small_file(p, &tmp, sizeof(tmp), &got) && ext_af_cfg_read(&tmp, got) &&
+                (!found || tmp.seq > best_seq)) {
                 best = tmp; best_seq = tmp.seq; best_slot = s; found = 1;
             }
         }

@@ -37,20 +37,27 @@ static int custom(int area) { return area == AREA_C1 || area == AREA_C2; }
 
 static int search_of(int area) { return area == AREA_AUTO ? BIRD_AUTO : area == AREA_3D || area == AREA_TRACKING ? BIRD_3D : BIRD_WIDE; }
 
+static int unlocked(int area)
+{
+    if (area == AREA_SINGLE || area == AREA_DYNAMIC)
+        return bird_switch(area == AREA_SINGLE ? Z8_BIRD_SINGLE_ON : Z8_BIRD_DYNAMIC_OFF);
+    return search_of(area) != BIRD_3D || bird_switch(Z8_BIRD_3D_OFF);
+}
+
 static struct bird_point cells_of(const struct bird_asked *a, struct bird_point cell)
 {
     if (custom(a->area))
         return (struct bird_point){ a->w / (FIELD_W * cell.x), a->h / (FIELD_H * cell.y) };
-    if (a->area == AREA_DYNAMIC && bird_dynamic())
+    if (a->area == AREA_DYNAMIC)
         return bird_dynamic_cells();
-    return a->area == AREA_WIDE_S ? (struct bird_point){ 3, 3 } : a->area == AREA_WIDE_L ? (struct bird_point){ 9, 5 } : (struct bird_point){ 0, 0 };
+    return a->area == AREA_SINGLE ? (struct bird_point){ 1, 1 } : a->area == AREA_WIDE_S ? (struct bird_point){ 3, 3 } : a->area == AREA_WIDE_L ? (struct bird_point){ 9, 5 } : (struct bird_point){ 0, 0 };
 }
 
 static int ours_in(const struct bird_asked *a)
 {
     const struct bird_point cells = cells_of(a, CELL_PLAIN);
 
-    return a->area > 0 && bird_photo_area() != Z8_SETDB_AF_AREA_SINGLE && (search_of(a->area) != BIRD_WIDE || (cells.x > 0 && cells.y > 0));
+    return a->area > 0 && unlocked(a->area) && bird_led_area() && (search_of(a->area) != BIRD_WIDE || (cells.x > 0 && cells.y > 0));
 }
 
 static void start(struct bird_memory *m, const struct bird_asked *a)
@@ -158,12 +165,12 @@ static int hears_both(struct bird_memory *m, const struct bird_looks *l, struct 
     const int first = !s->main;
     const struct known is = recognises(m, v, l != 0);
     int was = s->main, along, looked = 0, spoke = 0;
+    uint32_t then = 0, saw = 0;
 
     along = followed = is.fits ? bird_placed(s, v->ms) : followed;
     for (int i = 0; i < 2; i++) {
         const int by_examiner = i != first;
         struct bird_point by;
-        uint32_t then;
 
         if ((!by_examiner && !l) || !hear(m, by_examiner ? 0 : l, v, followed, &then, &by))
             continue;
@@ -185,10 +192,11 @@ static int hears_both(struct bird_memory *m, const struct bird_looks *l, struct 
         }
         bird_goes(s, along, by);
         spoke = 1;
+        saw = then;
         for (int j = 0; j < BIRD_PARTS; j++)
             said[j] = s->part[j];
     }
-    remembers(m, v, &is, spoke);
+    remembers(m, v, &is, spoke, saw);
     if (is.fits && !spoke) {
         spoke = 1;
         for (int j = 0; j < BIRD_PARTS; j++)

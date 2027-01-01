@@ -9,3 +9,4 @@ int z8_bird_af_packet(struct z8_af_subject_packet *pkt) { (void)pkt; return 0; }
 void z8_bird_af_options(const struct z8_bird_options *o) { (void)o; }
 void z8_bird_af_tick(void) { }
 void z8_bird_af_buttons(uint32_t *reading) { (void)reading; }
+void z8_bird_af_pictured(uintptr_t picture, uint32_t ms) { (void)picture; (void)ms; }

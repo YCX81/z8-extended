@@ -125,7 +125,7 @@ When built with `--profile core-no-lut` or `--disable lut-3d`:
 
 ## How `bird-af` Runs and How It Is Left Out
 
-`modules/bird-af/` runs in photo mode while the subject is `Birds`, in the automatic area, the wide areas, the custom ones, dynamic-area AF and 3D-tracking. In single-point AF the window, the candidates, the subject packet and the focus decision are the camera's, and the optional SPAF adapter works on them. What the module knows counts only for the AF area and the image area that the camera asks for at that moment.
+`modules/bird-af/` runs in photo mode while the subject is `Birds`, in the automatic area, the wide areas, the custom ones, dynamic-area AF and 3D-tracking. Single-point AF belongs to the camera, and to the optional SPAF adapter, until its switch on the page is turned on; 3D-tracking and dynamic-area AF have a switch as well. What the module knows counts only for the AF area and the image area that the camera asks for at that moment.
 
 The subject is the one in effect, not only the setting: `z8_subject_in_effect` (`modules/face-priority/include/z8_faceprio_abi.h`) follows the order of the camera at `0x40F18554`, first what auto capture waits for, then what `Recall shooting functions` calls up while its button is held, then the setting of photo or video. The AF area is the one in effect as well, with `AF-area mode` of a button counted in. `bird-af`, `face-priority`, `ai-af` and the scene that follows the subject all ask for the same subject, so they change over together and never want the second accelerator for two subjects at once.
 
@@ -144,12 +144,18 @@ The code lies in the feature zone. It carries no comments; [bird-af-reference.md
 | Subject, `0x40E2B520` | `bird_lens.c` | lets the focus go on without the subject of the camera while a bird is held or tried |
 | Lens, `0x40E0F8F4`, `0x40E0F05C` | `bird_lens.c`, `bird_lens_kind.S` | rounds an order of the module to the nearest step of the lens, and slows a lens on the FTZ near its goal instead of stopping it |
 | Display, `0x410EDCDC` (Hook B1) | `bird_packet.c` | puts the AF frame on the bird |
-| Dynamic-area AF, 20 places | `bird_areas.S` | adds the area to the 15 lists of areas with a kind of subject, reports the bird from it, and shows its points and the frame of the bird together |
+| Screen, `0x4103D040`, `0x4103D0A8`, and the photo, `0x40F2E934` | `bird_screen.c` | draws the frame where the bird was in the picture that is shown, and writes it into the photo by its exposure |
+| Rates, `0x40F2AD40`, `0x40F2987C`, `0x40DEDC54` | `bird_rates.c` | 120 pictures and readings a second, 60 on the monitor at rest, and 120 orders a second for a lens on the FTZ |
+| Phase cells in a burst, `0x40DABAA0`, `0x40E2B3E8` and three more | `bird_rates.c` | hands on the cells of a picture that came while the last ones were at work, instead of dropping it |
+| Second accelerator, `0x40FEBC68`, `0x40FEBC88` | `z8_faceprio_hook.c` | keeps Core 2 on in C15, C30, C60 and C120 while birds are wanted, so the examiner works there too |
+| Dynamic-area and single-point AF, 23 places | `bird_areas.S` | adds the areas to the 15 lists of areas with a kind of subject, reports the bird from them, and shows their points and the frame of the bird together |
 | Settings, on the worker of CPU 2 | `bird_options.c` | puts the areas, the limiter, the VR and the buttons of the page into effect |
 | Limiter page, seven places | `bird_options.c`, `bird_lens.c` | lets the stock page set a lens on the FTZ, and answers what it asks about the lens |
 | VR, `0x40F39FE8`, `0x40F7B164`, `0x40F6CEEC` | `bird_options.c` | puts the mode of the tier in the place of the setting |
 | Lens buttons, `0x40D2739C` | `bird_options.c` | reads `Fn` and `Fn2` of the lens; those of the body come from the reading that `sq-video` hooks |
-| Menu | `bird_menu.c` | the rows, texts and help of the page. They lie in the feature zone, not in the banks of the menu |
+| Release mode, `0x40FD9350` and three more | `bird_modes.c` | goes to C120 and back at the press of a button; the shutter button waits until the mode is there |
+| Sign, `0x40413064` | `bird_sign.c` | a bird with `ON` or `OFF` for a second after the button of Bird AF |
+| Menu | `bird_menu.c` | the rows, texts and help of the page, and the texts of its functions in `f2`. They lie in the feature zone, not in the banks of the menu |
 
 **Lock.** One sum of log-odds says how likely a thing is the bird: the best hit of the finder and every look of the examiner. What a look has said fades within a second. Two looks close to each other agree anyway, so a look counts by the time since the last one, not by their number. A candidate takes the lock when the sum is high enough and the look that decides shows it. From a held bird it takes the lock when its looks say clearly more in the mean, not in the sum: the held bird gets more looks than any other. A held bird whose looks are sure in the mean keeps the lock for as long as it is in sight. After 250 ms out of sight the frame goes; the bird is let go once a3 has run out.
 
@@ -170,9 +176,12 @@ The code lies in the feature zone. It carries no comments; [bird-af-reference.md
 | Limiter, in the menu or on the lens | The lens is sent no farther than its ends. A bird beyond them is not in focus. With `FTZ focus limiter` on, the limiter of the menu holds for a lens on the FTZ too |
 | a1, a2, release or focus first | The stock firmware releases as always, but by the answer of the module |
 
-**The settings of the module** (`struct z8_bird_options`, 31 bytes of `AFOPT0/1.CFG`, all zero as it comes) stand on a page of the menu, and four of them can go on a button in `f2`.
+**The settings of the module** (`struct z8_bird_options`, 70 bytes of `AFOPT0/1.CFG`, all zero as it comes) stand on a page of the menu, and ten functions can go on a button in `f2`. The first 64 bytes of the record are what older firmware reads and writes; the rest lies behind them with a check sum of its own, so a card goes back and forth between versions and only loses the buttons that the older one does not know.
 
 - **Dynamic-area AF** recognizes birds in the cells that its points on the display enclose: 3 × 3 at S, 5 × 5 at M, 11 × 9 at L. The module chooses the bird and focuses on it; without one it focuses on what lies under the points, the middle one first. The points stay on the display, and the frame of the bird is added to them in the size of what is recognized, eye, head or bird; the stock firmware takes one from a table for each of S, M and L. Each of the 20 places gives the stock result while the module does not lead.
+- **Single-point AF** is the same with one cell, and off as the module comes. A build with the SPAF adapter has its way instead.
+- **120 a second**: the camera reads the phase cells with every picture of the live view, so the rate of the one is that of the other. `Screen 120 times/s` asks for the rate of C120 in every photo mode, as soon as the shutter time fits into 1/120 s. In a burst the camera leaves out a picture whose predecessor is still at work; `AF 120 times/s` keeps its cells and hands them on before the next one. For a lens on the FTZ the camera drops an order within 14 ms of the last; `FTZ AF 120 times/s` lets each go out.
+- **The frame** is drawn for the picture that it lies on. The module keeps the way of the bird for the last pictures, and the display asks it by the time of its picture, so the frame neither runs ahead of the bird nor trails it.
 - **VR for each tier**: the camera works out the mode in effect from its setting; there the mode of the tier takes the place of the setting, and from then on all is stock, a lens with a VR switch of its own included. The setting stays untouched and holds again with another subject or with the module switched off. The mode changes only while no photo is taken.
 - **The focus limiter with a lens on the FTZ** is set on the stock page. The stock firmware cuts its orders for Z lenses alone, so `bird_lens.c` obeys the distances, and only while the module leads the lens. The page counts in steps of the lens, whose zero and ends an F lens does not tell; for such a lens it counts in parts of a dioptre instead, so every distance of the page can be set.
 - **Together with the SPAF adapter** its lists of areas take the place of 10 of the 15, which hold dynamic-area AF already. At two more, the gates of recognition, the hook adds to its list, and two calls that it moves are moved with it (`BIRD_AF_SITES` in `compat/spaf/relocate_spaf.py`).

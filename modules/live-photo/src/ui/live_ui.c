@@ -181,7 +181,7 @@ extern void photo_worker_shutdown(void);
 
 void live_ui_menu_text(int32_t language,int32_t id,const uint16_t **text,uint32_t *bytes) {
     if(id>=0x1F40&&id<=0x1F4A&&v71r7_photo_menu_lookup_text(language,(uint32_t)id,text,bytes))return;
-    if(id>=0x1F50&&id<=0x1F77&&v71nf_ext_menu_lookup_text(language,(uint32_t)id,text,bytes))return;
+    if(id>=0x1F50&&id<=0x1F83&&v71nf_ext_menu_lookup_text(language,(uint32_t)id,text,bytes))return;
     live_old_menu_text(language,id,text,bytes);
 }
 __attribute__((minsize))

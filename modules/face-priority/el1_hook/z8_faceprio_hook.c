@@ -3481,6 +3481,7 @@ uint64_t z8_live_picture(uintptr_t step) {
     if ((shown_on & (ON_CAMERA | OUTSIDE)) == 0u) return result;
     fp_tap_picture(st, z8_l0_tap_seq_of(*(const volatile uint32_t *)(picture + PICTURE_NUMBER)),
                    *(const volatile struct live_planes *const volatile *)(picture + ((shown_on & ON_CAMERA) != 0u ? PICTURE_ON_CAMERA : PICTURE_OUTSIDE)));
+    z8_bird_af_pictured(picture, fp_tap_ms());
     return result;
 }
 #endif
@@ -3488,15 +3489,19 @@ uint64_t z8_live_picture(uintptr_t step) {
 /* ============================================================================
  * j10 Video Core 2 Conditional Unlock & Slot 31/32 Masking (0x40FEBC68 / 88)
  *
- * Keeps XM6 Core 2 running in Video mode (Preview + REC) EXCLUSIVELY for
- * Slot 35 FACENP V3 when VIP Face Priority is active and Video Subject Detect
- * is Auto (1) or People (2), while:
+ * The camera switches XM6 Core 2 off above cv_mode 0x212: in video, and in
+ * photo mode at C15, C30, C60 and C120. These hooks keep it running
+ *   - in Video mode (Preview + REC) for Slot 35 FACENP V3 when VIP Face
+ *     Priority is active and Video Subject Detect is Auto (1) or People (2);
+ *   - in those photo modes for the examiner of modules/bird-af, while birds
+ *     are its business;
+ * while:
  *   - NEVER touching 0x41033BD8/BE4/BF0 (system sleep/playback/shutdown).
- *   - ALWAYS forcing Hook 2 (0x40FEBC88) pol_flg return to 0 in Video mode
+ *   - ALWAYS forcing Hook 2 (0x40FEBC88) pol_flg return to 0 there
  *     (cv_mode > 0x212) so stock 0x40FEBC90 -> 0x40FEBCB0 clears bits 2 & 4
  *     of [x19,#0x28] (Slot 31 Animal & Slot 32 Vehicle 100% disabled).
  *   - Dynamically waking/powering-off Core 2 via *(u8*)(cv+0x15C8) = 0 when
- *     VIP or Subject Detect toggles live in Video mode, with atomic Core 2
+ *     VIP, Subject Detect or Bird AF toggles live in these modes, with atomic Core 2
  *     busy guards (active CORE2_HW readers, Slot 35/36 inflight, mailbox,
  *     loader, quarantine) + 4-frame idle debounce before requesting poweroff.
  * ============================================================================ */
@@ -3537,7 +3542,7 @@ static FP_C2VID_HOOK_SEC int c2v_want_keep_on(const z8_c2_video_env_t *e) {
     uint32_t cm  = c2w & 0x0Fu;
     int want_c2_ppl = ((cm == Z8_AF_C2_AUTO || cm == Z8_AF_C2_PEOPLE) &&
                        sd == 2u /* People */) ? 1 : 0;
-    if (!want_vip && !want_c2_ppl) {
+    if (!want_vip && !want_c2_ppl && !e->birds) {
         return 0;
     }
     if (!e->hub || e->hub->magic != Z8_AI_HUB_MAGIC) return 0;
@@ -3688,7 +3693,7 @@ FP_C2VID_HOOK_SEC uint32_t z8_c2_video_eval_hook2_with_env(
         }
     }
 
-    /* ALWAYS return 0 in Video mode so stock 0x40FEBC90 -> 0x40FEBCB0 masks Slot 31 & Slot 32! */
+    /* ALWAYS return 0 in these modes so stock 0x40FEBC90 -> 0x40FEBCB0 masks Slot 31 & Slot 32! */
     return 0u;
 }
 
@@ -3710,7 +3715,7 @@ static FP_C2VID_HOOK_SEC void c2v_fill_baremetal_env(z8_c2_video_env_t *e) {
                           mb[1] == Z8_DSP_C2_MB_IDLE_W1 &&
                           mb[2] == Z8_DSP_C2_MB_IDLE_W2 &&
                           mb[3] == Z8_DSP_C2_MB_IDLE_W3) ? 1u : 0u;
-    e->_pad            = 0u;
+    e->birds           = z8_bird_af_on() ? 1u : 0u;
 }
 
 FP_C2VID_HOOK_SEC int z8_c2_video_hook1_decide_c(void) {

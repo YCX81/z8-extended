@@ -672,7 +672,7 @@ typedef struct z8_c2_video_env {
     uint8_t  fw2;
     uint8_t  fault;
     uint8_t  mb_idle;
-    uint8_t  _pad;
+    uint8_t  birds;       /* modules/bird-af leads in photo mode: its examiner works on Core 2 */
 } z8_c2_video_env_t;
 
 int z8_c2_video_eval_hook1_with_env(const z8_c2_video_env_t *e);

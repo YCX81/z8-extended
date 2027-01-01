@@ -83,7 +83,7 @@ All settings apply instantaneously in EL1 with **zero card I/O on the GUI thread
 │   ├── FACEGAL2.BIN / .BAK       # Auto-managed transactional VIP Face gallery (17,024 B)
 │   ├── FACETHM.BIN / .BAK        # Auto-managed 64x64 RGB565 face thumbnail vault (528,448 B)
 │   ├── FACECFG0.CFG / 1.CFG      # Auto dual-slot Face Priority & native f2 button bindings (64 B)
-│   ├── AFOPT0.CFG / 1.CFG        # Auto dual-slot AI AF Strategy & Core 2 HD config (64 B)
+│   ├── AFOPT0.CFG / 1.CFG        # Auto dual-slot AI AF Strategy & Core 2 HD config (108 B)
 │   ├── FLMSIM0.CFG / 1.CFG       # Auto dual-slot FilmSim / 3-Style HDF / RAW preview config (64 B)
 │   ├── FXLUT0.CFG / 1.CFG        # Auto dual-slot 3D LUT gates (32 B)
 │   ├── FXPHOTO0.CFG / 1.CFG      # Auto dual-slot active .cube relative path (96 B)
@@ -281,7 +281,7 @@ Persisted in dual-slot `FWEXT/FACECFG0.CFG` / `FACECFG1.CFG` (`64 B`, CRC32):
 | :-: | :--- | :--- | :--- | :---: | :--- |
 | 0 | `< Back` | `< 返回上一级` | Action | — | Returns to `Z8 Extensions` root. |
 | 1 | `Enable Bird AF Boost (beta)` | `开启鸟类对焦增强（beta）` | `On` / `Off` | **`On`** | Birds in photo mode: `modules/bird-af` finds, holds and focuses on its own, independent of `AI AF Enhancement` and `Follow Subject Detection`. Needs `BIRDFIND.BIN` and `BIRDEXAM.BIN`. `Off`: stock AF logic. |
-| 2 | `Bird AF settings >` | `鸟类对焦设置 >` | Subview | — | Opens the 6-row page below. Gray while row 1 is off. |
+| 2 | `Bird AF settings >` | `鸟类对焦设置 >` | Subview | — | Opens the 11-row page below. Gray while row 1 is off. |
 | 3 | `AI AF Enhancement` | `策略开关` | `Off` / `On` | **`Off`** | Master opt-in switch for AI AF tracking policy & optional `PCNNP*.BIN` / `QDATA_*.BIN` detector overrides. |
 | 4 | `Follow Subject Detection` | `跟随主体识别` | `Off` / `On` | **`Off`** | Locks the scene in gray with an `A`. Turn off to restore manual settings. |
 | 5 | `Scene Preset` | `场景预设` | `Wildlife` / `Portrait & Event` / `Sports & Action` / `Motorsport & Air` / `Custom CFG` | **`Wildlife`** | Loads scene-tuned SubjectPolicy v2 + Hook B1 + Wave 2 defaults (or honors card `SUBJPOL.CFG` in `Custom CFG`). |
@@ -293,7 +293,7 @@ Persisted in dual-slot `FWEXT/FACECFG0.CFG` / `FACECFG1.CFG` (`64 B`, CRC32):
 
 People uses Portrait & Event, Animal uses Wildlife, and Vehicle and Airplanes use Motorsport & Air. Auto and Off retain your manual scene. Birds go by `Enable Bird AF Boost (beta)`, or without it by the stock AF logic; while the subject is Birds, Scene Preset, AF Style, Occlusion Coast, Part Stability, Anti-Decoy Lock, AF Depth Shrink and the Wave 2 row are gray and have no effect. AF Style remains independent. Highlight any row and press **`?`** (or tap top-right **`?`**) for full scrollable multi-line help.
 
-**Bird View (`AF Strategy → Bird AF settings >`, 6 Rows)**. It is there in a build with `bird-af`, and its rows are gray while row 1 of the main view is off:
+**Bird View (`AF Strategy → Bird AF settings >`, 11 Rows)**. It is there in a build with `bird-af`, and its rows are gray while row 1 of the main view is off:
 
 | Row | English | 简体中文 | Options | Default | Behavior |
 | :-: | :--- | :--- | :--- | :---: | :--- |
@@ -301,10 +301,15 @@ People uses Portrait & Event, Animal uses Wildlife, and Vehicle and Airplanes us
 | 1 | `Flight from` | `飞版对焦挡位` | `1/500` … `1/8000` / `Never flight` / `Always flight` | **`1/1250`** | From this shutter speed on a bird is followed in flight, slower as one that sits. |
 | 2 | `VR while perched` | `静版减震` | `Off` / `VR off` / `Normal` / `Sport` | **`Off`** | The vibration reduction while the shutter speed counts as perched. `Off`: as the camera is set. A lens with a VR switch of its own goes by the switch, and a mode that the camera does not offer for the lens leaves its setting. |
 | 3 | `VR in flight` | `飞版减震` | `Off` / `VR off` / `Normal` / `Sport` | **`Off`** | The same while it counts as in flight. |
-| 4 | `Birds in Dynamic S/M/L` | `解锁多点SML识别` | `On` / `Off` | **`On`** | Birds are found in Dynamic-area AF, with a frame in their true size. `Off`: stock AF there. |
-| 5 | `FTZ focus limiter` | `解锁FTZ限位器` | `Off` / `On` | **`Off`** | The focus limiter of the Photo Shooting Menu can be set with a lens on the FTZ, and holds while the subject is Birds. |
+| 4 | `Birds in Single-point AF` | `解锁单点识别` | `Off` / `On` | **`Off`** | Birds are found at the point in Single-point AF. `Off`: stock AF there. In a build with SPAF the row reads `SPAF`, which has its own way. |
+| 5 | `Birds in Dynamic S/M/L` | `解锁多点SML识别` | `On` / `Off` | **`On`** | Birds are found in Dynamic-area AF, with a frame in their true size. `Off`: stock AF there. |
+| 6 | `Birds in 3D-tracking` | `锁定3D跟踪` | `On` / `Off` | **`On`** | 3D-tracking follows the picked bird. `Off`: stock 3D-tracking. |
+| 7 | `FTZ AF 120 times/s` | `解锁FTZ120次对焦频率` | `On` / `Off` | **`On`** | A lens on the FTZ gets 120 focus orders a second instead of 60. |
+| 8 | `FTZ focus limiter` | `解锁FTZ限位器` | `Off` / `On` | **`Off`** | The focus limiter of the Photo Shooting Menu can be set with a lens on the FTZ, and holds while the subject is Birds. |
+| 9 | `Screen 120 times/s` | `屏幕更新率每秒120次` | `Off` / `On` | **`Off`** | The live view shows 120 pictures a second in every release mode, and the focus reads each of them. From 1/125 s on; uses more battery. |
+| 10 | `AF 120 times/s` | `对焦频率每秒120次` | `On` / `Off` | **`On`** | In bursts the focus reads every picture, up to 120 a second, where the camera leaves some out. |
 
-**On a button**: `f2 Custom controls (shooting)` offers `Bird AF on/off`, `Bird in flight / perched`, `Birds in Dynamic S/M/L` and `FTZ focus limiter` below the functions of the camera, for the 16 buttons of [4.1](#41-native-photo-f2-custom-controls--live-view-hud-badges), for `Fn` and `Fn2` of the lens, and for each of the banks A to D. One press switches, the next one switches back; `Bird in flight / perched` goes from the chosen speed to always, never and back. The buttons act on the shooting screen in photo mode.
+**On a button**: `f2 Custom controls (shooting)` offers `Bird AF on/off`, `Bird in flight / perched`, each of the switches 4 to 10 and `C120 on/off` below the functions of the camera, for the 16 buttons of [4.1](#41-native-photo-f2-custom-controls--live-view-hud-badges), for `Fn` and `Fn2` of the lens, and for each of the banks A to D. One press switches, the next one switches back; `Bird in flight / perched` goes from the chosen speed to always, never and back. `Bird AF on/off` shows a bird with `ON` or `OFF` for a second. `C120 on/off` goes to C120 and back to the release mode before, also with Bird AF off; it waits until a burst is over. The buttons act on the shooting screen in photo mode.
 
 **Advanced View (`AF Strategy → Advanced AF >`, 5 Rows)**:
 

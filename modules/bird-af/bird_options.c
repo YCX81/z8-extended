@@ -27,7 +27,21 @@ void z8_bird_af_options(const struct z8_bird_options *o)
         to[i] = from[i];
 }
 
-int bird_dynamic(void) { return !(bird_anchor()->options.switches & Z8_BIRD_DYNAMIC_OFF); }
+int bird_allowed(void)
+{
+    const volatile Z8NfControlState *c = z8_nf_ctrl();
+
+    return c->magic == Z8_NF_CTRL_MAGIC && !c->safe_bypass && !bird_anchor()->off_flag;
+}
+
+int bird_switch(uint32_t which)
+{
+#ifdef Z8_SPAF
+    if (which == Z8_BIRD_SINGLE_ON)
+        return 0;
+#endif
+    return z8_bird_switch((const struct z8_bird_options *)(uintptr_t)&bird_anchor()->options, which);
+}
 
 int bird_flight_speed(void)
 {
@@ -43,21 +57,16 @@ static void obey_areas(void)
 {
     volatile struct bird_anchor *a = bird_anchor();
     const struct bird_memory *m = bird_mem();
-    const uint32_t dynamic = z8_bird_af_on() && m && *(const volatile uint32_t *)&m->work.on && bird_dynamic() ? 1u << AREA_DYNAMIC : 0;
+    const int leads = z8_bird_af_on() && m && *(const volatile uint32_t *)&m->work.on;
+    const uint32_t areas = leads ? BIRDS_LEAD | (uint32_t)bird_switch(Z8_BIRD_SINGLE_ON) << AREA_SINGLE | (uint32_t)bird_switch(Z8_BIRD_DYNAMIC_OFF) << AREA_DYNAMIC : 0;
 
-    if (dynamic == a->dynamic)
+    if (areas == a->areas)
         return;
-    __atomic_store_n(&a->dynamic, dynamic, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&a->areas, areas, __ATOMIC_SEQ_CST);
     changed(PHOTO_SUBJECT);
 }
 
-static int limits(void)
-{
-    const volatile Z8NfControlState *c = z8_nf_ctrl();
-    const volatile struct bird_anchor *a = bird_anchor();
-
-    return c->magic == Z8_NF_CTRL_MAGIC && !c->safe_bypass && !a->off_flag && (a->options.switches & Z8_BIRD_LIMITER_ON) && word(LENS_MOUNT) == FTZ;
-}
+static int limits(void) { return bird_allowed() && bird_switch(Z8_BIRD_LIMITER_ON) && word(LENS_MOUNT) == FTZ; }
 
 uint32_t z8_bird_limiter_there(uint32_t id) { return read(id) || limits(); }
 
@@ -166,6 +175,8 @@ void z8_bird_af_tick(void)
     obey_limits();
     obey_vr();
     reads_keys();
+    bird_obey_c120();
+    bird_obey_sign();
 }
 
 static int shooting(void)
@@ -178,20 +189,37 @@ static int shooting(void)
         && !z8_p0_direct_is_active() && !z8_p0_grid_is_active() && !z8_face_insp_is_active();
 }
 
+static void asks_for_c120(void)
+{
+    volatile uint32_t *const asked = &bird_anchor()->c120_asked;
+    uint32_t none = 0;
+
+    if (!__atomic_compare_exchange_n(asked, &none, bird_ms() | 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED))
+        __atomic_store_n(asked, 0u, __ATOMIC_RELEASE);
+}
+
 static void pressed(uint32_t key)
 {
+    static const uint8_t switches[Z8_BIRD_KEYS] = {
+        [Z8_BIRD_KEY_DYNAMIC] = Z8_BIRD_DYNAMIC_OFF, [Z8_BIRD_KEY_LIMITER] = Z8_BIRD_LIMITER_ON, [Z8_BIRD_KEY_SINGLE] = Z8_BIRD_SINGLE_ON, [Z8_BIRD_KEY_3D] = Z8_BIRD_3D_OFF,
+        [Z8_BIRD_KEY_FTZ_RATE] = Z8_BIRD_FTZ_RATE_OFF, [Z8_BIRD_KEY_FULL_RATE] = Z8_BIRD_FULL_RATE_ON, [Z8_BIRD_KEY_BURST] = Z8_BIRD_BURST_OFF,
+    };
     const int on = !bird_anchor()->off_flag;
     struct z8_bird_options o;
 
-    if (key == Z8_BIRD_KEY_BIRDS)
+    if (key == Z8_BIRD_KEY_BIRDS) {
         ext_cfg_bird_af(!on);
-    if (key == Z8_BIRD_KEY_BIRDS || !on)
+        bird_anchor()->turned = bird_ms() | 1u;
+    }
+    if (key == Z8_BIRD_KEY_C120)
+        asks_for_c120();
+    if (key == Z8_BIRD_KEY_BIRDS || key == Z8_BIRD_KEY_C120 || !on)
         return;
     ext_cfg_bird_get(&o);
     if (key == Z8_BIRD_KEY_FLIGHT)
         o.flight = (uint8_t)((o.flight & SPEED_KEPT) | (o.flight & Z8_BIRD_FLIGHT_ALWAYS ? Z8_BIRD_FLIGHT_NEVER : o.flight & Z8_BIRD_FLIGHT_NEVER ? 0 : Z8_BIRD_FLIGHT_ALWAYS));
     else
-        o.switches ^= key == Z8_BIRD_KEY_DYNAMIC ? Z8_BIRD_DYNAMIC_OFF : Z8_BIRD_LIMITER_ON;
+        o.switches ^= switches[key];
     ext_cfg_bird_options(&o);
 }
 

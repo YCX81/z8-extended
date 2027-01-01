@@ -155,27 +155,41 @@ struct bird_memory {
 };
 enum { BIRD_CROPS = 8 };
 struct bird_crops { int32_t on, n, many; struct bird_crop of[BIRD_CROPS]; };
-struct bird_mark { int32_t of, pitch, turn, stands, head[2]; uint32_t known, looked; double size, wide; struct bird_point at, root; struct bird_crop crop; struct bird_sample look[2]; struct bird_colour colour; uint8_t grey[CROP * CROP]; };
+struct bird_mark { int32_t of, pitch, turn, stands, head[3], part, off; uint32_t known, looked; double size, fine; struct bird_point at, root, left; struct bird_crop crop; struct bird_sample look[3]; struct bird_colour colour; uint8_t grey[CROP * CROP]; };
 struct bird_pictures { struct bird_patch patch; struct bird_mark mark; struct bird_crops crops; struct bird_cut part; struct bird_chain chain; struct bird_scene scene[2]; uint32_t scenes, rests; unsigned char rest[PATCH * PATCH]; };
 
 #define BIRD_ANCHOR_VA     UINT64_C(0x0A1171D380)
 #define BIRD_ANCHOR_MAGIC  UINT32_C(0x31464142)
 
 struct bird_pressed { uint32_t down, taken; };
+struct bird_corners { uint16_t x0, y0, x1, y1; };
+struct bird_scale { _Alignas(8) uint32_t seq; struct bird_frame frame; int32_t x, y, w, h, most_x, most_y; };
+enum { WAITING_PARTS = 4 };
+struct bird_waiting { uint32_t count, since, turned, rows, buffer, given; uint64_t part[WAITING_PARTS]; };
+enum { BIRD_EDGES = 128 };
+struct bird_shutter { uint32_t waits, moves, in, out; uint8_t edge[BIRD_EDGES]; };
+enum { BIRDS_LEAD = 1 };
 struct bird_anchor {
     uint32_t magic;
     uint32_t off_flag;
     uint64_t mem_ptr;
-    uint32_t dynamic;
+    uint32_t areas;
     uint32_t limits, near, far;
     uint32_t vr, vr_next, vr_since;
     uint32_t exposed_at;
     struct bird_pressed body, lens;
     uint8_t key[Z8_BIRD_BUTTONS];
     struct z8_bird_options options;
+    uint32_t behind;
+    uint32_t c120_asked;
+    uint32_t turned, sign, sign_at;
+    struct bird_corners photo_frame;
+    struct bird_scale scale;
+    struct bird_waiting waiting;
+    struct bird_shutter shutter;
 };
-_Static_assert(sizeof(struct bird_anchor) == 120u, "bird_anchor must be 120 B");
-_Static_assert(offsetof(struct bird_anchor, dynamic) == 16u, "bird_areas.S reads it");
+_Static_assert(sizeof(struct bird_anchor) == 424u, "bird_anchor must be 424 B");
+_Static_assert(offsetof(struct bird_anchor, areas) == 16u, "bird_areas.S reads it");
 _Static_assert(BIRD_ANCHOR_VA >= Z8_NF_C2_VIDEO_STATE_VA + 64u, "bird_anchor overlaps C2V1");
 _Static_assert(BIRD_ANCHOR_VA + sizeof(struct bird_anchor) <= Z8_NF_CV_THRESH_STATE_VA, "bird_anchor overlaps CVT1");
 
@@ -275,7 +289,13 @@ int z8_bird_cells(struct bird_cells *c, struct bird_line (*lines)[LINES], uintpt
 int z8_bird_af_exam(void);
 int z8_bird_af_shown(void);
 int bird_flight_speed(void);
-int bird_dynamic(void);
+struct bird_pixel { int32_t x, y; };
+struct bird_pixel bird_was_at(const struct bird_target *t, int part, uint32_t ms);
+int bird_allowed(void);
+int bird_switch(uint32_t which);
+void bird_obey_c120(void);
+void z8_bird_line_goes_on(uint64_t pin, uint64_t level);
+void bird_obey_sign(void);
 
 void *memcpy(void *restrict to, const void *restrict from, size_t n);
 void bird_put(void *to, const void *from, unsigned bytes);
@@ -311,11 +331,13 @@ static inline struct bird_side bird_fits(int at, int wide, int size)
     return (struct bird_side){ low + (high - low) / 2, high - low };
 }
 
+static inline int bird_led_area(void) { return bird_photo_area() != Z8_SETDB_AF_AREA_SINGLE || bird_switch(Z8_BIRD_SINGLE_ON); }
+
 static inline int bird_of_now(const struct bird_memory *m, const struct bird_target *t)
 {
     struct bird_asked a;
 
-    return t->area && bird_photo_area() != Z8_SETDB_AF_AREA_SINGLE && (!bird_get(&a, &m->asked, sizeof a) || ((uint32_t)a.area == t->area && bird_same_frame(a.frame, t->frame)));
+    return t->area && bird_led_area() && (!bird_get(&a, &m->asked, sizeof a) || ((uint32_t)a.area == t->area && bird_same_frame(a.frame, t->frame)));
 }
 
 static inline int bird_runs(const struct bird_memory *m)

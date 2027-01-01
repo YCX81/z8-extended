@@ -93,6 +93,9 @@ struct bird {
     unsigned int panned;
     struct bird_point pans, flies;
     struct bird_stand stood;
+    struct bird_point claim;
+    int claims;
+    unsigned int manned, crowd;
     double swift, leaps, waits;
     struct bird_pace finder, examiner;
     struct bird_box frame;

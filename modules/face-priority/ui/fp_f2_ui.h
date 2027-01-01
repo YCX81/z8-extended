@@ -6,7 +6,7 @@
  *     and overrides bottom focus label (Hook 21 @ 0x405352FC) to 0x1F6E.
  *   - Page 0x221 (f2 Picker): preserves stock rows 0..118 1-to-1, wraps Row 118 (None)
  *     to clear binding, and appends Row 119 (item_id 0x3012) Registered Face Priority.
- *   - With modules/bird-af (Z8_BIRD_AF), rows 120..123 are its functions for a button,
+ *   - With modules/bird-af (Z8_BIRD_AF), rows 120..129 are its functions for a button,
  *     also for the two buttons on the lens. The settings of bird-af hold these bindings.
  *   - Supports all 16 verified physical body buttons across Custom Banks A/B/C/D,
  *     with clean NVRAM = 0 (None), automatic NVRAM self-healing, and full SAFE.FLAG
@@ -33,7 +33,7 @@ extern "C" {
 #define Z8_FP_F2_PICK_PAGE        0x0221u
 #define Z8_FP_F2_GRID_ROW_COUNT   25u     /* Page 0x1D1 has 25 rows (0..24) */
 #ifdef Z8_BIRD_AF
-#define Z8_FP_F2_PICK_ROWS        124u    /* 119 stock (0..118) + Row 119 Face Priority + 120..123 Bird AF */
+#define Z8_FP_F2_PICK_ROWS        130u    /* 119 stock (0..118) + Row 119 Face Priority + 120..129 Bird AF */
 #else
 #define Z8_FP_F2_PICK_ROWS        120u    /* 119 stock (0..118) + Row 119 Face Priority */
 #endif
@@ -41,8 +41,8 @@ extern "C" {
 #define Z8_FP_F2_PICK_FP_ROW      119u    /* Appended Row 119: Registered face priority */
 #define Z8_FP_F2_PICK_ITEM        0x3012u /* Globally unused item_id <= 0x4B90 */
 #define Z8_FP_F2_BIRD_ROW         120u    /* Z8_BIRD_KEY_BIRDS, then the others in their order */
-#define Z8_FP_F2_BIRD_ITEM        0x4294u /* 0x4294..0x4297, unused */
-#define Z8_FP_F2_BIRD_TEXT        0x1F70u /* 0x1F70..0x1F77: title and help of each */
+#define Z8_FP_F2_BIRD_ITEM        0x4294u /* 0x4294..0x429D, unused */
+#define Z8_FP_F2_BIRD_TEXT        0x1F70u /* 0x1F70..0x1F83: title and help of each, modules/bird-af/bird_menu.c */
 #define Z8_FP_F2_NONE_ITEM        0x32A6u /* Stock None item_id on Page 0x221 */
 #define Z8_FP_F2_VALUE_CHILD      0x4BA7u /* Child function-icon widget on Page 0x1D1/0x221 */
 
@@ -88,7 +88,7 @@ uint32_t              z8_fp_f2_active_mask(void);
 void                  z8_fp_f2_set_binding(uint32_t bank, uint32_t bit, uint32_t enable);
 void                  z8_fp_f2_sync_native_state(void);
 
-/* Multilingual text lookup (0x1F6E title & 0x1F6F help, with Z8_BIRD_AF up to 0x1F77; EN / zh-CN / zh-TW / JA) */
+/* Multilingual text lookup (0x1F6E title & 0x1F6F help, with Z8_BIRD_AF up to 0x1F83; EN / zh-CN / zh-TW / JA) */
 int fp_f2_lookup_text(uint32_t lang, uint32_t id,
                       const uint16_t **text, uint32_t *bytes);
 

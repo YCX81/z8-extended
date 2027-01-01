@@ -7,7 +7,8 @@
 #define AT_REST 2
 #define CLEARER 2
 #define SETTLES .3
-enum { MARK_FIRST, MARK_LEARNT };
+enum { MARK_FIRST, MARK_LEARNT, MARK_NEXT };
+enum { OFF_THE_BIRD = 1, OFF_THE_SCENE };
 
 struct known { struct bird_point at, was; double errs; int fits, sure, head, pointed; };
 
@@ -65,6 +66,7 @@ static void marks(struct bird_mark *k, int which, struct bird_point at, int head
     struct bird_sample *p = k->look + which;
 
     p->ms = k->crop.ms;
+    p->at = at;
     p->on = bird_crop_cut(&p->piece, &k->crop, k->grey, at) && bird_piece_detail(&p->piece) > DETAIL * PATCH * PATCH;
     k->head[which] = head;
 }
@@ -99,10 +101,24 @@ static void points(struct bird_memory *m, struct view *v)
 
 static struct witness resembles(struct bird_memory *m, struct bird_point to, double reach, int *both)
 {
-    const struct witness one = known_as(m, MARK_FIRST, to, reach), other = known_as(m, MARK_LEARNT, to, reach);
+    const struct witness none = { to, 0, 0, 0, 0 }, one = bird_pics(m)->mark.off ? none : known_as(m, MARK_FIRST, to, reach), other = known_as(m, MARK_LEARNT, to, reach);
 
     *both = one.unlike > 0 && other.unlike > 0 && far(one.at, other.at) < SURE_REACH * __builtin_sqrt(one.errs + other.errs);
     return together(one, other);
+}
+
+static void waits_for_it(struct bird_memory *m, const struct view *v, int turned)
+{
+    struct bird *s = &m->rules;
+    struct bird_mark *k = &bird_pics(m)->mark;
+    struct witness w;
+
+    k->off = k->off == OFF_THE_BIRD && turned && inside(&m->rules, k->left) ? OFF_THE_BIRD : OFF_THE_SCENE;
+    if (k->off == OFF_THE_SCENE || !mark_seen(m, v, k->left))
+        return;
+    w = known_as(m, MARK_FIRST, k->left, AT_REST * (double)k->pitch / k->crop.w);
+    s->claims = w.unlike > 0 && w.unlike < MOSTLY;
+    s->claim = w.at;
 }
 
 static struct known recognises(struct bird_memory *m, const struct view *v, int looks)
@@ -113,14 +129,22 @@ static struct known recognises(struct bird_memory *m, const struct view *v, int 
     const double reach = SURE_REACH * bird_strays(s, v->ms);
     struct known is = { .was = same ? mark_at(m, k, v->ms) : s->point, .pointed = bird_pointed(s) };
     struct bird_point to = is.was;
-    int both;
+    int both, turned;
 
+    s->claims = 0;
     if (!looks || !same) {
         s->sighted &= same;
         return is;
     }
+    turned = bird_turned(s, k->looked, v->ms, &k->left);
     k->stands &= bird_turned(s, k->looked, v->ms, &k->root);
     k->looked = v->ms;
+    if (k->off)
+        waits_for_it(m, v, turned);
+    if (k->off && !k->look[MARK_LEARNT].on) {
+        s->sighted = 0;
+        return is;
+    }
     if (k->stands && inside(s, k->root) && mark_seen(m, v, k->root)) {
         const struct witness here = resembles(m, k->root, AT_REST * (double)k->pitch / k->crop.w, &both);
 
@@ -175,12 +199,13 @@ static int cut_anew(struct bird_memory *m, const struct view *v, struct bird_poi
 
     k->pitch = pitch_of(0, wide, v->tap.field.w);
     k->at = (struct bird_point){ at.x - on.x, at.y - on.y };
-    k->of = k->look[MARK_FIRST].on = k->look[MARK_LEARNT].on = 0;
+    k->of = k->off = k->look[MARK_FIRST].on = k->look[MARK_LEARNT].on = k->look[MARK_NEXT].on = 0;
     if (!mark_seen(m, v, at))
         return 0;
     k->of = o->serial;
-    k->size = max2(o->w, o->h / 1.5);
-    k->wide = wide;
+    k->part = bird_pointed(s) ? -1 : grips(s);
+    k->size = wide;
+    k->fine = k->pitch;
     k->known = k->looked = k->look[MARK_LEARNT].ms = v->ms;
     k->root = at;
     k->stands = 1;
@@ -188,22 +213,76 @@ static int cut_anew(struct bird_memory *m, const struct view *v, struct bird_poi
     return 1;
 }
 
-static void remembers(struct bird_memory *m, struct view *v, const struct known *is, int told)
+static void grows(struct bird_mark *k, const struct bird *s, double size)
+{
+    const int part = grips(s);
+    const double grown = part == k->part ? size / k->size : 1;
+
+    if (part == k->part && grown > PITCH_LESS && grown < PITCH_MORE)
+        return;
+    k->part = part;
+    k->size = size;
+    if (grown == 1)
+        return;
+    k->fine = clip(k->fine * grown, 1, THINNEST);
+    k->pitch = (int)(k->fine + .5);
+    k->look[MARK_NEXT].on = 0;
+}
+
+static void returns(struct bird_memory *m, const struct view *v)
+{
+    const struct bird_box b = bird_held(&m->rules)->b;
+    struct bird_mark *k = &bird_pics(m)->mark;
+    const struct bird_point at = mark_at(m, k, v->ms);
+    struct witness w;
+
+    if (!mark_seen(m, v, at))
+        return;
+    w = known_as(m, MARK_FIRST, at, max2(b.x1 - b.x0, (b.y1 - b.y0) / 1.5) / 2);
+    if (w.unlike > 0 && w.unlike < MOSTLY && has(b, w.at, 0))
+        k->off = 0;
+}
+
+static void learns_anew(struct bird_memory *m, const struct view *v, uint32_t then)
+{
+    const struct bird *s = &m->rules;
+    struct bird_mark *k = &bird_pics(m)->mark;
+    struct bird_sample *p = k->look + MARK_NEXT;
+    struct bird_point at, on;
+    double size;
+
+    if (p->on && (int32_t)(then - p->ms) >= 0) {
+        at = gripped(s, p->ms, &size);
+        on = bird_centre(s, p->ms);
+        if (bird_on_course(s) && far(at, p->at) < .5 * PATCH * k->pitch / k->crop.w) {
+            k->look[MARK_LEARNT] = *p;
+            k->head[MARK_LEARNT] = k->head[MARK_NEXT];
+            k->at = (struct bird_point){ p->at.x - on.x, p->at.y - on.y };
+            k->known = v->ms;
+        }
+        p->on = 0;
+    } else if (!p->on || v->ms - p->ms >= COVERED_MS) {
+        at = gripped(s, v->ms, &size);
+        p->on = 0;
+        if (mark_seen(m, v, at))
+            marks(k, MARK_NEXT, at, s->part[BIRD_HEAD].on);
+    }
+}
+
+static void remembers(struct bird_memory *m, struct view *v, const struct known *is, int told, uint32_t then)
 {
     struct bird *s = &m->rules;
     const struct bird_thing *o = bird_held(s);
     struct bird_mark *k = &bird_pics(m)->mark;
     struct bird_point on, at;
-    double wide, size, grown;
+    double wide;
 
     if (s->pick != BIRD_PICKED || !v->w)
         return;
     on = bird_centre(s, v->ms);
-    if (k->of != o->serial || (told && !is->fits && bird_proven(s) && v->ms - k->known >= COVERED_MS)) {
-        const int same = k->of == o->serial;
-
+    if (k->of != o->serial) {
         at = gripped(s, v->ms, &wide);
-        if (!cut_anew(m, v, at, wide, s->part[BIRD_HEAD].on) || same || !bird_colours(&k->colour, &k->crop, k->grey, at))
+        if (!cut_anew(m, v, at, wide, s->part[BIRD_HEAD].on) || !bird_colours(&k->colour, &k->crop, k->grey, at))
             return;
         marks(k, MARK_FIRST, at, s->part[BIRD_HEAD].on);
         bird_pics(m)->crops.many = 0;
@@ -211,22 +290,39 @@ static void remembers(struct bird_memory *m, struct view *v, const struct known 
         runs_again(m, v->ms);
         return;
     }
-    size = max2(o->w, o->h / 1.5);
     if (is->pointed) {
-        k->size = size;
         k->at = (struct bird_point){ is->was.x - on.x, is->was.y - on.y };
-    }
-    if (!is->fits)
-        return;
-    grown = size / k->size;
-    if (grown < PITCH_LESS || grown > PITCH_MORE) {
-        (void)cut_anew(m, v, is->at, k->wide * grown, is->head);
+        if (is->fits && is->sure && v->ms - k->look[MARK_LEARNT].ms >= COVERED_MS)
+            marks(k, MARK_LEARNT, is->at, is->head);
         return;
     }
-    if (told) {
-        k->at.x += SIZE_PACE * (is->at.x - on.x - k->at.x);
-        k->at.y += SIZE_PACE * (is->at.y - on.y - k->at.y);
+    if (k->off && s->claims && told && has(o->b, s->claim, .15)) {
+        k->off = k->look[MARK_LEARNT].on = k->look[MARK_NEXT].on = 0;
+        k->at = (struct bird_point){ s->claim.x - on.x, s->claim.y - on.y };
+        k->known = k->look[MARK_LEARNT].ms = v->ms;
+        return;
     }
-    if (is->sure && v->ms - k->look[MARK_LEARNT].ms >= COVERED_MS)
+    if (is->fits && !s->sighted) {
+        k->off = OFF_THE_BIRD;
+        k->left = is->at;
+        k->stands = k->look[MARK_LEARNT].on = k->look[MARK_NEXT].on = 0;
+        k->known = v->ms - (uint32_t)COVERED_MS;
+        return;
+    }
+    if (!told)
+        return;
+    (void)gripped(s, v->ms, &wide);
+    grows(k, s, wide);
+    if (k->off)
+        returns(m, v);
+    if (!is->fits) {
+        if (bird_proven(s) && v->ms - k->known >= COVERED_MS)
+            learns_anew(m, v, then);
+        return;
+    }
+    k->look[MARK_NEXT].on = 0;
+    k->at.x += SIZE_PACE * (is->at.x - on.x - k->at.x);
+    k->at.y += SIZE_PACE * (is->at.y - on.y - k->at.y);
+    if (is->sure && has(o->b, is->at, 0) && v->ms - k->look[MARK_LEARNT].ms >= COVERED_MS && mark_seen(m, v, is->at))
         marks(k, MARK_LEARNT, is->at, is->head);
 }

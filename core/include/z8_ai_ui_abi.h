@@ -383,10 +383,11 @@ typedef struct ext_faceprio_cfg {
 
 _Static_assert(sizeof(ExtFacePrioCfg) == EXT_FACEPRIO_CFG_BYTES, "ExtFacePrioCfg must be 64 B");
 
-/* AFOPT0.CFG / AFOPT1.CFG (64 B) */
+/* AFOPT0.CFG / AFOPT1.CFG: a record of 64 B, as older firmware reads and writes it, and what came later behind it */
 #define EXT_AFOPT_CFG_MAGIC        0x3146415Au /* 'ZAF1' */
 #define EXT_AFOPT_CFG_VERSION      1u
 #define EXT_AFOPT_CFG_BYTES        64u
+#define EXT_AFOPT_FILE_BYTES       108u
 #define EXT_AFOPT_BIRD_OFF         2u
 
 typedef struct ext_afopt_cfg {
@@ -404,11 +405,13 @@ typedef struct ext_afopt_cfg {
     uint8_t  follow_subject;   /* +0x1C: legacy zero = manual */
     uint8_t  c2_hd_mode;       /* +0x1D: Z8_AF_C2_* (legacy zero = Off) */
     uint8_t  bird_af;          /* +0x1E: EXT_AFOPT_BIRD_OFF, else on (0; 1 on older cards) */
-    struct z8_bird_options bird; /* +0x1F..+0x3D: the page Bird AF (zero on older cards: as the module comes) */
-    uint8_t  reserved[2];      /* +0x3E..+0x3F: zero */
+    struct z8_bird_options bird; /* +0x1F..+0x64: the page Bird AF (zero on older cards: as the module comes) */
+    uint8_t  reserved[3];      /* +0x65..+0x67: zero */
+    uint32_t more_crc;         /* +0x68: IEEE CRC32 of crc32 and +0x40..+0x67. Older firmware leaves the old bytes behind a new record */
 } ExtAfOptCfg;
 
-_Static_assert(sizeof(ExtAfOptCfg) == EXT_AFOPT_CFG_BYTES, "ExtAfOptCfg must be 64 B");
+_Static_assert(sizeof(ExtAfOptCfg) == EXT_AFOPT_FILE_BYTES, "ExtAfOptCfg must be 108 B");
+_Static_assert(offsetof(ExtAfOptCfg, bird) + offsetof(struct z8_bird_options, more) == EXT_AFOPT_CFG_BYTES, "older firmware knows the record up to here");
 
 #ifdef V71R7_HOST_TEST
 extern Z8AiUiState z8_ai_ui_host_state;
@@ -465,6 +468,7 @@ int  ext_fp_cfg_valid(const ExtFacePrioCfg *c);
 void ext_af_cfg_default(ExtAfOptCfg *c);
 void ext_af_cfg_finalize(ExtAfOptCfg *c, uint32_t seq);
 int  ext_af_cfg_valid(const ExtAfOptCfg *c);
+int  ext_af_cfg_read(ExtAfOptCfg *c, uint32_t got);   /* valid, with what follows the first 64 B zeroed unless it belongs to them */
 
 #ifdef __cplusplus
 }

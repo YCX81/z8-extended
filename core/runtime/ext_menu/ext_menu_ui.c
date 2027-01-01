@@ -651,13 +651,10 @@ EXT_Z8UI_SEC static void ext_z8ui_legacy_meta(const ExtUiCtx *u, const ExtSnapsh
 #ifdef Z8_BIRD_AF
     case VIEW_BIRD:
         st = row_gray(s, VIEW_BIRD, lr) ? 1u : 0u;
-        if (lr >= 1u && lr <= 3u) k = Z8UI_KIND_CHOICE;
-        else if (lr == 4u) {
-            k = Z8UI_KIND_TOGGLE;
-            ch = !(s->af_bird.switches & Z8_BIRD_DYNAMIC_OFF) ? 1u : 0u;
-        } else if (lr == 5u) {
-            k = Z8UI_KIND_TOGGLE;
-            ch = (s->af_bird.switches & Z8_BIRD_LIMITER_ON) ? 1u : 0u;
+        if (lr >= 1u && lr < Z8_BIRD_ROWS) {
+            int on = z8_bird_menu_switch(&s->af_bird, lr);
+            k = on == Z8_BIRD_ROW_CHOICE ? Z8UI_KIND_CHOICE : Z8UI_KIND_TOGGLE;
+            ch = on == 1 ? 1u : 0u;
         } else {
             k = Z8UI_KIND_INFO;
         }

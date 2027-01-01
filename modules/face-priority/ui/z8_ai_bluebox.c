@@ -393,6 +393,13 @@ static uint32_t af_cfg_crc(const ExtAfOptCfg *c) {
     return ext_crc32_ieee(raw, EXT_AFOPT_CFG_BYTES);
 }
 
+static uint32_t af_cfg_more_crc(const ExtAfOptCfg *c) {
+    uint8_t raw[sizeof(c->crc32) + EXT_AFOPT_FILE_BYTES - EXT_AFOPT_CFG_BYTES - sizeof(c->more_crc)];
+    memcpy(raw, &c->crc32, sizeof(c->crc32));
+    memcpy(raw + sizeof(c->crc32), (const uint8_t *)c + EXT_AFOPT_CFG_BYTES, sizeof(raw) - sizeof(c->crc32));
+    return ext_crc32_ieee(raw, (uint32_t)sizeof(raw));
+}
+
 void ext_af_cfg_default(ExtAfOptCfg *c) {
     memset(c, 0, sizeof(*c));
     c->master_on     = 0u; /* Opt-in OFF by default until user enables in menu or SUBJPOL.CFG */
@@ -419,9 +426,20 @@ void ext_af_cfg_finalize(ExtAfOptCfg *c, uint32_t seq) {
     if (c->bird_af != EXT_AFOPT_BIRD_OFF) c->bird_af = 0u;
     c->pol_feat_mask &= Z8_POL_V2_FEAT_ALL;
     c->b1_feat_mask  &= Z8_AF_UI_MASK;
+    memset(c->bird.zero, 0, sizeof(c->bird.zero));
     memset(c->reserved, 0, sizeof(c->reserved));
     c->crc32 = 0u;
     c->crc32 = af_cfg_crc(c);
+    c->more_crc = af_cfg_more_crc(c);
+}
+
+int ext_af_cfg_read(ExtAfOptCfg *c, uint32_t got) {
+    if (!c || got < EXT_AFOPT_CFG_BYTES) return 0;
+    if (got < EXT_AFOPT_FILE_BYTES || c->more_crc != af_cfg_more_crc(c)) {
+        memset((uint8_t *)c + EXT_AFOPT_CFG_BYTES, 0, EXT_AFOPT_FILE_BYTES - EXT_AFOPT_CFG_BYTES);
+        c->more_crc = af_cfg_more_crc(c);
+    }
+    return ext_af_cfg_valid(c);
 }
 
 int ext_af_cfg_valid(const ExtAfOptCfg *c) {
@@ -430,7 +448,7 @@ int ext_af_cfg_valid(const ExtAfOptCfg *c) {
         c->bytes != EXT_AFOPT_CFG_BYTES) return 0;
     if (c->master_on > 1u || c->preset >= Z8_AF_PRESET_COUNT ||
         c->wave2_on > 1u || c->follow_subject > 1u || c->b1_enabled > 1u ||
-        c->c2_hd_mode >= Z8_AF_C2_COUNT || c->bird_af > EXT_AFOPT_BIRD_OFF) return 0;
+        c->c2_hd_mode >= Z8_AF_C2_COUNT || c->bird_af > EXT_AFOPT_BIRD_OFF || c->bird.zero[0] || c->bird.zero[1]) return 0;
     for (uint32_t i = 0u; i < sizeof(c->reserved); ++i)
         if (c->reserved[i] != 0u) return 0;
     return c->crc32 == af_cfg_crc(c);

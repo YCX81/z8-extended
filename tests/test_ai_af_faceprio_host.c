@@ -74,7 +74,7 @@ static void test_cfg_codecs_and_af_styles(void) {
 
     ExtAfOptCfg af;
     ext_af_cfg_default(&af);
-    assert(!af.follow_subject && sizeof(af) == 64 && offsetof(ExtAfOptCfg, follow_subject) == 28);
+    assert(!af.follow_subject && sizeof(af) == EXT_AFOPT_FILE_BYTES && offsetof(ExtAfOptCfg, follow_subject) == 28);
     assert(ext_af_cfg_valid(&af));
     af.follow_subject = 1;
     assert(!ext_af_cfg_valid(&af));

@@ -896,7 +896,7 @@ static void test_j10_video_c2_hooks(void) {
     z8_c2_video_env_t env = {
         .c2v = &c2v, .ctrl = &ctrl, .fp = &fp, .hub = &hub, .rg = &rg,
         .standby_quiesce = 0u, .vid_subj = 2u /* People */,
-        .c2_state = 0u, .fw2 = 1u, .fault = 0u, .mb_idle = 1u, ._pad = 0u
+        .c2_state = 0u, .fw2 = 1u, .fault = 0u, .mb_idle = 1u, .birds = 0u
     };
 
     /* 1. Photo passthrough: Hook 2 returns stock_ret untouched & never clears cv_applied */
@@ -981,6 +981,23 @@ static void test_j10_video_c2_hooks(void) {
     }
     assert(z8_c2_video_eval_hook2_with_env(&env, 0x217u, &applied, 0u, 1u) == 0u);
     assert(applied == 0u && c2v.hook2_sleep_triggers == 1u && c2v.off_idle_streak == 0u);
+
+    /* 6b. Birds in the photo modes C15 to C120: both hooks keep Core 2 on with VIP off, and every guard still counts */
+    c2v.transition_cd = 0u;
+    env.vid_subj = 6u;
+    env.birds = 1u;
+    assert(z8_c2_video_eval_hook1_with_env(&env) == 1);
+    c2v.transition_cd = 0u;
+    applied = 1u;
+    for (unsigned k = 0; k < 6u; ++k) assert(z8_c2_video_eval_hook2_with_env(&env, 0x217u, &applied, 0u, 1u) == 0u);
+    assert(applied == 1u && c2v.off_idle_streak == 0u);
+    hub.router_breaker_tripped = 1u;
+    assert(z8_c2_video_eval_hook1_with_env(&env) == 0);
+    hub.router_breaker_tripped = 0u;
+    env.birds = 0u;
+    assert(z8_c2_video_eval_hook1_with_env(&env) == 0);
+    env.vid_subj = 2u;
+    c2v.transition_cd = 0u;
 
     /* 7. SAFE.FLAG passthrough in Hook 2: zero DRAM writes to cv_applied */
     applied = 1u;

@@ -123,6 +123,13 @@ static struct bird_point gone_since(const struct bird_target *t, uint32_t ms)
     return (struct bird_point){ a.x + (steps - i) * (b.x - a.x), a.y + (steps - i) * (b.y - a.y) };
 }
 
+struct bird_pixel bird_was_at(const struct bird_target *t, int part, uint32_t ms)
+{
+    const struct bird_point way = gone_since(t, (int32_t)(t->ms - ms) > 0 ? ms : t->ms);
+
+    return (struct bird_pixel){ (int32_t)(t->part[part].x - way.x * FIELD_W + .5), (int32_t)(t->part[part].y - way.y * FIELD_H + .5) };
+}
+
 struct window { int16_t x0, y0, x1, y1; };
 
 static void boxes(struct bird_box *b, const struct bird_target *t, uint32_t ms)

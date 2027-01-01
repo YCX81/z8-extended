@@ -822,11 +822,39 @@ Calls of the stock firmware go through the module, each at the one place where i
 - `z8_bird_af_packet`: The stock firmware makes its own subject out of the parts that bird_hits hands it, some looks late. Here it gets the places of now.
 - `at`: an animal has its body where people have the head.
 
+`modules/bird-af/bird_screen.c`
+
+- `z8_bird_af_pictured`, `seen_at`: The camera counts the time of a picture in us from its start; `behind` is what lies between that and the clock of the module.
+- `z8_bird_draws` (`0x4103D040`, `0x4103D0A8`): The display is about to draw a picture with its frame. The frame gets the place at which the bird was in that picture (`bird_was_at`), in the size that the camera gives to what is recognized. Without a bird it is left empty.
+- `bird_scale`: Two points of the frame and where the camera puts them in the photo (`photo_of`), a quarter of the frame from its edges, where the camera does not cut them. All other places follow from the two.
+- `z8_bird_photo_frame` (`0x40F2E934`): The frame that a photo carries for playback, by the time of its exposure. Only while the way of the bird reaches back that far (`BIRD_PAST` steps of `BIRD_PAST_MS`).
+
+## Rates
+
+`modules/bird-af/bird_rates.c`, `modules/bird-af/bird_areas.S`
+
+| Name | Value | Meaning and source |
+| :--- | :--- | :--- |
+| `PICTURE_120` | `6906` | Thousandths of a stop: the shutter time of 1/120 s, one picture of the live view in C120. |
+| `MOST_STEPS` | `0x400` | The camera gives the shutter time in stops, as a fraction. One with a larger divisor is none. |
+| `TO_BEGIN` | `1000` | Us before the next picture in which no cells are handed on any more, so that they never meet those of the next one. |
+| `PERIOD_120` | `8333` | Us from picture to picture at 120 a second, for as long as the camera has not said its rate. |
+| `WAITING_PARTS` | `4` | The most parts of the cells of a picture that are written down. |
+
+- `z8_bird_rate` (`0x40F2AD40`): The rate of the live view and of the focus readings, as the number of steps that it lies below 120 a second (0: 120, 2: 60, 4: 30). 120 with the switch on, as in C120, in photo mode with a shutter time that fits one (`fits_a_picture`), outside a burst and while the camera saves no power.
+- `z8_bird_resting_rate` (`0x40F2987C`): At rest the camera shows 30 pictures a second on the monitor and 60 in the finder. While the module leads it is 60 on both: the finder network sees a bird twice as often before the first half-press.
+- `z8_bird_ftz_rate`, `z8_bird_lens_orders` (`0x40DEDC54`): For a lens on the FTZ the camera drops an order that comes within 14 ms of one of the same type, so of 120 a second half get through. While the module runs and the switch is on, such a lens takes a changed goal at once, as a Z lens does.
+- `z8_bird_cells_read` (`0x40DABAA0`): The cells of a picture have come. While those of the last one are at work the camera drops them; here their places are written down.
+- `begin_waiting`, `z8_bird_next_frame` (`0x40E2B3E8`): What was written down goes in as soon as the way is free, before the camera waits for the next picture, unless a newer picture is about to begin or a record still needs the subject of the camera (`needs_no_subject`). With the switch off nothing is kept, and no lock is taken.
+- `z8_bird_next_row`, `z8_bird_next_buffer`, `z8_bird_buffer` (`0x40DAEF7C`, `0x40DAEF80`, `0x40E18B8C`): Which of its two buffers the camera has the cells of a picture in. A picture that is handed on late is read from its own.
+
+Above `cv_mode` `0x212`, in video and in C15, C30, C60 and C120, the camera has its second accelerator off, for it looks for no animals and vehicles there. `c2v_want_keep_on` in `z8_faceprio_hook.c` keeps it on in those photo modes while birds are wanted (`birds`), under the same guards as in video, and has the camera decide again when the wish changes.
+
 ## The settings of the module
 
 `modules/bird-af/bird_options.c`, `modules/bird-af/bird_areas.S`, `modules/bird-af/bird_menu.c`
 
-`struct z8_bird_options` (`core/include/z8_bird_af.h`) lies in `AFOPT0/1.CFG`; `ext_cfg.c` loads and saves it and hands every change to `z8_bird_af_options`. The copy in the anchor is what the module goes by. `z8_bird_af_tick` puts it into effect, on the worker of CPU 2.
+`struct z8_bird_options` (`core/include/z8_bird_af.h`) lies in `AFOPT0/1.CFG`, `more` and `mode` behind the 64 bytes that older firmware knows (`ext_af_cfg_read`); `ext_cfg.c` loads and saves it and hands every change to `z8_bird_af_options`. The copy in the anchor is what the module goes by. `z8_bird_af_tick` puts it into effect, on the worker of CPU 2.
 
 | Name | Value | Meaning and source |
 | :--- | :--- | :--- |
@@ -837,10 +865,12 @@ Calls of the stock firmware go through the module, each at the one place where i
 | `STYLE_TRUE_SIZE` | `0x11` | The style with which the display draws a frame in the size that it is given. |
 
 - `bird_flight_speed`: Whether the shutter time that the camera is about to use has reached the one that the photographer has chosen, thirds of a stop from 1/500 s, or always, or never. Never with Time or Bulb (`open_by_hand`): the time that is set there counts for nothing. No other place holds a limit.
-- `obey_areas`: Whether the camera recognizes subjects in dynamic-area AF. It works that out once, from the settings, and keeps the answer until one of them changes; so it hears of every change of ours as of one of the subject setting. `dynamic` in the anchor: the bit of the area while the module leads and its switch is on, else 0, and then every place in `bird_areas.S` gives the stock result.
-- `z8_bird_areas_…`: One for each list of areas with a kind of subject, named by its place; the list is a word with a bit for each area, and gets that of dynamic-area AF.
+- `bird_allowed`, `bird_switch`: The module is switched on and no `SAFE.FLAG` lies on the card; a switch of the page is on. Three of them are off as the module comes (`Z8_BIRD_OFF_AT_FIRST`): the limiter, 120 on the screen, and single-point AF, which a build with SPAF has off for good.
+- `obey_areas`: Whether the camera recognizes subjects in dynamic-area and single-point AF. It works that out once, from the settings, and keeps the answer until one of them changes; so it hears of every change of ours as of one of the subject setting. `areas` in the anchor: 1 while the module leads, and the bit of each of the two areas whose switch is on (2 single-point, 4 dynamic-area), else 0, and then every place in `bird_areas.S` gives the stock result.
+- `z8_bird_areas_…`: One for each list of areas with a kind of subject, named by its place; the list is a word with a bit for each area, and gets those of dynamic-area and single-point AF, at three places that of dynamic-area AF alone.
 - `z8_bird_report_dynamic` (jump table at `0xA029EB920`): the focus task reports the bird from dynamic-area AF as from the areas with a subject.
 - `z8_bird_shown_dynamic`, `z8_bird_frame_dynamic`, `z8_bird_frame_size` (`0x40F2CB34`, `0x40380470`, `0x40387848`): The live view shows the points and the frame of the bird together, and the frame has the size of what is recognized.
+- `z8_bird_focus_area`, `z8_bird_shown_single`, `z8_bird_frame_single` (`0x40E0DD60`, `0x40F2CB70`, jump table at `0x42AC0410`): With its switch on, single-point AF is focused as the smallest custom area, and the display shows its point and the frame of the bird together. Left out of a build with SPAF, which has its own code there.
 - `limits`, `z8_bird_limiter_there` (`0x4044C60C`, `0x40F3EDAC`, `0x40FD1218`): The camera has a focus limiter for this lens: its own answer, or ours for a lens on the FTZ.
 - `obey_limits`: Hands the switch, and the distances of the stock settings `0x7B01` and `0x7B02`, to the focus.
 - `own_limits`, `z8_bird_limits_lens` (`0x40FD1228`): The camera keeps the number of the lens with its limits (`0x7B00`, 16 bits), and at mounting `0x40FD11EC` puts the set of another number aside. An F lens can have the number 0, and a set with 0 is taken for none: it would stay, and its steps would hold for the next Z lens. So a lens on the FTZ gets the number that it reports itself, else that of the setting `0x04002D18`, else `F_LENS` 65535, which no lens has; a set without a number gets it as soon as it is saved, and a set of another lens is put aside whenever it is found. Only the distances of a set with this number count.
@@ -851,8 +881,37 @@ Calls of the stock firmware go through the module, each at the one place where i
 - `z8_bird_exposes` (`0x40F6CEEC`): when the last photo was exposed, whoever released it.
 - `reads_keys`: The function of each button in the bank in use. A button that has a stock function by now has none of ours.
 - `takes`: A button with a function of ours is taken out of the reading for as long as it is pressed, so the camera does nothing with it. The function counts once, when it goes down on the shooting screen (`shooting`). `body`, `lens`: the buttons that are pressed (`down`), and that were taken (`taken`), a bit for each; the camera reads the two groups apart.
-- `pressed`: What a button does: turns the switch, or takes `Flight from` from the chosen time to always, never and back. The chosen time stays in the low six bits.
-- `z8_bird_menu_title`, `_value`, `_help`, `_press`: The page: name, value and help of a row, and what `OK` does to it. The rows of the functions in `f2` (`.bird_f2`) lie in the feature zone too: the bank of that page has no room for them.
+- `pressed`: What a button does: turns the switch (`switches`), asks for C120, or takes `Flight from` from the chosen time to always, never and back. The chosen time stays in the low six bits.
+- `z8_bird_menu_title`, `_value`, `_help`, `_switch`, `_press`: The page: name, value and help of a row, whether it is a switch and how it stands, and what `OK` does to it. `z8_bird_key_text`: title and help of each function in `f2`. `z8_bird_key_there`: whether this build has a function; one that it lacks is not listed, and a button that the card gives it does nothing. The rows of the functions in `f2` (`.bird_f2`) lie in the feature zone too: the bank of that page has no room for them.
+
+## The button C120
+
+`modules/bird-af/bird_modes.c`
+
+| Name | Value | Meaning and source |
+| :--- | :--- | :--- |
+| `ASKS_FOR` | `1000` | Ms that a press waits while the camera itself lets no button act or has its C modes greyed out. After that nobody expects its effect any more. |
+| `MODE_LANDS` | `1000` | Ms in which the capture takes over a new release mode at the most; it takes a few. |
+| `C_MODES_CLOSED`, `PIXEL_SHIFT` | `0x070006A5`, `0x06006200` | Settings that grey out the C modes. |
+| `LINE_RESTS` | `100` | Ms in which an edge that is on its way through the stock line has to be done. It only posts messages and takes far less; if it is not done by then the mode stays, and the shutter button is never held for longer. |
+| `BIRD_EDGES` | `128` | Edges of the shutter button that can wait. A finger makes some 40 in a second. |
+
+- `bird_obey_c120`: At a press goes to C120, or from there back to the mode before it, CH when none is known. The mode before is kept on the card (`mode`).
+- `capture_rests`: The high-speed capture of the camera reads the release mode anew at each of its steps: C15 and C30 go one way through its states, C60 and C120 another. A mode that changes on the way leaves a step that never ends, and the capture stands still for good. So the mode changes only while the shutter button is not pressed through, neither a half-press nor AF-ON captures ahead, and the capture rests. In CL and CH with pre-release on, a half-press alone is enough to wait for: `burst-precapture` begins its burst with it.
+- `is_c120`: The setting `HIGH_SPEED` may have any value beside C120 and does not count.
+- `change_mode`, `line_waits`, `line_goes_on`: The settings change at once, the mode that the capture reads follows a moment later. A press in between would begin in the old mode and end in the new one. So the edges of the shutter button stay in `edge`, in their order, from before the last look at `capture_rests` until the capture has the new mode, and then go on as if they came then; one that the camera already has is left out. An edge whose place is taken and that is not written yet is passed on at the next turn of the worker, which never waits for it.
+- `z8_bird_line` (`0x40FD9350`): Every edge comes through here, from the camera or from `burst-precapture`.
+- `z8_bird_captures_ahead` (`0x40FDA268`, `0x40FDB59C`, `0x40FDBDC0`): For as long, a half-press or AF-ON focuses without a capture ahead.
+- `asks_for_c120`: A press while one still waits takes it back.
+
+## The sign
+
+`modules/bird-af/bird_sign.c`
+
+A button has turned Bird AF: the camera shows a bird and `ON` or `OFF` for `SIGN_MS`, on the monitor and in the finder, at the place under the sign of the image area.
+
+- `bird_obey_sign`: Says what is to be shown, and has the camera draw its signs anew when that changes.
+- `z8_bird_signs` (`0x40413064`): The camera has drawn its signs. Ours uses widgets that are free there: the two icons `BIRD_SHAPE` and `BIRD_EDGE` from its font, and the words of a sign that is not shown. `under_fx`: the signs that may stand at the same place; while one of them is shown ours goes `AWAY` px beside it. That is looked up at every drawing, since the finder has other signs there than the monitor.
 
 ## Records between tasks
 

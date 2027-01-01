@@ -71,7 +71,7 @@ static int32_t  m1_mock_open(void *u, const char *p) {
 static void test_afopt_cfg_compat_and_crc(void) {
     ExtAfOptCfg cfg;
     ext_af_cfg_default(&cfg);
-    assert(sizeof(cfg) == 64u);
+    assert(sizeof(cfg) == EXT_AFOPT_FILE_BYTES);
     assert(offsetof(ExtAfOptCfg, c2_hd_mode) == 0x1Du);
     assert(offsetof(ExtAfOptCfg, bird_af) == 0x1Eu);
     assert(cfg.c2_hd_mode == Z8_AF_C2_AUTO);
@@ -106,16 +106,42 @@ static void test_afopt_cfg_compat_and_crc(void) {
     assert(z8_af_c2_mode(Z8_AF_C2_AUTO) == Z8_AF_C2_AUTO);
     cfg.c2_hd_mode = Z8_AF_C2_RETIRED;
     cfg.crc32 = 0u;
-    cfg.crc32 = ext_crc32_ieee((const uint8_t *)&cfg, (uint32_t)sizeof(cfg));
+    cfg.crc32 = ext_crc32_ieee((const uint8_t *)&cfg, EXT_AFOPT_CFG_BYTES);
     assert(ext_af_cfg_valid(&cfg) == 1);
     ext_af_cfg_finalize(&cfg, 39u);
     assert(cfg.c2_hd_mode == Z8_AF_C2_OFF && ext_af_cfg_valid(&cfg) == 1);
     cfg.bird_af = 1u;
     cfg.crc32 = 0u;
-    cfg.crc32 = ext_crc32_ieee((const uint8_t *)&cfg, (uint32_t)sizeof(cfg));
+    cfg.crc32 = ext_crc32_ieee((const uint8_t *)&cfg, EXT_AFOPT_CFG_BYTES);
     assert(ext_af_cfg_valid(&cfg) == 1);
     ext_af_cfg_finalize(&cfg, 40u);
     assert(cfg.bird_af == 0u && ext_af_cfg_valid(&cfg) == 1);
+
+    /* What lies behind the first 64 B counts only when it belongs to them: a card of older firmware has nothing there,
+     * or, written over by it, the bytes of an earlier record */
+    {
+        ExtAfOptCfg now, read;
+        ext_af_cfg_default(&now);
+        now.bird.flight = 3u;
+        for (uint32_t bank = 0u; bank < Z8_BIRD_BANKS; ++bank)
+            for (uint32_t b = 0u; b < Z8_BIRD_BUTTONS; ++b) z8_bird_key_set(&now.bird, bank, b, (bank + b) % Z8_BIRD_KEYS);
+        for (uint32_t bank = 0u; bank < Z8_BIRD_BANKS; ++bank)
+            for (uint32_t b = 0u; b < Z8_BIRD_BUTTONS; ++b) assert(z8_bird_key(&now.bird, bank, b) == (bank + b) % Z8_BIRD_KEYS);
+        now.bird.mode = 0x81u;
+        ext_af_cfg_finalize(&now, 40u);
+        assert(now.bird.zero[0] == 0u && now.bird.zero[1] == 0u);
+        read = now;
+        assert(ext_af_cfg_read(&read, sizeof(read)) == 1 && memcmp(&read, &now, sizeof(now)) == 0);
+        assert(ext_af_cfg_read(&read, EXT_AFOPT_CFG_BYTES) == 1);
+        assert(read.bird.flight == 3u && read.bird.mode == 0u && z8_bird_key(&read.bird, 0u, Z8_BIRD_KEY_LIMITER) == Z8_BIRD_KEY_LIMITER);
+        assert(z8_bird_key(&read.bird, 0u, Z8_BIRD_KEY_C120) == Z8_BIRD_KEY_NONE);
+        read = now;
+        read.seq = 41u;
+        read.crc32 = 0u;
+        read.crc32 = ext_crc32_ieee((const uint8_t *)&read, EXT_AFOPT_CFG_BYTES);
+        assert(ext_af_cfg_read(&read, sizeof(read)) == 1 && read.bird.mode == 0u && read.bird.flight == 3u);
+        assert(ext_af_cfg_read(&read, EXT_AFOPT_CFG_BYTES - 1u) == 0);
+    }
 
     /* Bird AF switched off is kept; anything above fails */
     cfg.bird_af = EXT_AFOPT_BIRD_OFF;
@@ -123,7 +149,7 @@ static void test_afopt_cfg_compat_and_crc(void) {
     assert(cfg.bird_af == EXT_AFOPT_BIRD_OFF && ext_af_cfg_valid(&cfg) == 1);
     cfg.bird_af = EXT_AFOPT_BIRD_OFF + 1u;
     cfg.crc32 = 0u;
-    cfg.crc32 = ext_crc32_ieee((const uint8_t *)&cfg, (uint32_t)sizeof(cfg));
+    cfg.crc32 = ext_crc32_ieee((const uint8_t *)&cfg, EXT_AFOPT_CFG_BYTES);
     assert(ext_af_cfg_valid(&cfg) == 0);
     ext_af_cfg_finalize(&cfg, 42u);
     assert(cfg.bird_af == 0u && ext_af_cfg_valid(&cfg) == 1);

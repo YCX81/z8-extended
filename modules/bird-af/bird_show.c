@@ -142,6 +142,8 @@ static const struct bird_try *tries(struct bird_memory *m)
     return says && q->rest ? 0 : bird_trial(&m->rules, says ? q->there : 0, says ? q->barren : 0);
 }
 
+static int in_picture(struct bird_box b) { return b.x1 > 0 && b.x0 < 1 && b.y1 > 0 && b.y0 < 1; }
+
 static void tell(struct bird_memory *m, int k, int followed, uint32_t ms)
 {
     struct bird_work *t = &m->work;
@@ -154,7 +156,7 @@ static void tell(struct bird_memory *m, int k, int followed, uint32_t ms)
     if (s->main && bird_in_area(s, box_of(p + (p[BIRD_HEAD].on && !bird_in_area(s, box_of(p + BIRD_BODY)) ? BIRD_HEAD : BIRD_BODY)))) {
         q.kind = BIRD_HELD;
         q.id = s->main;
-        q.shown = bird_in_sight(s) ? s->main : 0;
+        q.shown = bird_in_sight(s) && in_picture(box_of(p + BIRD_BODY)) ? s->main : 0;
         q.marked = bird_pointed(s) ? s->sighted ? MARK_SEEN : MARK_LOST : 0;
         q.blur = q.marked ? 0 : (int32_t)(1000 * bird_blur(s));
         q.body = box_of(p + BIRD_BODY);
@@ -174,11 +176,11 @@ static void tell(struct bird_memory *m, int k, int followed, uint32_t ms)
         q.fast = s->area == BIRD_3D ? ms - t->moved < COVERED_MS : s->fast;
         if (q.shown)
             tell_parts(&q, p);
-    } else if (t->area && !s->main && s->held && s->area != BIRD_3D && (tried = tries(m))) {
+    } else if (t->area != AREA_SINGLE && t->area && !s->main && s->held && s->area != BIRD_3D && (tried = tries(m))) {
         q.kind = BIRD_TRIED;
         q.id = tried->id;
         q.body = q.aim = tried->b;
-    } else if (t->area == AREA_DYNAMIC || s->pick) {
+    } else if (t->area == AREA_SINGLE || t->area == AREA_DYNAMIC || s->pick) {
         q.body = q.aim = point;
         q.point = t->area != AREA_DYNAMIC;
     }

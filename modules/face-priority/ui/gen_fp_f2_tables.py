@@ -17,7 +17,7 @@ Generates pure-const `.rodata.fp_f2` tables (`fp_f2_ro_tables.c`) for Bank 29
          (120 rows: stock `0..118` preserved 1-to-1 by index with Row 118 `None`
          wrapped to clear Face Priority binding + appended Row 119 `0x3012`
          "Registered face priority" with icon `0x810D` and text `0x1F6E`/`0x1F6F`,
-         and under `Z8_BIRD_AF` Rows 120..123 with the functions of modules/bird-af).
+         and under `Z8_BIRD_AF` Rows 120..129 with the functions of modules/bird-af).
 
 Also audits 100% of zh-CN, zh-TW, and JA `LABEL4(...)` strings in `fp_f2_ui.c`
 against the Stage 3 CJK font set (requiring 0 missing glyphs).
@@ -83,10 +83,11 @@ FP_F2_TITLE_TEXT = 0x1F6E
 FP_F2_HELP_TEXT = 0x1F6F
 FP_F2_MENU_ICON_BMP = 0x810D
 
-# Under Z8_BIRD_AF: Bird AF on/off, flight, Dynamic-area AF, FTZ focus limiter (the order of Z8_BIRD_KEY_*)
+# Under Z8_BIRD_AF: Bird AF on/off, flight, Dynamic-area AF, FTZ focus limiter, Single-point AF, 3D-tracking, FTZ at 120,
+# screen at 120, bursts at 120, C120 (the order of Z8_BIRD_KEY_*)
 FP_F2_BIRD_ITEM = 0x4294
 FP_F2_BIRD_TEXT = 0x1F70
-FP_F2_BIRD_ICONS = (0x1682, 0x1681, 0x125F, 0x0DF1)
+FP_F2_BIRD_ICONS = (0x1682, 0x1681, 0x125F, 0x0DF1, 0x0D59, 0x146D, 0x0D4F, 0x0D6C, 0x14FE, 0x1203)
 
 FONT_PTR_TABLE = 0x42DEC310
 FONT_SIZE_TABLE = 0x42DEC3D0

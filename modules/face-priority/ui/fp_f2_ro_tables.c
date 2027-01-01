@@ -164,6 +164,12 @@ static const ExtMenuRow k_fp_f2_pick_rows[Z8_FP_F2_PICK_ROWS] FP_F2_LIST = {
     { { 0x00001f72u, 0x00001f73u, 0x00001f72u, 0x00000000u, 0x00101001u, 0x00001681u, 0x00004295u, 0x0000000du, 0xffffffffu, 0xffffffffu, 0x00000002u } }, /* Row 121: Bird AF */
     { { 0x00001f74u, 0x00001f75u, 0x00001f74u, 0x00000000u, 0x00101001u, 0x0000125fu, 0x00004296u, 0x0000000du, 0xffffffffu, 0xffffffffu, 0x00000002u } }, /* Row 122: Bird AF */
     { { 0x00001f76u, 0x00001f77u, 0x00001f76u, 0x00000000u, 0x00101001u, 0x00000df1u, 0x00004297u, 0x0000000du, 0xffffffffu, 0xffffffffu, 0x00000002u } }, /* Row 123: Bird AF */
+    { { 0x00001f78u, 0x00001f79u, 0x00001f78u, 0x00000000u, 0x00101001u, 0x00000d59u, 0x00004298u, 0x0000000du, 0xffffffffu, 0xffffffffu, 0x00000002u } }, /* Row 124: Bird AF */
+    { { 0x00001f7au, 0x00001f7bu, 0x00001f7au, 0x00000000u, 0x00101001u, 0x0000146du, 0x00004299u, 0x0000000du, 0xffffffffu, 0xffffffffu, 0x00000002u } }, /* Row 125: Bird AF */
+    { { 0x00001f7cu, 0x00001f7du, 0x00001f7cu, 0x00000000u, 0x00101001u, 0x00000d4fu, 0x0000429au, 0x0000000du, 0xffffffffu, 0xffffffffu, 0x00000002u } }, /* Row 126: Bird AF */
+    { { 0x00001f7eu, 0x00001f7fu, 0x00001f7eu, 0x00000000u, 0x00101001u, 0x00000d6cu, 0x0000429bu, 0x0000000du, 0xffffffffu, 0xffffffffu, 0x00000002u } }, /* Row 127: Bird AF */
+    { { 0x00001f80u, 0x00001f81u, 0x00001f80u, 0x00000000u, 0x00101001u, 0x000014feu, 0x0000429cu, 0x0000000du, 0xffffffffu, 0xffffffffu, 0x00000002u } }, /* Row 128: Bird AF */
+    { { 0x00001f82u, 0x00001f83u, 0x00001f82u, 0x00000000u, 0x00101001u, 0x00001203u, 0x0000429du, 0x0000000du, 0xffffffffu, 0xffffffffu, 0x00000002u } }, /* Row 129: Bird AF */
 #endif
 };
 
@@ -346,6 +352,12 @@ static const void *const k_fp_f2_pick_events[Z8_FP_F2_PICK_ROWS] FP_F2_LIST = {
     &k_fp_f2_pick_none_prog[0], /* Row 118: None (clears Face Priority bit) */
     &k_fp_f2_pick_fp_prog[0], /* Row 119: Registered face priority (0x3012) */
 #ifdef Z8_BIRD_AF
+    &k_fp_f2_pick_bird_prog[0],
+    &k_fp_f2_pick_bird_prog[0],
+    &k_fp_f2_pick_bird_prog[0],
+    &k_fp_f2_pick_bird_prog[0],
+    &k_fp_f2_pick_bird_prog[0],
+    &k_fp_f2_pick_bird_prog[0],
     &k_fp_f2_pick_bird_prog[0],
     &k_fp_f2_pick_bird_prog[0],
     &k_fp_f2_pick_bird_prog[0],

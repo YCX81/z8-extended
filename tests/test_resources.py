@@ -68,9 +68,9 @@ class RegistryTests(unittest.TestCase):
 
     def test_overlapping_dram_blocks(self):
         # Two features that each took the hole behind the bird anchor.
-        res = self.block('first', 0xA1171D400, 0xA1171D800)
+        res = self.block('first', 0xA1171D540, 0xA1171D800)
         self.assertEqual(audit_dram(res, self.areas), [])
-        res['dram'].append({'name': 'second', 'lo': '0xA1171D500', 'hi': '0xA1171D600', 'owner': 'core'})
+        res['dram'].append({'name': 'second', 'lo': '0xA1171D600', 'hi': '0xA1171D700', 'owner': 'core'})
         self.assertTrue(any('first' in p and 'second' in p for p in audit_dram(res, self.areas)))
 
     def test_dram_block_must_not_alias_rom(self):

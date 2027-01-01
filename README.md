@@ -83,10 +83,10 @@ For full step-by-step operating instructions, menu row maps, hotkeys, and troubl
 
 ## Core 2 HD Sub-NPU, AF Scene Linking & `?` Help Viewer
 
-In **Setup → Z8 Extensions → AF Strategy** (**11 rows** on the main page, 6 under **Bird AF settings >** and 5 under **Advanced AF >**):
+In **Setup → Z8 Extensions → AF Strategy** (**11 rows** on the main page, 11 under **Bird AF settings >** and 5 under **Advanced AF >**):
 
 - **Row 1 — `Enable Bird AF Boost (beta)` (default: `On`)**: With the subject set to `Birds` in photo mode, `modules/bird-af` runs by itself, whatever the rows below say; the scene, style and stability rows turn gray for as long. `Off` leaves birds to the stock AF logic. Builds without the module have no such row.
-- **Row 2 — `Bird AF settings >`**: the shutter speed from which a bird counts as in flight, vibration reduction for perched birds and for birds in flight, birds in Dynamic-area AF, and the focus limiter for lenses on the FTZ. Four of them can go on a button of the body or the lens in `f2`.
+- **Row 2 — `Bird AF settings >`**: the shutter speed from which a bird counts as in flight, vibration reduction for perched birds and for birds in flight, birds in Single-point AF, Dynamic-area AF and 3D-tracking, the focus limiter and 120 focus orders a second for lenses on the FTZ, and 120 a second for the screen and for the focus in bursts. Each switch, and C120, can go on a button of the body or the lens in `f2`.
 - **Row 9 — `Core 2 HD Sub-NPU` (default: `On (Auto)`)**: 4 modes — **`On (Auto)`**, `People Only`, `Auto HD 480`, and `Off`.
   - **Photo mode**: `Auto` runs `M1U480.BIN` 480p 30 Hz full-frame HD detection; `People` runs `FACE_C2.BIN` distant/small-face/RC1/crossing HD zoom plus `BODYNP.BIN` body Re-ID.
   - **Video mode**: Full People Core 2 support — both `Slot 35` VIP Face Recognition (`FACENP V3 + A1A`) and `Slot 36` `FACE_C2.BIN` + `BODYNP.BIN` (active in Video People mode even when VIP is `Off` if `Core 2 HD Sub-NPU` is `On (Auto)` or `People Only`), with automatic `16:9` letterbox vs Open Gate `3:2` coordinate alignment and smooth 24 Hz cadence. Turning `Core 2 HD Sub-NPU` `Off` leaves Video `Slot 35` VIP unaffected. `M1U480.BIN` remains strictly Photo-only.

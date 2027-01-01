@@ -129,8 +129,8 @@ def check(build):
         if not boost:
             put(ctx+28, 'I', bird_page)
         bird_page = read(ctx+28)
-        put(ctx+76, 'I', 6)
-        for index in range(1, 6):
+        put(ctx+76, 'I', 11)
+        for index in range(1, 11):
             put(page+88, 'H', index-1)
             calls.clear()
             put(action, 'QII', page, 0x286, 0x68c)

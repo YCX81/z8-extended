@@ -370,7 +370,7 @@ int main(void) {
     u.help_pending = 0u;
     assert(ext_menu_help_action(&act_help) == 0 && u.help_pending == 1u);
 
-    /* 7. Bird AF settings submenu (VIEW_AF_OPT link + VIEW_BIRD 5 rows + gray gating + toggle/choice kinds) */
+    /* 7. Bird AF settings submenu (VIEW_AF_OPT link + VIEW_BIRD 10 rows + gray gating + toggle/choice kinds) */
     g_snap.safe_bypass = 0u;
     g_snap.af_bird_on = 0u;
     memset(&g_snap.af_bird, 0, sizeof(g_snap.af_bird));
@@ -389,8 +389,8 @@ int main(void) {
     assert(ext_z8ui_build_model(&u, &m) == 0);
     assert(m.page_id == VIEW_BIRD);
     assert(strcmp(m.title, "Bird AF settings") == 0);
-    assert(m.count == 5u);
-    for (uint32_t bi = 0u; bi < 5u; ++bi) {
+    assert(m.count == 10u);
+    for (uint32_t bi = 0u; bi < 10u; ++bi) {
         assert(m.rows[bi].state == 1u); /* gray when Bird AF boost is off */
         assert(m.rows[bi].help[0] != 0);
     }
@@ -407,17 +407,18 @@ int main(void) {
     memset(&m, 0, sizeof(m));
     assert(ext_z8ui_build_model(&u, &m) == 0);
     assert(strcmp(m.title, "\xe9\xb8\x9f\xe7\xb1\xbb\xe5\xaf\xb9\xe7\x84\xa6\xe8\xae\xbe\xe7\xbd\xae") == 0);
-    assert(m.count == 5u);
+    assert(m.count == 10u);
     assert(m.rows[0].kind == Z8UI_KIND_CHOICE && m.rows[0].state == 0u && strcmp(m.rows[0].value, "1/1250") == 0);
     assert(m.rows[1].kind == Z8UI_KIND_CHOICE && m.rows[1].state == 0u);
     assert(m.rows[2].kind == Z8UI_KIND_CHOICE && m.rows[2].state == 0u);
-    assert(m.rows[3].kind == Z8UI_KIND_TOGGLE && m.rows[3].checked == 1u && m.rows[3].value[0] == 0);
-    assert(m.rows[4].kind == Z8UI_KIND_TOGGLE && m.rows[4].checked == 0u && m.rows[4].value[0] == 0);
-    z8_bird_menu_press(&g_snap.af_bird, 4u);
-    z8_bird_menu_press(&g_snap.af_bird, 5u);
+    /* Single-point, Dynamic-area, 3D, FTZ at 120, FTZ limiter, screen at 120, bursts at 120: how each comes, then pressed once */
+    static const uint8_t at_first[7] = { 0u, 1u, 1u, 1u, 0u, 0u, 1u };
+    for (uint32_t bi = 0u; bi < 7u; ++bi)
+        assert(m.rows[3u + bi].kind == Z8UI_KIND_TOGGLE && m.rows[3u + bi].checked == at_first[bi] && m.rows[3u + bi].value[0] == 0);
+    for (uint32_t bi = 0u; bi < 7u; ++bi) z8_bird_menu_press(&g_snap.af_bird, 4u + bi);
     memset(&m, 0, sizeof(m));
     assert(ext_z8ui_build_model(&u, &m) == 0);
-    assert(m.rows[3].checked == 0u && m.rows[4].checked == 1u);
+    for (uint32_t bi = 0u; bi < 7u; ++bi) assert(m.rows[3u + bi].checked == !at_first[bi]);
 
     /* 8. Non-first-open Z8UI failure fallback (first_open==0, relayout==0) must close
      *    the active host and reset u.bound=0 so apply_layout() still runs even when Z8UI

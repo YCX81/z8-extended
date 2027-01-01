@@ -47,6 +47,15 @@ static inline int in_dram(uintptr_t at) { return (at >= 0xA00000000u && at < 0xA
 #define PICTURES_KIND 0x410439ACu
 #define TRY_LOCK 0x40D2C698u
 #define LET_GO 0x40D2C660u
+#define TAKE_LOCK 0x40D2C674u
+#define NEXT_FRAME 0x40D2BD04u
+#define CELLS_ARE_READ 0x40DB3CE0u
+#define HANDS_OVER 0x40E2B988u
+#define NEXT_ROW 0x40E2BAC0u
+#define NEXT_BUFFER 0x40E2BB00u
+#define BUFFER_OF_NOW 0x40CB0D98u
+#define READING_LOCK 0xA03751380u
+#define READING_NOW 0xA037567D4u
 #define SHUTTER_BULB 0xA03D7C760u
 #define CAMERA_STATE 0xA038FAAC0u
 #define LENS_MOUNT 0xA045A58E0u
@@ -63,10 +72,37 @@ static inline int in_dram(uintptr_t at) { return (at >= 0xA00000000u && at < 0xA
 #define ALLOWED_NOW 0x403EC5F8u
 #define NOTE_EXPOSURE 0x40F9DBD8u
 #define PAGE_OF_NOW 0x403DBDB4u
+#define DISPLAY_KIND 0xA032D0669u
+#define SIGNS 0x42AE79A0u
+#define PLACE_WIDGET 0x403F6204u
+#define FILL_WIDGET 0x403F61ECu
+#define BACK_OF_WIDGET 0x403F657Cu
+#define FONT_OF_WIDGET 0x403F620Cu
+#define HEIGHT_OF_FONT 0x40695E14u
+#define BACK_OF_WORDS 0x403F625Cu
+#define COLOUR_WIDGET 0x403F65B4u
+#define SHOW_WIDGET 0x403F621Cu
+#define SAY 0x403F2920u
 #define TAKES_PHOTOS 0xA03D74254u
 #define PLAYS_BACK 0xA03BD062Cu
 #define SHOWN_VIEW 0xA032280C8u
+#define SAVES_POWER 0xA03BB9C60u
+#define SCREEN_DRAWS 0x4103D430u
+#define SCREEN_TO_PHOTO 0x4103E328u
+#define FRAME_OF_TIME 0x40F2EAA0u
+#define SCREEN_SIZE 0x410FD094u
+#define SCREEN_INSIDE 0x410FD1BCu
 #define RELEASE_KEY 0xA03BD0560u
+#define HALF_KEY 0xA03BD055Cu
+#define FOCUS_KEYS 0xA03BD05BCu
+#define BUTTON_PASSES 0x40D4DF58u
+#define READ_SETTINGS 0x403EC3C4u
+#define SET_SETTINGS 0x403EC3C8u
+#define RELEASE_MODE 0xA03D7C7A4u
+#define MODE_AT_WORK 0xA03BC6BC8u
+#define C120_RUNS 0xA03BC2AB0u
+#define C120_STEP 0xA03BC2AF4u
+#define C120_NEXT 0xA03BC2D68u
 #define BURST_OF_ITS_OWN 0xA03BB9C80u
 #define MAPS_AT ((const uintptr_t *)(uintptr_t)0xA037D9710u)
 #define DRAM 0xA00000000u
@@ -96,6 +132,7 @@ static inline void sleep_task(uint32_t ms) { (void)STOCK(0x40186F14u, ms); }
 static inline void wake_task(int32_t id) { (void)STOCK(0x401870A0u, (uintptr_t)id); }
 static inline void set_priority(uint32_t priority) { (void)STOCK(0x401861B0u, 0, priority); }
 
+static inline void rest_task(uint32_t ms) { (void)STOCK(0x40187B00u, ms); }
 static inline uintptr_t from_heap(uint32_t bytes)
 {
     const uintptr_t raw = (uintptr_t)STOCK(0x40D2C408u, bytes + 64u, 0);

@@ -68,6 +68,8 @@ struct bird_memory z8_bird_host_memory;
 struct bird_pictures z8_bird_host_pictures;
 uint32_t z8_bird_host_ms, z8_bird_host_photo_area;
 
+int bird_switch(uint32_t which) { return z8_bird_switch(&z8_bird_host_anchor.options, which); }
+
 static void test_math_ex_and_share(void)
 {
     static const double ex_xs[] = {
@@ -980,7 +982,7 @@ static void test_leaves_the_area(void)
 static void test_anchor_and_fail_closed(void)
 {
     z8_nf_host_ctrl.magic = Z8_NF_CTRL_MAGIC;
-    assert(sizeof(struct bird_anchor) == 120u);
+    assert(sizeof(struct bird_anchor) == 424u);
     assert(BIRD_ANCHOR_VA == UINT64_C(0x0A1171D380));
     assert(BIRD_HEAP_PLANE_OFF == 0u);
     assert(BIRD_HEAP_PLANE_SIZE == (size_t)BIRD_OWN_W * (size_t)BIRD_OWN_H);
@@ -1094,6 +1096,9 @@ static void test_target_of_another_time(void)
     bird_put(&m->asked, &ask, sizeof ask);
     z8_bird_host_photo_area = Z8_SETDB_AF_AREA_SINGLE;
     assert(!bird_of_now(m, &t));
+    z8_bird_host_anchor.options.switches = Z8_BIRD_SINGLE_ON;         /* single-point AF is ours only when its switch says so */
+    assert(bird_of_now(m, &t));
+    z8_bird_host_anchor.options.switches = 0;
     z8_bird_host_photo_area = Z8_SETDB_AF_AREA_AUTO;
     ask.area = Z8_SETDB_AF_AREA_WIDE_S;
     bird_put(&m->asked, &ask, sizeof ask);
