@@ -121,6 +121,7 @@ git clone https://github.com/YCX81/z8-extended.git && cd z8-extended
 # Create virtual environment, probe local toolchain (Python, Clang 21, LLVM binutils, bundled font, container fallbacks)
 python3 -m venv .venv
 source .venv/bin/activate
+python3 -m pip install -r requirements.txt
 python3 -B compat/nfp/packager.py --probe-toolchain
 
 # List modules, profiles, and conflict-free ROM bank plans

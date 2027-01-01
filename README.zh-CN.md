@@ -123,6 +123,7 @@ git clone https://github.com/YCX81/z8-extended.git && cd z8-extended
 # 创建虚拟环境，探测本机工具链（Python、Clang 21、LLVM 工具、内置字体与容器兜底）
 python3 -m venv .venv
 source .venv/bin/activate
+python3 -m pip install -r requirements.txt
 python3 -B compat/nfp/packager.py --probe-toolchain
 
 # 列出模块、配置档与无冲突 ROM Bank 规划

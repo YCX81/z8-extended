@@ -16,5 +16,3 @@ ZF_GRAIN.BIN
 *.cube
 /modules/sq-video/src/sq_native_ro_tables.c
 /modules/sq-video/src/sq_native_tables.json
-.history/
-.gitignore

@@ -303,12 +303,46 @@ def _rewrite_asm_source(name: str, src_text: str) -> str:
     return src_text
 
 
+def _pinned_compiled_json_sha256() -> str:
+    """Return the reviewed SHA-256 pin for upstream v0.5.2 resources/compiled.json."""
+    manifest_path = HERE / 'manifest.json'
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        pin = manifest['upstream']['compiled_json_sha256']
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ValueError(
+            f'NFP adapter manifest has no upstream compiled_json_sha256 pin: {manifest_path}'
+        ) from exc
+    if not isinstance(pin, str) or not re.fullmatch(r'[0-9a-f]{64}', pin):
+        raise ValueError(
+            f'NFP adapter manifest compiled_json_sha256 must be 64 lowercase hex characters: {manifest_path}'
+        )
+    return pin
+
+
+def _check_compiled_json_pin(compiled_path: pathlib.Path, label: str) -> bytes:
+    """Read compiled.json once, verify it against the reviewed pin, and return its bytes."""
+    try:
+        compiled_bytes = compiled_path.read_bytes()
+    except OSError as exc:
+        raise ValueError(f'{label} unreadable: {compiled_path.parent}') from exc
+    pinned = _pinned_compiled_json_sha256()
+    actual = hashlib.sha256(compiled_bytes).hexdigest()
+    if actual != pinned:
+        raise ValueError(
+            f'{label} SHA-256 mismatch: {actual} != pinned {pinned} (official v0.5.2): {compiled_path}'
+        )
+    return compiled_bytes
+
+
 def resolve_nfp_toolkit(toolkit_path: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path]:
     """Resolve an explicit --with-nfp-toolkit path to (toolkit_root, resources_dir).
 
     Accepts the extracted official release toolkit root, its resources/ directory,
     or a parent directory holding exactly one versioned toolkit directory. No
     implicit filesystem search is performed: the caller must pass the flag.
+    resources/compiled.json is pinned to the reviewed official v0.5.2 SHA-256 in
+    compat/nfp/manifest.json; release-manifest tags are not trusted for this check.
     """
     raw = pathlib.Path(toolkit_path).expanduser()
     if not raw.exists():
@@ -339,18 +373,12 @@ def resolve_nfp_toolkit(toolkit_path: pathlib.Path) -> tuple[pathlib.Path, pathl
         )
 
     resources = root / 'resources'
-    rel_manifest = root / 'release-manifest.json'
-    if rel_manifest.is_file():
-        try:
-            tag = json.loads(rel_manifest.read_text(encoding='utf-8')).get('tag')
-        except (OSError, ValueError):
-            tag = None
-        if tag and tag != TARGET_TAG:
-            raise ValueError(f'--with-nfp-toolkit release tag {tag!r} != required {TARGET_TAG!r}: {root}')
-
+    compiled_bytes = _check_compiled_json_pin(
+        resources / 'compiled.json', '--with-nfp-toolkit resources/compiled.json'
+    )
     try:
-        units = json.loads((resources / 'compiled.json').read_text(encoding='utf-8')).get('units', {})
-    except (OSError, ValueError) as exc:
+        units = json.loads(compiled_bytes.decode('utf-8')).get('units', {})
+    except (UnicodeDecodeError, ValueError) as exc:
         raise ValueError(f'--with-nfp-toolkit resources/compiled.json unreadable: {resources}') from exc
     if not isinstance(units, dict) or not units:
         raise ValueError(f'--with-nfp-toolkit resources/compiled.json has no units: {resources}')
@@ -375,7 +403,7 @@ def compile_and_relocate_tree(
 
     When toolkit_resources is supplied (only via an explicit --with-nfp-toolkit),
     the official prebuilt unit binaries are read from that directory and still
-    checked against compiled.json. Otherwise every unit is compiled from source;
+    checked against the pinned compiled.json. Otherwise every unit is compiled from source;
     no toolkit auto-discovery or environment fallback is performed.
     """
     import_fresh(src_dir)
@@ -383,7 +411,13 @@ def compile_and_relocate_tree(
     from patches.z8patch.asm import link_elf as asm_link_elf
     from patches.z8opengate.linker import link_elf as og_link_elf
 
-    cjson_up = json.loads((src_dir / 'resources/compiled.json').read_text(encoding='utf-8'))['units']
+    if toolkit_resources is not None:
+        compiled_bytes = _check_compiled_json_pin(
+            src_dir / 'resources/compiled.json', f'{tag_label} resources/compiled.json'
+        )
+    else:
+        compiled_bytes = (src_dir / 'resources/compiled.json').read_bytes()
+    cjson_up = json.loads(compiled_bytes.decode('utf-8'))['units']
     compiler_ver = subprocess.check_output(['clang', '--version'], text=True).splitlines()[0]
     prebuilt_root = toolkit_resources
 

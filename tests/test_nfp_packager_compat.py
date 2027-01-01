@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import io
 import json
 import os
 import re
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -19,7 +21,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 import verify as z8_verify
-from compat.nfp import packager
+from compat.nfp import packager, relocate_nfp
 from compat.nfp.macos import nfp_app_bridge
 from core.pipeline import builder
 from core.pipeline.registry import build_plan, load_nfp_manifest
@@ -86,6 +88,10 @@ def _create_mock_nfp_toolkit(root: Path, *, tag: str = 'v0.5.2') -> Path:
         json.dumps(compiled, indent=2), encoding='utf-8',
     )
     return root
+
+
+def _mock_toolkit_compiled_sha256(toolkit: Path) -> str:
+    return hashlib.sha256((toolkit / 'resources/compiled.json').read_bytes()).hexdigest()
 
 
 def _create_mock_upstream_app(parent: Path) -> Path:
@@ -286,29 +292,35 @@ class PackagerCliTests(unittest.TestCase):
             bundle = root / 'bundle'
             bundle.mkdir()
 
-            for toolkit_arg in (toolkit, toolkit / 'resources', toolkit.parent):
-                r = self._run_py(
-                    PACKAGER_PY, '--patch', '--profile', 'full',
-                    '--with-nfp-toolkit', str(toolkit_arg), '--dry-run',
-                )
-                self.assertEqual(r.returncode, 0, r.stderr)
-                d = json.loads(r.stdout)
-                self.assertTrue(d['ok'])
-                self.assertTrue(d['plan']['compat_nfp_enabled'])
-                self.assertTrue(d['nfp']['enabled'])
-                self.assertEqual(d['nfp']['source'], 'toolkit')
-                self.assertEqual(d['nfp']['toolkit_path'], str(toolkit.resolve()))
-                self.assertEqual(
-                    d['nfp']['toolkit_resources'], str((toolkit / 'resources').resolve())
-                )
-                self.assertEqual(d['nfp']['upstream_inspection']['detected_tag'], 'v0.5.2')
-                cmd = d['build_command']
-                self.assertIn('--with-nfp-toolkit', cmd)
-                self.assertEqual(
-                    cmd[cmd.index('--with-nfp-toolkit') + 1], str(toolkit.resolve())
-                )
-                self.assertNotIn('--with-nfp', cmd)
-                self.assertNotIn('--with-nfp-bundle', cmd)
+            mock_compiled_sha = _mock_toolkit_compiled_sha256(toolkit)
+            with patch.object(
+                relocate_nfp, '_pinned_compiled_json_sha256', return_value=mock_compiled_sha
+            ):
+                for toolkit_arg in (toolkit, toolkit / 'resources', toolkit.parent):
+                    buf = io.StringIO()
+                    with redirect_stdout(buf):
+                        rc = packager.main([
+                            '--patch', '--profile', 'full',
+                            '--with-nfp-toolkit', str(toolkit_arg), '--dry-run',
+                        ])
+                    self.assertEqual(rc, 0)
+                    d = json.loads(buf.getvalue())
+                    self.assertTrue(d['ok'])
+                    self.assertTrue(d['plan']['compat_nfp_enabled'])
+                    self.assertTrue(d['nfp']['enabled'])
+                    self.assertEqual(d['nfp']['source'], 'toolkit')
+                    self.assertEqual(d['nfp']['toolkit_path'], str(toolkit.resolve()))
+                    self.assertEqual(
+                        d['nfp']['toolkit_resources'], str((toolkit / 'resources').resolve())
+                    )
+                    self.assertEqual(d['nfp']['upstream_inspection']['detected_tag'], 'v0.5.2')
+                    cmd = d['build_command']
+                    self.assertIn('--with-nfp-toolkit', cmd)
+                    self.assertEqual(
+                        cmd[cmd.index('--with-nfp-toolkit') + 1], str(toolkit.resolve())
+                    )
+                    self.assertNotIn('--with-nfp', cmd)
+                    self.assertNotIn('--with-nfp-bundle', cmd)
 
             # --with-nfp alone must stay in repo mode and never enable toolkit mode.
             r_repo = self._run_py(
@@ -541,28 +553,43 @@ class MacOSBridgeTests(unittest.TestCase):
 
 class NonForkAndHygieneTests(unittest.TestCase):
     def test_toolkit_resolver_validation_and_explicit_only_wiring(self):
-        from compat.nfp import relocate_nfp
-
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             toolkit = _create_mock_nfp_toolkit(root / 'nfp-toolkit' / 'NikonFirmwarePatch-v0.5.2')
+            mock_compiled_sha = _mock_toolkit_compiled_sha256(toolkit)
+            with patch.object(
+                relocate_nfp, '_pinned_compiled_json_sha256', return_value=mock_compiled_sha
+            ):
+                got_root, got_resources = relocate_nfp.resolve_nfp_toolkit(toolkit)
+                self.assertEqual(got_root, toolkit.resolve())
+                self.assertEqual(got_resources, (toolkit / 'resources').resolve())
+                self.assertEqual(relocate_nfp.resolve_nfp_toolkit(toolkit / 'resources')[0], toolkit.resolve())
+                self.assertEqual(relocate_nfp.resolve_nfp_toolkit(toolkit.parent)[0], toolkit.resolve())
 
-            got_root, got_resources = relocate_nfp.resolve_nfp_toolkit(toolkit)
-            self.assertEqual(got_root, toolkit.resolve())
-            self.assertEqual(got_resources, (toolkit / 'resources').resolve())
-            self.assertEqual(relocate_nfp.resolve_nfp_toolkit(toolkit / 'resources')[0], toolkit.resolve())
-            self.assertEqual(relocate_nfp.resolve_nfp_toolkit(toolkit.parent)[0], toolkit.resolve())
+                # The compiled.json pin replaces the forgeable release-manifest tag check:
+                # a wrong tag is accepted when compiled.json matches the reviewed pin.
+                bad_tag = _create_mock_nfp_toolkit(
+                    root / 'other' / 'NikonFirmwarePatch-v0.5.3', tag='v0.5.3'
+                )
+                self.assertEqual(relocate_nfp.resolve_nfp_toolkit(bad_tag)[0], bad_tag.resolve())
 
-            bad_tag = _create_mock_nfp_toolkit(
-                root / 'other' / 'NikonFirmwarePatch-v0.5.3', tag='v0.5.3'
-            )
-            with self.assertRaisesRegex(ValueError, 'release tag'):
-                relocate_nfp.resolve_nfp_toolkit(bad_tag)
+                missing_bin = _create_mock_nfp_toolkit(root / 'missing-bin' / 'toolkit')
+                (missing_bin / 'resources' / 'mock-unit.bin').unlink()
+                with self.assertRaisesRegex(ValueError, 'missing 1 prebuilt unit'):
+                    relocate_nfp.resolve_nfp_toolkit(missing_bin)
 
-            missing_bin = _create_mock_nfp_toolkit(root / 'missing-bin' / 'toolkit')
-            (missing_bin / 'resources' / 'mock-unit.bin').unlink()
-            with self.assertRaisesRegex(ValueError, 'missing 1 prebuilt unit'):
-                relocate_nfp.resolve_nfp_toolkit(missing_bin)
+                # A self-consistent toolkit (unit binary and compiled.json both rewritten)
+                # must still be rejected because compiled.json no longer matches the pin.
+                tampered = _create_mock_nfp_toolkit(root / 'tampered' / 'toolkit')
+                new_unit = b'\x09\x08\x07\x06'
+                (tampered / 'resources' / 'mock-unit.bin').write_bytes(new_unit)
+                compiled_path = tampered / 'resources' / 'compiled.json'
+                compiled = json.loads(compiled_path.read_text(encoding='utf-8'))
+                compiled['units']['mock-unit']['bytes'] = len(new_unit)
+                compiled['units']['mock-unit']['sha256'] = hashlib.sha256(new_unit).hexdigest()
+                compiled_path.write_text(json.dumps(compiled, indent=2), encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, r'compiled\.json SHA-256 mismatch'):
+                    relocate_nfp.resolve_nfp_toolkit(tampered)
 
             with patch.object(relocate_nfp, '_run_relocate') as run:
                 with patch.object(relocate_nfp, 'resolve_nfp_toolkit') as resolve:
@@ -573,7 +600,9 @@ class NonForkAndHygieneTests(unittest.TestCase):
                     resolve.assert_not_called()
                     self.assertIsNone(relocate_nfp.TOOLKIT_RESOURCES)
 
-            with patch.object(relocate_nfp, '_run_relocate') as run:
+            with patch.object(
+                relocate_nfp, '_pinned_compiled_json_sha256', return_value=mock_compiled_sha
+            ), patch.object(relocate_nfp, '_run_relocate') as run:
                 relocate_nfp.build_relocated_bundle(
                     toolkit, root / 'stock', root / 'out', toolkit=toolkit
                 )

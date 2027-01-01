@@ -261,8 +261,6 @@ def scan_physical_aliases_dual(img: bytes, banks: list[tuple[str, int, int]], *,
                         'bank': bname,
                         'kind': 'lit_0x0A' if hi32 == 0x0A else 'lit_0x0E',
                     })
-
-
     mov_hits = _scan_alias_instructions(mv, TEXT_SCAN_LO, TEXT_SCAN_HI, alias_pages)
     for lo, hi in extra_text:
         mov_hits.extend(_scan_alias_instructions(mv, lo, hi, alias_pages))
