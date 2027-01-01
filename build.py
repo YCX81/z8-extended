@@ -114,7 +114,7 @@ def main(argv: list[str] | None = None) -> int:
 
     with_nfp = bool(args.with_nfp or args.with_nfp_bundle or args.with_nfp_toolkit)
     if 'hs-rate' in args.enable and not with_nfp:
-        ap.error('--enable hs-rate requires --with-nfp or --with-nfp-bundle')
+        ap.error('--enable hs-rate requires --with-nfp or --with-nfp-bundle or --with-nfp-toolkit')
     plan = build_plan(
         profile=args.profile,
         enable=args.enable,
@@ -168,6 +168,7 @@ def main(argv: list[str] | None = None) -> int:
         font_path=args.font,
         with_nfp_repo=args.with_nfp,
         with_nfp_bundle=args.with_nfp_bundle,
+        with_nfp_toolkit=args.with_nfp_toolkit,
         with_nfp_toolkit=args.with_nfp_toolkit,
         with_spaf_repo=args.with_spaf,
         with_wav_repo=args.with_wav,
