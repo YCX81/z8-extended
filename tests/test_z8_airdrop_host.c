@@ -324,6 +324,7 @@ typedef struct MockZ8Env {
     pthread_t       linux_thread;
     _Atomic int     linux_thread_joinable;
     _Atomic int     linux_daemon_alive;
+    _Atomic uint32_t linux_daemon_turns;
     _Atomic int     linux_hang_on_shutdown;
     _Atomic int     exit_reports_idle;
     _Atomic int     keep_heartbeat_after_exit;
@@ -455,6 +456,14 @@ static void mock_publish_text(volatile _Atomic(char) *out, const char *src, size
     out[i] = 0;
 }
 
+/* Every daemon wait ends one of its turns. mock_sleep_ms() waits for a turn, so
+ * mock time cannot outrun a live daemon that the host has descheduled. */
+static void mock_daemon_wait(MockZ8Env *e, unsigned us)
+{
+    atomic_fetch_add(&e->linux_daemon_turns, 1u);
+    usleep(us);
+}
+
 /* Mock Linux AirDrop Daemon responder running on its own pthread over 256 KiB oscom */
 static void *mock_linux_daemon_main(void *arg)
 {
@@ -492,7 +501,7 @@ static void *mock_linux_daemon_main(void *arg)
                 break;
             }
         }
-        usleep(500);
+        mock_daemon_wait(e, 500);
     }
 
     uint32_t last_cmd_seq = 0u;
@@ -516,13 +525,13 @@ static void *mock_linux_daemon_main(void *arg)
                 for (int w = 0; w < 200 && atomic_load(&e->linux_daemon_alive); ++w) {
                     ls->linux_heartbeat++;
                     if (mc->wl_regon_acked == wreq || mc->abort_flag) break;
-                    usleep(500);
+                    mock_daemon_wait(e, 500);
                 }
 
                 while (atomic_load(&e->linux_pause_at_state) == (int)ZR_AD_ST_LOADING_NEXMON &&
                        !mc->abort_flag && atomic_load(&e->linux_daemon_alive)) {
                     ls->linux_heartbeat++;
-                    usleep(1000);
+                    mock_daemon_wait(e, 1000);
                 }
                 if (mc->abort_flag) continue;
 
@@ -535,7 +544,7 @@ static void *mock_linux_daemon_main(void *arg)
                 while (atomic_load(&e->linux_pause_at_state) == (int)ZR_AD_ST_SCANNING &&
                        !mc->abort_flag && atomic_load(&e->linux_daemon_alive)) {
                     ls->linux_heartbeat++;
-                    usleep(1000);
+                    mock_daemon_wait(e, 1000);
                 }
                 if (mc->abort_flag) continue;
 
@@ -559,7 +568,7 @@ static void *mock_linux_daemon_main(void *arg)
                 if (fault == SEND_OLD_DONE) {
                     /* A previous status cannot finish or fail this job. */
                     ls->linux_state = ZR_AD_ST_DONE;
-                    usleep(30000);
+                    for (int i = 0; i < 75; ++i) mock_daemon_wait(e, 400);
                     ls->linux_state = ZR_AD_ST_SCANNING;
                 }
                 ls->cmd_ack_seq = cseq;
@@ -603,7 +612,7 @@ static void *mock_linux_daemon_main(void *arg)
                                 ++exp_bseq;
                                 if (ceof && fgot >= fexp) break;
                             }
-                            usleep(300);
+                            mock_daemon_wait(e, 300);
                         }
                         ls->synth_done_frames = fi + 1u;
                         atomic_fetch_add(&e->linux_burst_frames_rx, 1u);
@@ -617,7 +626,7 @@ static void *mock_linux_daemon_main(void *arg)
                        !mc->abort_flag && atomic_load(&e->linux_daemon_alive)) {
                     if (xmode != ZR_AD_XFER_LIVE_BURST) assert(mc->prod_seq == 0u);
                     ls->linux_heartbeat++;
-                    usleep(1000);
+                    mock_daemon_wait(e, 1000);
                 }
                 if (mc->abort_flag) {
                     ls->linux_state = ZR_AD_ST_SCANNING;
@@ -635,7 +644,7 @@ static void *mock_linux_daemon_main(void *arg)
                     ls->linux_heartbeat++;
                     if ((atomic_load(&e->linux_pause_at_state) == (int)ZR_AD_ST_UPLOADING &&
                          got_still > 0ull) || (fault == SEND_PAUSE_MOV && got_mov)) {
-                        usleep(1000);
+                        mock_daemon_wait(e, 1000);
                         continue;
                     }
                     if (mc->prod_seq == exp_pseq) {
@@ -678,7 +687,7 @@ static void *mock_linux_daemon_main(void *arg)
                             break;
                         }
                     }
-                    usleep(500);
+                    mock_daemon_wait(e, 500);
                 }
             } else if (cmd == ZR_AD_CMD_STOP_RESTORE) {
                 atomic_fetch_add(&e->linux_stop_restore_cmds, 1u);
@@ -693,7 +702,7 @@ static void *mock_linux_daemon_main(void *arg)
                     /* Simulate completely wedged Linux kernel during shutdown */
                     while (atomic_load(&e->linux_daemon_alive) &&
                            atomic_load(&e->linux_hang_on_shutdown)) {
-                        usleep(2000);
+                        mock_daemon_wait(e, 2000);
                     }
                 } else {
                     ls->peer_count  = 0u;
@@ -703,14 +712,14 @@ static void *mock_linux_daemon_main(void *arg)
                     while (atomic_load(&e->linux_daemon_alive) &&
                            atomic_load(&e->keep_heartbeat_after_exit)) {
                         ls->linux_heartbeat++;
-                        usleep(500);
+                        mock_daemon_wait(e, 500);
                     }
                 }
                 atomic_store(&e->linux_daemon_alive, 0);
                 break;
             }
         }
-        usleep(500);
+        mock_daemon_wait(e, 500);
     }
 
     return NULL;
@@ -733,7 +742,11 @@ static void mock_sleep_ms(void *ctx, uint32_t ms)
         atomic_store(&e->scan_worker_held, 0);
     }
     atomic_fetch_add(&e->clock_us, (uint64_t)ms * 1000ull);
-    usleep(400); /* Yield briefly to mock Linux / worker threads */
+    uint32_t turn = atomic_load(&e->linux_daemon_turns);
+    do {
+        usleep(400); /* Yield briefly to mock Linux / worker threads */
+    } while (atomic_load(&e->linux_daemon_alive) &&
+             atomic_load(&e->linux_daemon_turns) == turn);
 }
 
 static void mock_arm_timer(void *ctx, uint32_t delay_ms)
