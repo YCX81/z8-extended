@@ -5,8 +5,15 @@
 
 extern void live_ui_menu_text(int32_t, int32_t, const uint16_t **, uint32_t *);
 extern int z8_media_live_shutter_is_wanted(void);
+extern void z8_media_cburst_sound_notify(uint32_t state);
 
 static int stock, extension;
+static int cburst_calls;
+static uint32_t cburst_last_state;
+void card_wav_cburst_notify(uint32_t state) {
+    ++cburst_calls;
+    cburst_last_state = state;
+}
 #ifndef Z8_NO_LIVE_PHOTO
 static int want;
 int live_shutter_is_wanted(void) { return want; }
@@ -38,6 +45,10 @@ int main(void) {
     want = 1;
     assert(z8_media_live_shutter_is_wanted());
 #endif
-    puts("Bird f2 text range, stock fallback and shutter query OK");
+    z8_media_cburst_sound_notify(1u);
+    assert(cburst_calls == 1 && cburst_last_state == 1u);
+    z8_media_cburst_sound_notify(0u);
+    assert(cburst_calls == 2 && cburst_last_state == 0u);
+    puts("Bird f2 text range, stock fallback, shutter query and cburst notify OK");
     return 0;
 }

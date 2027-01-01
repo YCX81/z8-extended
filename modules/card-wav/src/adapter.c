@@ -16,6 +16,9 @@
 #define BYTES 288000u
 #define SLOTS 64u
 #define LIVE_PCM_LIMIT 262140u /* 65535 four-byte frames (~1.365 s at 48 kHz stereo 16-bit) */
+#define BOOT_CXX_LOOP 1u
+#define BOOT_CBURST_PULSE 2u
+#define ARMED_CBURST_PULSE 5u
 /* Loop-burst (CH / Cxx) repeat kinds, one per shutter-sound type A-E.
  * The native dispatcher 0x40F9CE60 gates this exact set with the bit mask
  * 0x2222040 (movz #0x2040 / movk #0x222 at 0x40F9CEAC); kinds 13/17/21/25
@@ -52,6 +55,8 @@ struct state {
  uint32_t cxx_release,cxx_tail_pending,cxx_tail_active,cxx_loop_bytes,cxx_tail_bytes,cxx_tail_requests;
  /* Live Photo: keep the custom PCM armed while preserving the stock callback. */
  uint32_t live_pending,live_saved_bytes;
+ /* c-burst: Cxx burst entered full-buffer single-shot pulse phase. */
+ uint32_t cburst_full;
 };
 static struct state g_card_wav_state;
 #define P (&g_card_wav_state)
@@ -98,6 +103,18 @@ uint32_t card_wav_live_buffer_hook(void *p){
  }
  return 0u;
 }
+static uint32_t cburst_pulse_bytes(const struct state *p){
+ uint32_t pulse=p->cxx_loop_bytes?p->cxx_loop_bytes:7680u;
+ if(pulse>p->pcm_bytes)pulse=p->pcm_bytes;
+ return pulse;
+}
+/* Called via core (z8_media_cburst_sound_notify) when c-burst switches a Cxx
+ * burst into full-buffer single-shot pulses (state != 0, before fw_sound_stop)
+ * and when BURST_PHASE != 0 resets the burst (state == 0). */
+void card_wav_cburst_notify(uint32_t state){
+ if(z8_system_state()!=Z8_SYSTEM_READY)return;
+ __atomic_store_n(&P->cburst_full,state?1u:0u,__ATOMIC_RELEASE);
+}
 void m2_notice_slot(uint32_t slot,uint32_t code,const void *data) {
  struct state *p=P;
  if(slot>=p->used || !data || (code!=0x4102004u && code!=0x4102005u))return;
@@ -120,12 +137,19 @@ void m2_notice_slot(uint32_t slot,uint32_t code,const void *data) {
  if(p->notice)p->notice(code,data);
 #endif
  if(code==0x4102005u && p->current==slot+1){
-  if(s->bootstrap){
-   if(p->cxx_release && !w[1] && !NATIVE_U8(0xa03bc7009ULL) && !NATIVE_U32(0xa03bc7010ULL)){
+  if(s->bootstrap==BOOT_CXX_LOOP){
+   uint32_t cbf=__atomic_load_n(&p->cburst_full,__ATOMIC_ACQUIRE);
+   uint32_t rel=__atomic_load_n(&p->cxx_release,__ATOMIC_ACQUIRE);
+   if(rel && !w[1] && !NATIVE_U8(0xa03bc7009ULL) && !NATIVE_U32(0xa03bc7010ULL)){
     if(p->cxx_tail_bytes){p->cxx_tail_pending=1;cxx_tail_request();}
-    else p->cxx_enabled=0;
-   }else{p->cxx_enabled=0;p->cxx_tail_pending=0;if(!p->cxx_release)p->errors++;}
-  }else if(p->cxx_tail_active){p->cxx_tail_active=0;p->cxx_enabled=0;}
+    else{p->cxx_enabled=0;p->route=0;}
+   }else{
+    p->cxx_enabled=0;p->cxx_tail_pending=0;p->route=0;
+    if(!rel && !cbf)p->errors++;
+   }
+  }else if(s->bootstrap==BOOT_CBURST_PULSE){
+   p->route=0;
+  }else if(p->cxx_tail_active){p->cxx_tail_active=0;p->cxx_enabled=0;p->route=0;}
  }
 
 }
@@ -182,9 +206,13 @@ uint32_t m2_api(uint64_t *args) {
    * Other Cxx arrive with zero budget and use a prefix of at most 40ms. */
   if(args[2])args[2]=(uint32_t)args[2]+50u-p->cxx_loop_bytes/192u;
  }else{
-  live=!p->cxx_enabled&&!p->cxx_tail_pending&&!p->cxx_tail_active&&z8_media_live_shutter_is_wanted();
+  uint32_t tail_req=p->cxx_tail_pending&&caller==0x40e314a8u&&args[0]==0&&args[1]==0;
+  uint32_t cburst_pulse=!tail_req&&!p->cxx_tail_active&&__atomic_load_n(&p->cburst_full,__ATOMIC_ACQUIRE)&&
+   caller==0x40e31308u&&args[0]==1&&args[1]==1;
+  live=!p->cxx_enabled&&!p->cxx_tail_pending&&!p->cxx_tail_active&&!cburst_pulse&&z8_media_live_shutter_is_wanted();
   uint32_t bytes=p->pcm_bytes;
-  if(p->cxx_tail_pending){p->cxx_tail_pending=0;p->cxx_tail_active=1;bytes=p->cxx_tail_bytes;p->cxx_tail_requests++;}
+  if(tail_req){p->cxx_tail_pending=0;p->cxx_tail_active=1;bytes=p->cxx_tail_bytes;p->cxx_tail_requests++;}
+  else if(cburst_pulse){s->bootstrap=BOOT_CBURST_PULSE;p->armed=ARMED_CBURST_PULSE;bytes=cburst_pulse_bytes(p);}
   if(live){
    /* Live Photo dispatch only takes over a one-segment request.  Keep
     * the frame count in that native shape and cap the custom PCM at
@@ -217,7 +245,12 @@ void m2_pcm(uint64_t *args) {
   } else p->errors++;
   return;
  }
- if(!p->active || p->armed!=1 || args[1]!=(p->kind?4800u:9600u))return;
+ if(!p->active || (p->armed!=1 && p->armed!=ARMED_CBURST_PULSE) || args[1]!=(p->kind?4800u:9600u))return;
+ if(p->armed==ARMED_CBURST_PULSE){
+  uint32_t bytes=cburst_pulse_bytes(p);
+  p->armed=2;args[0]=(uintptr_t)p->pcm;args[2]=1u;args[1]=bytes;p->pcm_hooks++;
+  return;
+ }
  uint32_t bytes=p->cxx_tail_active?p->cxx_tail_bytes:p->pcm_bytes;
  p->armed=2;args[0]=(uintptr_t)(p->pcm+(p->cxx_tail_active?p->cxx_loop_bytes:0));args[2]=bytes/4u>65535u?2u:1u;args[1]=bytes/args[2];p->pcm_hooks++;
 }
@@ -241,7 +274,9 @@ uint32_t m2_flags(uint32_t flags) {
 }
 uint32_t m2_terminal(uintptr_t caller){
  if(z8_system_state()!=Z8_SYSTEM_READY)return 0u;
- if(caller==0x40f80eb0u){m2_composite();return 0;}
+ /* 0x40F80EAC (->0x40F80EB0) starts Cxx continuous sound immediately;
+  * 0x40F80BFC (->0x40F80C00) is its SOUND_LATE-deferred counterpart. */
+ if(caller==0x40f80eb0u || caller==0x40f80c00u){m2_composite();return 0;}
  if(P->route){P->tail++;return 1;}return 0;
 }
 uint32_t m2_fast_timer(uintptr_t timer) {
@@ -252,12 +287,18 @@ uint32_t m2_fast_timer(uintptr_t timer) {
 void m2_composite(void) {
  if(z8_system_state()!=Z8_SYSTEM_READY)return;
  struct state *p=P;
+ __atomic_store_n(&p->cburst_full,0u,__ATOMIC_RELEASE);
  p->route=0;p->cxx_pending=p->selected;p->cxx_enabled=0;p->cxx_epoch++;
  p->last_metadata=0;p->last_sequence=0;
 }
 void m2_seq_end(void) {
+ if(z8_system_state()!=Z8_SYSTEM_READY)return;
  struct state *p=P;
- if(p->cxx_enabled && !p->cxx_release){p->cxx_release=1;p->cxx_stops++;}
+ if(p->cxx_enabled && !__atomic_load_n(&p->cxx_release,__ATOMIC_ACQUIRE)){
+  __atomic_store_n(&p->cxx_release,1u,__ATOMIC_RELEASE);
+  p->cxx_stops++;
+ }
+ __atomic_store_n(&p->cburst_full,0u,__ATOMIC_RELEASE);
  /* Runs at 0x40F9D06C: the capture-teardown routines (0x40F746F8/0x40F78294)
   * clear the burst-sequence flag 0xA03BC7014 here and nowhere else. The
   * frame-level stop at 0x40F9D00C is NOT the sequence end - it also fires
@@ -277,12 +318,25 @@ int m2_bind_file(uint8_t *pcm,uint32_t bytes,uint32_t file){
  struct state *p=P;
  if(!pcm || !bytes || bytes>BYTES || bytes%192u || p->active || p->armed || p->cxx_enabled || p->cxx_tail_pending)return 1;
  p->pcm=pcm;p->pcm_bytes=bytes;p->selected_file=file;p->route=0;
+ p->cxx_loop_bytes=0;p->cxx_tail_bytes=0;
+ __atomic_store_n(&p->cburst_full,0u,__ATOMIC_RELEASE);
  __atomic_store_n(&p->selected,1,__ATOMIC_RELEASE);return 0;
 }
 int m2_native_selection(void){
  struct state *p=P;if(p->active || p->armed || p->cxx_enabled || p->cxx_tail_pending)return 1;
- p->selected=0;p->route=0;p->cxx_pending=0;return 0;
+ p->selected=0;p->route=0;p->cxx_pending=0;
+ __atomic_store_n(&p->cburst_full,0u,__ATOMIC_RELEASE);return 0;
 }
+#ifdef CARD_WAV_HOST_TEST
+void card_wav_test_get_state(uint32_t *route,uint32_t *active,uint32_t *errors,uint32_t *cxx_enabled,uint32_t *cburst_full){
+ struct state *p=P;
+ if(route)*route=p->route;
+ if(active)*active=p->active;
+ if(errors)*errors=p->errors;
+ if(cxx_enabled)*cxx_enabled=p->cxx_enabled;
+ if(cburst_full)*cburst_full=__atomic_load_n(&p->cburst_full,__ATOMIC_ACQUIRE);
+}
+#endif
 uint32_t m2_custom_selected(void){
  if(z8_system_state()!=Z8_SYSTEM_READY)return 0u;
  return __atomic_load_n(&P->selected,__ATOMIC_ACQUIRE);

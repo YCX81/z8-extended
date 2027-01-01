@@ -15,11 +15,13 @@
   ],
   "exports": [
     "card_wav_live_buffer_hook",
+    "card_wav_cburst_notify",
     "mark2_discovery_submit",
     "mark2_sound_refresh"
   ],
   "absent": {
-    "card_wav_live_buffer_hook": 0
+    "card_wav_live_buffer_hook": 0,
+    "card_wav_cburst_notify": 0
   },
   "hooks": [
     {
