@@ -38,13 +38,21 @@ uint32_t live_subpool_carve_wrap(void) {
   live_handoff_photo_pb(0xfbu);
  return FN(0x41046ef8,uint32_t (*)(void))();
 }
-/* Keep the stock KEY_PLAYBACK exit predicate uncoupled from the extension:
- * suppressing the key while the playback page waits for PhotoDevelop/DCF
- * can deadlock Playback entry during a burst. Early PLAY during still
- * processing is filtered before the stock state machine sees the key. */
+/* v71.5 PB Bounce Fix (Mechanism B): while already in Photo Playback (view=2,
+ * owner=1) and pb_state0 is still blocked waiting for PhotoDevelop/DCF before
+ * any playback page has mounted (0x403dbdb4() == NULL), swallow KEY_PLAYBACK on
+ * arbiter slot 0x2b (0x42ac31b8 -> 0x403917e8) so pressing Playback immediately
+ * after shutter (Image Review ON or double-press) does not cancel Playback and
+ * bounce back to Shooting LV. Half-press shutter uses a separate arbiter slot
+ * and remains instant. */
 uint32_t live_pb_arbiter_exit_wrap(void *ctx);
 __attribute__((noinline,minsize))
 uint32_t live_pb_arbiter_exit_wrap(void *ctx) {
+ uintptr_t v=*(volatile uintptr_t *)(uintptr_t)UINT64_C(0xa032280c8);
+ if(!(v&7u) && v>=UINT64_C(0xa00000000) && v<=UINT64_C(0xa40000000)-0x110u &&
+    *(volatile uint32_t *)(v+0x54u)==2u && *(volatile uint32_t *)(v+0xd0u)==1u &&
+    !FN(0x403dbdb4,uintptr_t (*)(void))())
+  return 0u;
  return FN(0x403917e8,uint32_t (*)(void *))(ctx);
 }
 /* v69 HangFix Layer 2A: MOVS playback buffer allocator (0x40711da4 -> 0x4104d264,

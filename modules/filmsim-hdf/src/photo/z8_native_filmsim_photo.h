@@ -72,11 +72,16 @@ struct z8_nfsp_allocation {
  * allocator churn or fragmentation. Playback drains all idle arenas before
  * the stock 0x5a..0x5f carve. */
 #define Z8_NFSP_ARENA_POOL_COUNT 4u
+enum {
+    Z8_NFSP_POOL_DRAINING = 1,       /* released blocks go back to Class 0x24 */
+    Z8_NFSP_POOL_PLAYBACK_SEEN = 2,  /* stock Playback has been on screen */
+    Z8_NFSP_POOL_PLAYBACK_READY = 4  /* playback_enter() has made its room */
+};
 struct z8_nfsp_arena_pool {
     struct z8_nfsp_allocation blk[Z8_NFSP_ARENA_POOL_COUNT];
     uint32_t busy;      /* bitmask: borrowed by a shot */
     uint32_t ready;     /* bitmask: backing Class 0x24 allocation exists */
-    uint32_t draining;  /* bit 0: playback/layout drain; bit 1: playback seen */
+    uint32_t draining;  /* Z8_NFSP_POOL_* */
     uint32_t lock;      /* serializes backing allocation/release */
 };
 

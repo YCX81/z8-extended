@@ -642,6 +642,21 @@ static void fs_nfsp_pool_unlock(struct z8_nfsp_arena_pool *pool)
     __atomic_store_n(&pool->lock, 0u, __ATOMIC_RELEASE);
 }
 
+static void fs_nfsp_pool_set_flag(struct filmsim_runtime_context *ctx, uint32_t flag)
+{
+    __atomic_fetch_or(&ctx->nfsp_pool.draining, flag, __ATOMIC_ACQ_REL);
+}
+
+static int fs_nfsp_pool_flag(const struct filmsim_runtime_context *ctx, uint32_t flag)
+{
+    return (__atomic_load_n(&ctx->nfsp_pool.draining, __ATOMIC_ACQUIRE) & flag) != 0u;
+}
+
+static void fs_nfsp_pool_clear_playback_state(struct filmsim_runtime_context *ctx)
+{
+    __atomic_store_n(&ctx->nfsp_pool.draining, 0u, __ATOMIC_RELEASE);
+}
+
 /* Borrow one fixed 45MP arena. Backing blocks are allocated from Class 0x24
  * only when a pool slot is first needed, then reused indefinitely (until a
  * playback/layout drain explicitly returns idle backing blocks). */
@@ -722,35 +737,41 @@ static int fs_nfsp_pool_alloc(void *opaque, uint32_t requested,
     }
 }
 
+/* Return a borrowed block to the pool. During a drain, and for a block that is
+ * not from the pool, it goes straight back to Class 0x24. */
 static void fs_nfsp_pool_release(void *opaque, struct z8_nfsp_allocation *blk)
 {
     struct filmsim_runtime_context *ctx = (struct filmsim_runtime_context *)opaque;
     if (!blk) {
         return;
     }
-    if (!ctx) {
-        z8_fs_plat_release_class24(blk);
-        return;
-    }
-    struct z8_nfsp_arena_pool *pool = &ctx->nfsp_pool;
-    uint32_t ready = __atomic_load_n(&pool->ready, __ATOMIC_ACQUIRE);
-    int idx = -1;
-    for (unsigned i = 0u; i < Z8_NFSP_ARENA_POOL_COUNT; ++i) {
-        if ((ready & (1u << i)) &&
-            pool->blk[i].handle == blk->handle && pool->blk[i].dma == blk->dma) {
-            idx = (int)i;
-            break;
+    int cached = 0;
+    if (ctx) {
+        struct z8_nfsp_arena_pool *pool = &ctx->nfsp_pool;
+        uint32_t used = blk->used & ~Z8_NFSP_USED_CLEANED_BIT;
+        if (!(blk->used & Z8_NFSP_USED_CLEANED_BIT) && blk->cpu && used &&
+            z8_fs_plat_clean_dcache(blk->cpu, used)) {
+            blk->used |= Z8_NFSP_USED_CLEANED_BIT;
         }
+        fs_nfsp_pool_lock(pool);
+        for (unsigned i = 0u; i < Z8_NFSP_ARENA_POOL_COUNT; ++i) {
+            uint32_t bit = 1u << i;
+            if ((pool->busy & bit) && pool->blk[i].handle == blk->handle &&
+                pool->blk[i].dma == blk->dma) {
+                cached = !fs_nfsp_pool_flag(ctx, Z8_NFSP_POOL_DRAINING);
+                if (!cached) {
+                    memset(&pool->blk[i], 0, sizeof(pool->blk[i]));
+                    __atomic_fetch_and(&pool->ready, ~bit, __ATOMIC_ACQ_REL);
+                }
+                __atomic_fetch_and(&pool->busy, ~bit, __ATOMIC_ACQ_REL);
+                break;
+            }
+        }
+        fs_nfsp_pool_unlock(pool);
     }
-    if (idx < 0) {
+    if (!cached) {
         z8_fs_plat_release_class24(blk);
-        return;
     }
-    uint32_t used = blk->used & ~Z8_NFSP_USED_CLEANED_BIT;
-    if (!(blk->used & Z8_NFSP_USED_CLEANED_BIT) && blk->cpu && used) {
-        (void)z8_fs_plat_clean_dcache(blk->cpu, used);
-    }
-    __atomic_fetch_and(&pool->busy, ~(1u << (unsigned)idx), __ATOMIC_ACQ_REL);
     memset(blk, 0, sizeof(*blk));
 }
 
@@ -780,37 +801,6 @@ static void fs_nfsp_pool_release_idle(struct filmsim_runtime_context *ctx)
     fs_nfsp_pool_unlock(pool);
     for (unsigned i = 0u; i < n; ++i) {
         z8_fs_plat_release_class24(&to_free[i]);
-    }
-}
-
-static void fs_nfsp_pool_set_draining(struct filmsim_runtime_context *ctx, int draining)
-{
-    if (ctx) {
-        if (draining) {
-            __atomic_fetch_or(&ctx->nfsp_pool.draining, 1u, __ATOMIC_ACQ_REL);
-        } else {
-            __atomic_fetch_and(&ctx->nfsp_pool.draining, ~1u, __ATOMIC_ACQ_REL);
-        }
-    }
-}
-
-static void fs_nfsp_pool_set_playback_seen(struct filmsim_runtime_context *ctx)
-{
-    if (ctx) {
-        __atomic_fetch_or(&ctx->nfsp_pool.draining, 2u, __ATOMIC_ACQ_REL);
-    }
-}
-
-static int fs_nfsp_pool_playback_seen(const struct filmsim_runtime_context *ctx)
-{
-    return ctx &&
-           (__atomic_load_n(&ctx->nfsp_pool.draining, __ATOMIC_ACQUIRE) & 2u) != 0u;
-}
-
-static void fs_nfsp_pool_clear_playback_state(struct filmsim_runtime_context *ctx)
-{
-    if (ctx) {
-        __atomic_store_n(&ctx->nfsp_pool.draining, 0u, __ATOMIC_RELEASE);
     }
 }
 
@@ -1868,7 +1858,7 @@ static void filmsim_photo_worker_step(struct filmsim_runtime_context *ctx)
     uint32_t p1 = __atomic_load_n(&s1->phase, __ATOMIC_ACQUIRE);
     int b0 = z8_nfsp_class24_busy(s0);
     int b1 = z8_nfsp_class24_busy(s1);
-    int draining = (__atomic_load_n(&ctx->nfsp_pool.draining, __ATOMIC_ACQUIRE) & 1u) != 0u;
+    int draining = fs_nfsp_pool_flag(ctx, Z8_NFSP_POOL_DRAINING);
     int pool_ok = z8_fs_plat_pool_valid() != 0;
     uint32_t play_target = filmsim_play_target(ctx);
     if (play_target == UINT32_MAX) {
@@ -3593,7 +3583,7 @@ void filmsim_runtime_on_stop(void)
     atomic_store_explicit(&ctx->pending_play, 0u, memory_order_release);
     atomic_store_explicit(&ctx->play_through_seq, 0u, memory_order_release);
     fs_nfsp_pool_clear_playback_state(ctx);
-    fs_nfsp_pool_set_draining(ctx, 1);
+    fs_nfsp_pool_set_flag(ctx, Z8_NFSP_POOL_DRAINING);
     filmsim_lcd_shared_invalidate(ctx);
     z8_xm6_set_pool_suspended(&ctx->xm6, 1u);
     Z8HdfAsyncEngine *hda = filmsim_async_get(ctx);
@@ -3705,14 +3695,17 @@ void filmsim_runtime_playback_enter(void)
     if (!ctx) {
         return;
     }
-    if (atomic_load_explicit(&ctx->play_through_seq, memory_order_acquire) != 0u) {
+    /* playback_mark() may have published the target before this stock hook ran.
+     * It never waits or frees preview memory, so only a finished enter counts. */
+    if (fs_nfsp_pool_flag(ctx, Z8_NFSP_POOL_PLAYBACK_READY)) {
         atomic_store_explicit(&ctx->pending_play, 0u, memory_order_release);
         return;
     }
-    __atomic_fetch_and(&ctx->nfsp_pool.draining, ~2u, __ATOMIC_ACQ_REL);
-    fs_nfsp_pool_set_draining(ctx, 1);
-    atomic_store_explicit(&ctx->play_through_seq, filmsim_play_target(ctx),
-                          memory_order_release);
+    fs_nfsp_pool_set_flag(ctx, Z8_NFSP_POOL_DRAINING);
+    if (atomic_load_explicit(&ctx->play_through_seq, memory_order_acquire) == 0u) {
+        atomic_store_explicit(&ctx->play_through_seq, filmsim_play_target(ctx),
+                              memory_order_release);
+    }
     atomic_store_explicit(&ctx->pending_play, 0u, memory_order_release);
     Z8HdfAsyncEngine *hda = filmsim_async_get(ctx);
     atomic_store_explicit(&ctx->lv_cancel, 1u, memory_order_release);
@@ -3729,6 +3722,7 @@ void filmsim_runtime_playback_enter(void)
         filmsim_asset_writer_unlock(ctx);
     }
     (void)rt_layer0_pool_suspend();
+    fs_nfsp_pool_set_flag(ctx, Z8_NFSP_POOL_PLAYBACK_READY);
 }
 
 __attribute__((minsize))
@@ -3739,7 +3733,7 @@ void filmsim_runtime_playback_mark(void)
         return;
     }
     if (filmsim_stock_playback_view()) {
-        fs_nfsp_pool_set_playback_seen(ctx);
+        fs_nfsp_pool_set_flag(ctx, Z8_NFSP_POOL_PLAYBACK_SEEN);
     }
     if (atomic_load_explicit(&ctx->play_through_seq, memory_order_acquire) != 0u) {
         atomic_store_explicit(&ctx->pending_play, 0u, memory_order_release);
@@ -3749,7 +3743,7 @@ void filmsim_runtime_playback_mark(void)
     if (fs_play_photo_drain_needed(ctx)) {
         return;
     }
-    fs_nfsp_pool_set_draining(ctx, 1);
+    fs_nfsp_pool_set_flag(ctx, Z8_NFSP_POOL_DRAINING);
     atomic_store_explicit(&ctx->pending_play, 0u, memory_order_release);
     atomic_store_explicit(&ctx->play_through_seq, filmsim_play_target(ctx),
                           memory_order_release);
@@ -3773,8 +3767,8 @@ void filmsim_runtime_playback_sync(void)
     if (atomic_load_explicit(&ctx->play_through_seq, memory_order_acquire) != 0u) {
         atomic_store_explicit(&ctx->pending_play, 0u, memory_order_release);
         if (filmsim_stock_playback_view()) {
-            fs_nfsp_pool_set_playback_seen(ctx);
-        } else if (fs_nfsp_pool_playback_seen(ctx)) {
+            fs_nfsp_pool_set_flag(ctx, Z8_NFSP_POOL_PLAYBACK_SEEN);
+        } else if (fs_nfsp_pool_flag(ctx, Z8_NFSP_POOL_PLAYBACK_SEEN)) {
             filmsim_runtime_playback_exit();
         }
         return;
@@ -3840,7 +3834,7 @@ uint32_t filmsim_runtime_pool_suspend(void)
         atomic_store_explicit(&ctx->pending_play, 0u, memory_order_release);
         atomic_store_explicit(&ctx->play_through_seq, 0u, memory_order_release);
         fs_nfsp_pool_clear_playback_state(ctx);
-        fs_nfsp_pool_set_draining(ctx, 1);
+        fs_nfsp_pool_set_flag(ctx, Z8_NFSP_POOL_DRAINING);
         atomic_store_explicit(&ctx->pool_suspended, 1u, memory_order_release);
         atomic_store_explicit(&ctx->lv_cancel, 1u, memory_order_release);
         filmsim_lcd_shared_invalidate(ctx);

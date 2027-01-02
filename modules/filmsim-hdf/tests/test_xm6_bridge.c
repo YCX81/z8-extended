@@ -7102,7 +7102,7 @@ static void test_group_t_hif10_sdr_pb_burst_fixes(uint8_t *zf_raw, const z8_zf_g
         assert(g_t2_drain.retired == 1 && g_t2_drain.cancel_at_retire == 0U);
         assert(rt->photo.phase == Z8_NFSP_IDLE && rt->photo.block_count == 0U);
         assert(atomic_load_explicit(&rt->play_through_seq, memory_order_acquire) == 201U);
-        assert((rt->nfsp_pool.draining & 1u) != 0u);
+        assert((rt->nfsp_pool.draining & Z8_NFSP_POOL_DRAINING) != 0u);
 
         /* playback_exit MUST clear play_through_seq and draining state! */
         filmsim_runtime_playback_exit();
@@ -7190,7 +7190,7 @@ static void test_group_t_hif10_sdr_pb_burst_fixes(uint8_t *zf_raw, const z8_zf_g
         filmsim_runtime_playback_enter();
         assert(atomic_load_explicit(&t.play_through_seq, memory_order_acquire) == 43u);
         assert(atomic_load_explicit(&t.pending_play, memory_order_acquire) == 0u);
-        assert((t.nfsp_pool.draining & 1u) != 0u);
+        assert((t.nfsp_pool.draining & Z8_NFSP_POOL_DRAINING) != 0u);
         filmsim_runtime_playback_exit();
         assert(atomic_load_explicit(&t.play_through_seq, memory_order_acquire) == 0u);
         assert(t.nfsp_pool.draining == 0u);
@@ -7219,11 +7219,32 @@ static void test_group_t_hif10_sdr_pb_burst_fixes(uint8_t *zf_raw, const z8_zf_g
         filmsim_runtime_release_idle_arenas();
         assert(t.nfsp_pool.ready == 0u && t.nfsp_pool.busy == 0u);
 
-        fs_nfsp_pool_set_draining(&t, 1);
-        fs_nfsp_pool_set_playback_seen(&t);
-        assert(t.nfsp_pool.draining == 3u);
+        /* A block that is still busy when a drain starts goes back to Class
+         * 0x24 on release. Caching it would pin it through the next layout. */
+        assert(fs_nfsp_pool_alloc(&t, 4096u, &a) == 1);
+        fs_nfsp_pool_set_flag(&t, Z8_NFSP_POOL_DRAINING);
+        filmsim_runtime_release_idle_arenas();
+        assert(t.nfsp_pool.ready == 1u && t.nfsp_pool.busy == 1u);
+        fs_nfsp_pool_release(&t, &a);
+        assert(!a.handle && t.nfsp_pool.ready == 0u && t.nfsp_pool.busy == 0u);
+
+        fs_nfsp_pool_set_flag(&t, Z8_NFSP_POOL_PLAYBACK_SEEN);
+        assert(t.nfsp_pool.draining == (Z8_NFSP_POOL_DRAINING | Z8_NFSP_POOL_PLAYBACK_SEEN));
         fs_nfsp_pool_clear_playback_state(&t);
         assert(t.nfsp_pool.draining == 0u);
+
+        /* PLAY during Auto Image Review: the worker marks Playback before the
+         * stock carve. The carve hook must still release preview memory, once. */
+        t.next_shot_seq = 44u;
+        filmsim_runtime_playback_mark();
+        assert(t.play_through_seq == 44u);
+        assert(z8_fs_plat_alloc_class24(4096u, &t.arena_blk) == 1);
+        t.next_shot_seq = 45u;
+        filmsim_runtime_playback_enter();
+        assert(!t.arena_blk.handle && t.play_through_seq == 44u);
+        assert(t.nfsp_pool.draining == (Z8_NFSP_POOL_DRAINING | Z8_NFSP_POOL_PLAYBACK_READY));
+        filmsim_runtime_playback_exit();
+        assert(t.play_through_seq == 0u && t.nfsp_pool.draining == 0u);
         atomic_store(&g_ctx_slot, (void *)0);
     }
 
