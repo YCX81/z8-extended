@@ -5,6 +5,29 @@
  */
 #include "layer0_color.h"
 
+#if defined(__aarch64__) && defined(__ELF__) && !defined(V71R7_HOST_TEST)
+#define LUT_FILL_SECTION \
+    __attribute__((section(".filmsim.lut_fill"), noinline))
+#define LUT_GRAIN_SCALAR_SECTION \
+    __attribute__((section(".filmsim.lut_grain_scalar"), noinline))
+#else
+#define LUT_FILL_SECTION __attribute__((noinline))
+#define LUT_GRAIN_SCALAR_SECTION __attribute__((noinline))
+#endif
+
+/* High byte of each direct-LUT word carries min(Y, 255-Y, 32), the Q5
+ * midtone visibility factor used by the live Zf grain pass. */
+static inline uint32_t direct_lut_tone_hi(unsigned y)
+{
+    unsigned inv = 255u - y;
+    unsigned m = (y < inv) ? y : inv;
+    if (m > 32u) {
+        m = 32u;
+    }
+    return m << 24;
+}
+
+LUT_FILL_SECTION
 void layer0_fill_direct_4mib(const JpegCube *cube, uint32_t *table,
                              uint32_t first_cr, uint32_t end_cr)
 {
@@ -32,15 +55,17 @@ void layer0_fill_direct_4mib(const JpegCube *cube, uint32_t *table,
                 int dy  = (int)(p1 & 255u) - (int)(p0 & 255u);
                 int dcb = (int)((p1 >> 8) & 255u) - (int)((p0 >> 8) & 255u);
                 int dcr = (int)((p1 >> 16) & 255u) - (int)((p0 >> 16) & 255u);
-                col[0] = p0;
+                col[0] = p0 | direct_lut_tone_hi(p0 & 255u);
                 for (unsigned f = 1u; f < 8u; ++f) {
                     oy  = (unsigned)((int)oy  + dy);
                     ocb = (unsigned)((int)ocb + dcb);
                     ocr = (unsigned)((int)ocr + dcr);
-                    col[f] = (oy >> 3) | ((ocb >> 3) << 8) | ((ocr >> 3) << 16);
+                    unsigned out_y = oy >> 3;
+                    col[f] = out_y | ((ocb >> 3) << 8) | ((ocr >> 3) << 16) |
+                             direct_lut_tone_hi(out_y);
                 }
                 if (k == 31u) {
-                    col[7] = p1;
+                    col[7] = p1 | direct_lut_tone_hi(p1 & 255u);
                 }
                 col += 8u;
                 p0 = p1;
@@ -171,6 +196,107 @@ int layer0_grade_nv12_rows_neon(const JpegCube *cube, uint32_t *cache,
     };
     layer0_grade_nv12_planes_neon(cube, cache, &frame, first_row, end_row);
     return 1;
+}
+
+static inline int32_t lut_grain_asr_s32(int32_t v, unsigned shift)
+{
+    uint32_t u = (uint32_t)v;
+    uint32_t sign = (v < 0) ? (~0U << (32U - shift)) : 0U;
+    return (int32_t)((u >> shift) | sign);
+}
+
+static inline uint8_t lut_grain_apply_u8(uint8_t y, int8_t g)
+{
+    uint32_t lo = (uint32_t)y << 1;
+    uint32_t hi = (255u - (uint32_t)y) << 1;
+    uint32_t tone = (lo < hi) ? lo : hi;
+    if (tone > 64u) {
+        tone = 64u;
+    }
+    int32_t delta = lut_grain_asr_s32((int32_t)g * (int32_t)tone + 32, 6U);
+    int32_t out = (int32_t)y + delta;
+    if (out < 0) return 0U;
+    if (out > 255) return 255U;
+    return (uint8_t)out;
+}
+
+LUT_GRAIN_SCALAR_SECTION
+void layer0_lut_dcache_clean_y_rows(const uint8_t *y, uint32_t y_stride,
+                                    uint32_t width,
+                                    unsigned first_row, unsigned end_row)
+{
+#if defined(__aarch64__) && !defined(V71R7_HOST_TEST)
+    /* Clean each Y row while it is still hot in L1. Completion is ordered by
+     * the caller: the SMP helper executes DSB before parking, and
+     * v71r7_lut_apply_nv12_rows_grain executes DSB before returning. Layer 0
+     * then cleans UV and publishes with its final barrier. */
+    if (!y || width == 0u || y_stride < width || first_row >= end_row) {
+        return;
+    }
+    for (unsigned row = first_row; row < end_row; ++row) {
+        const uint8_t *rp = y + (size_t)row * y_stride;
+        uintptr_t cp = (uintptr_t)rp & ~(uintptr_t)63u;
+        uintptr_t cend = ((uintptr_t)rp + width + 63u) & ~(uintptr_t)63u;
+        while (cp + 256u <= cend) {
+            __asm__ volatile(
+                "dc cvac, %0\n\t"
+                "dc cvac, %1\n\t"
+                "dc cvac, %2\n\t"
+                "dc cvac, %3"
+                :: "r"(cp), "r"(cp + 64u), "r"(cp + 128u), "r"(cp + 192u)
+                : "memory");
+            cp += 256u;
+        }
+        for (; cp < cend; cp += 64u) {
+            __asm__ volatile("dc cvac, %0" :: "r"(cp) : "memory");
+        }
+    }
+#else
+    (void)y;
+    (void)y_stride;
+    (void)width;
+    (void)first_row;
+    (void)end_row;
+#endif
+}
+
+LUT_GRAIN_SCALAR_SECTION
+void layer0_grade_nv12_planes_grain(const JpegCube *cube, uint32_t *cache,
+                                    const Layer0Frame *frame,
+                                    unsigned first_row, unsigned end_row,
+                                    const int8_t *grain_tile512x256)
+{
+    if (!grain_tile512x256) {
+        layer0_grade_nv12_planes(cube, cache, frame, first_row, end_row);
+        return;
+    }
+    if (!cache || !frame || !frame->src_y || !frame->src_uv ||
+        !frame->dst_y || !frame->dst_uv) {
+        return;
+    }
+    size_t dy_stride = frame->dst_y_stride ? frame->dst_y_stride : frame->width;
+    unsigned width = frame->width & ~1u;
+    if (end_row > frame->height) {
+        end_row = frame->height;
+    }
+    end_row &= ~1u;
+    unsigned row0 = first_row & ~1u;
+    if (row0 >= end_row || width == 0u) {
+        return;
+    }
+
+    layer0_grade_nv12_planes(cube, cache, frame, row0, end_row);
+
+    for (unsigned row = row0; row < end_row; ++row) {
+        uint8_t *yp = frame->dst_y + (size_t)row * dy_stride;
+        const int8_t *trow = grain_tile512x256 + (size_t)(row & 255u) * 512u;
+        uint32_t tx = ((row >> 8) * 192u) & 511u;
+        for (unsigned x = 0u; x < width; ++x) {
+            yp[x] = lut_grain_apply_u8(yp[x], trow[(x + tx) & 511u]);
+        }
+    }
+    layer0_lut_dcache_clean_y_rows(frame->dst_y, (uint32_t)dy_stride,
+                                   width, row0, end_row);
 }
 
 /* ---- V71.7-r7 528 KiB L2-Resident 64x64x33 Pre-Baked YCbCr 3D LUT (Host Test Only in r8) ---- */

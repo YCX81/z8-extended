@@ -10,7 +10,7 @@
     {"name": "movie_hook_press", "lo": "0xA10005C00", "hi": "0xA10006000", "owner": "module:live-photo", "fields": ["0xA10005C80"]},
     {"name": "movie_hook_work", "lo": "0xA10006000", "hi": "0xA10010000", "owner": "module:live-photo"},
     {"name": "c64_picture_cache", "lo": "0xA1162B000", "hi": "0xA1163F000", "owner": "module:c64-slots", "fields": ["0xA11630000", "0xA11630400", "0xA11632000", "0xA11632100", "0xA11632700", "0xA11632900", "0xA11632C00", "0xA11634000"]},
-    {"name": "layer0_anchor", "lo": "0xA11640000", "hi": "0xA11644000", "owner": "core", "fields": ["0xA11640040", "0xA11640048", "0xA11640080", "0xA11640180", "0xA11640200", "0xA11640300", "0xA11641000", "0xA11641800", "0xA11641808", "0xA11641908", "0xA11641940"]},
+    {"name": "layer0_anchor", "lo": "0xA11640000", "hi": "0xA11644000", "owner": "core", "fields": ["0xA11640040", "0xA11640048", "0xA1164004C", "0xA11640050", "0xA11640080", "0xA11640180", "0xA11640200", "0xA11640300", "0xA11641000", "0xA11641800", "0xA11641808", "0xA11641908", "0xA11641940"]},
     {"name": "people_keep", "lo": "0xA11644000", "hi": "0xA11646000", "owner": "module:ai-af", "type": "struct z8_people_keep", "macro": "Z8_PEOPLE_KEEP_VA"},
     {"name": "c64_tables", "lo": "0xA1164D000", "hi": "0xA116D3400", "owner": "module:c64-slots", "used_by": ["core", "module:filmsim-hdf"], "fields": ["0xA1166B080", "0xA116C7400", "0xA116C8000"]},
     {"name": "slots_limit", "lo": "0xA116D3400", "hi": "0xA116D3420", "owner": "core", "fields": ["0xA116D3404", "0xA116D3410"]},

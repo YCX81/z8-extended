@@ -172,6 +172,11 @@ static void smp_helper_run_job(V71r7SmpHelper *w, V71r7SmpJob *job, uint64_t exp
         __atomic_fetch_add(&pool->helper_stripes[w->slot - 1u], 1u, __ATOMIC_RELAXED);
         v71r7_heartbeat_progress(hb_slot);
     }
+#if !defined(V71R7_HOST_TEST)
+    /* A stripe callback may issue cache maintenance (e.g. fused LUT+grain
+     * Y dc cvac). Complete it on this core before publishing PARKED. */
+    __asm__ volatile("dsb sy" ::: "memory");
+#endif
     v71r7_heartbeat_idle(hb_slot);
 }
 
@@ -462,7 +467,8 @@ static V71r7SmpJob *smp_pick_free_job_slot(V71r7SmpPool *pool, uint64_t gen)
         int pinned = 0;
         for (unsigned i = 0u; i < V71R7_SMP_HELPER_COUNT; ++i) {
             uint32_t ph = __atomic_load_n(&pool->helpers[i].phase, __ATOMIC_ACQUIRE) & V71R7_SMP_PHASE_MASK;
-            if (ph == V71R7_SMP_PHASE_QUARANTINED && pool->helpers[i].job == cand) {
+            if ((ph == V71R7_SMP_PHASE_QUEUED || ph == V71R7_SMP_PHASE_ACTIVE ||
+                 ph == V71R7_SMP_PHASE_QUARANTINED) && pool->helpers[i].job == cand) {
                 pinned = 1;
                 break;
             }
@@ -696,7 +702,7 @@ static int smp_run_stripes_internal(uint64_t helper_owner, uint32_t total_rows, 
 
     if (dispatched_mask != 0u) {
         uint64_t t_join_start = smp_now_us();
-        uint64_t timeout_us = (override_ms ? override_ms : (is_jpeg ? 50u : 200u)) * UINT64_C(1000);
+        uint64_t timeout_us = (override_ms ? override_ms : (is_jpeg ? 150u : 200u)) * UINT64_C(1000);
         while (dispatched_mask != 0u) {
             uint64_t now = smp_now_us();
             int expired = (now >= t_join_start && (now - t_join_start) >= timeout_us);

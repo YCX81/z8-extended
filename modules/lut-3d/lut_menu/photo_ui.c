@@ -78,9 +78,9 @@ static const struct {
 
 static const Labels4 k_statuses[] = {
     LABEL4("No LUT",                   "无LUT",                "無LUT",                "LUT なし"),
-    LABEL4("Loading",                  "等待载入",             "等待載入",             "読込待機"),
-    LABEL4("Reading",                  "正在读取",             "正在讀取",             "読込中"),
-    LABEL4("Preparing",                "正在处理",             "正在處理",             "処理中"),
+    LABEL4("Loading",                  "加载中",               "載入中",               "読込中"),
+    LABEL4("Loading",                  "加载中",               "載入中",               "読込中"),
+    LABEL4("Loading",                  "加载中",               "載入中",               "読込中"),
     LABEL4("Ready",                    "已载入",               "已載入",               "適用中"),
     LABEL4("LUT file missing",         "找不到 LUT 文件",      "找不到 LUT 檔案",      "LUT ファイルなし"),
     LABEL4("LUT load failed",          "LUT 载入失败",         "LUT 載入失敗",         "LUT 読込エラー"),
@@ -99,20 +99,58 @@ static const Labels4 k_status_close_error =
     LABEL4("Card close failed", "存储卡关闭失败", "記憶卡關閉失敗", "カード終了エラー");
 
 static const Labels4 k_status_master_off =
-    LABEL4("3D LUT Off",
-           "3D LUT 已关闭",
-           "3D LUT 已關閉",
-           "3D LUT OFF");
+    LABEL4("LUT unavailable",
+           "LUT 不可用",
+           "LUT 不可用",
+           "LUT 無効");
 static const Labels4 k_row_mod_disabled =
     LABEL4("Check Setup > Z8 Extensions",
            "请检查 设定 > Z8 扩展设置",
            "請檢查 設定 > Z8 擴展設定",
            "セットアップ > Z8 拡張設定を確認");
 static const Labels4 k_row_master_off =
-    LABEL4("Turn on 3D LUT in Z8 Extensions",
-           "请在 Z8 扩展设置中开启 3D LUT",
-           "請在 Z8 擴展設定中開啟 3D LUT",
-           "Z8 拡張設定で 3D LUT をオン");
+    LABEL4("LUT off or >10 fps",
+           "LUT 已关闭或 >10 fps",
+           "LUT 已關閉或 >10 fps",
+           "LUT OFF または >10 fps");
+
+void photo_ui_parent_lut_row_disable(uint32_t disable) {
+#ifdef V71R7_HOST_TEST
+    PhotoMenuCtx *ctx = photo_menu_ctx();
+    if (ctx && ctx->plat && ctx->plat->parent_disable)
+        ctx->plat->parent_disable(ctx->plat->user, disable);
+#else
+    ROM_ROW_DISABLE((void *)(uintptr_t)UINT64_C(0xa028f5620),
+                    PHOTO_PARENT_ROW_COUNT - 1u, disable ? 1u : 0u);
+#endif
+}
+
+void photo_ui_sync_parent_gate(void) {
+    PhotoMenuCtx *ctx = photo_menu_ctx();
+    if (!ctx) return;
+    uint32_t want = (lut_ui_disabled_mode() == 3u) ? 1u : 0u;
+#ifdef V71R7_HOST_TEST
+    if (ctx->worker.parent_gate_container == 1u &&
+        ctx->worker.parent_gate_disabled == want)
+        return;
+    if (ctx->plat && ctx->plat->parent_disable)
+        ctx->plat->parent_disable(ctx->plat->user, want);
+    ctx->worker.parent_gate_container = 1u;
+    ctx->worker.parent_gate_disabled = want;
+#else
+    uintptr_t container = 0;
+    memcpy(&container, (const uint8_t *)(uintptr_t)UINT64_C(0xa028f5620) + 0x48u,
+           sizeof(container));
+    if (!container) return;
+    if (ctx->worker.parent_gate_container == container &&
+        ctx->worker.parent_gate_disabled == want)
+        return;
+    ROM_ROW_DISABLE((void *)(uintptr_t)UINT64_C(0xa028f5620),
+                    PHOTO_PARENT_ROW_COUNT - 1u, want);
+    ctx->worker.parent_gate_container = container;
+    ctx->worker.parent_gate_disabled = want;
+#endif
+}
 
 static void *ui_current_page(PhotoMenuCtx *ctx) {
 #ifdef V71R7_HOST_TEST
@@ -830,9 +868,10 @@ int photo_lut_entry(void *page) {
     PhotoMenuCtx *ctx = photo_menu_ctx();
     if (!ctx) return 0;
     PhotoUiState *ui = &ctx->ui;
+    uint32_t dis = lut_ui_disabled_mode();
     int existing = lease_current(ctx) && ui->page == page && ui->active;
     if (!existing && start_ui(ctx, page)) {
-        if (lut_ui_disabled_mode() == 0u) {
+        if (dis == 0u) {
             photo_lut_request_page(0);
         }
     }
@@ -882,6 +921,13 @@ int photo_lut_back_action(void *action_arg) {
     } else if (action->event == UI_LEFT || action->event == UI_TOUCH_BACK) {
         ui_stock_back_action(ctx, action);
     }
+    return 0;
+}
+
+int photo_lut_parent_activate(void *action_arg) {
+    PhotoMenuAction *action = (PhotoMenuAction *)action_arg;
+    if (action && lut_ui_disabled_mode() == 3u)
+        action->target = UI_STAY;
     return 0;
 }
 

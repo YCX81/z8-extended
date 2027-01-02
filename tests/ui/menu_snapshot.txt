@@ -459,11 +459,13 @@
        ? Bake the active 3D LUT into / saved JPEG photos directly / in-camera.
    3 | Live Photo Video | switch off | 64 (A:)
        ? Apply the active 3D LUT to / recorded Live Photo video / clips.
-   4 | Clear Active LUT | switch off
+   4 | Disable NP3 | switch off
+       ? When enabled, photos that use / the active LUT temporarily / use the Flat Picture Control / instead of a custom NP3, so / the LUT is not stacked on the / NP3 look. Your NP3 returns / when LUT is off.
+   5 | Clear Active LUT | ON
        ? Unload the active LUT from / memory and return to normal / colors. The .cube file on the / card is not deleted.
-   5 | Reset Preview Pool | ON
+   6 | Reset Preview Pool
        ? Reset the Live View LUT / preview buffer if the preview / color ever appears stale or / frozen.
-   6 | Active | TEAL.CUBE
+   7 | Active | TEAL.CUBE
        ? Shows the filename and card / path of the currently loaded / 3D LUT.
 [zh-CN]
   title 3D LUT 调色
@@ -475,11 +477,13 @@
        ? 将当前 3D LUT 色彩直接烘 / 焙写入机内直出 JPEG 照片 / （RAW 原始数据不受影响）。
    3 | 实况视频应用 | switch off | 64 (A:)
        ? 对录制的实况短视频同步应 / 用当前 3D LUT 调色。
-   4 | 清除当前 LUT | switch off
+   4 | 关闭 NP3 | switch off
+       ? 开启后，启用 LUT 的照片会 / 临时使用「平直」优化校准， / 不再叠加自定义 NP3 的色调； / 关闭 LUT 或本开关后自动恢 / 复原来的 NP3。
+   5 | 清除当前 LUT | ON
        ? 卸载当前生效的 LUT 并恢 / 复原厂色彩。 / 此操作仅取消加载，不会删 / 除存储卡上的 .cube 文件。
-   5 | 重置预览缓冲 | ON
+   6 | 重置预览缓冲
        ? 若实时取景 LUT 预览偶尔 / 卡住或色彩未刷新，可点此 / 重置预览缓冲。
-   6 | 当前 | TEAL.CUBE
+   7 | 当前 | TEAL.CUBE
        ? 只读状态项：显示当前已加 / 载的 .cube LUT 文件名与 / 所在卡路径。
 [zh-TW]
   title 3D LUT 調色
@@ -491,11 +495,13 @@
        ? 將目前 3D LUT 色彩直接烘 / 焙寫入機內直出 JPEG 照片 / （RAW 原始資料不受影響）。
    3 | 實況影片套用 | switch off | 64 (A:)
        ? 對錄製的實況短片同步套用 / 目前 3D LUT 調色。
-   4 | 清除目前 LUT | switch off
+   4 | 關閉 NP3 | switch off
+       ? 開啟後，啟用 LUT 的照片會 / 暫時使用「平直」最佳化校準， / 不再疊加自訂 NP3 的色調； / 關閉 LUT 或本開關後自動恢 / 復原本的 NP3。
+   5 | 清除目前 LUT | ON
        ? 卸載目前生效的 LUT 並恢 / 復原廠色彩。 / 此操作僅取消載入，不會刪 / 除記憶卡上的 .cube 檔案。
-   5 | 重設預覽緩衝 | ON
+   6 | 重設預覽緩衝
        ? 若即時取景 LUT 預覽偶爾 / 卡住或色彩未重新整理，可 / 點此重設預覽緩衝。
-   6 | 目前 | TEAL.CUBE
+   7 | 目前 | TEAL.CUBE
        ? 唯讀狀態項：顯示目前已載 / 入的 .cube LUT 檔名與所 / 在卡路徑。
 [ja]
   title 3D LUT 調整
@@ -507,11 +513,13 @@
        ? 保存する JPEG 静止画へ LUT / の色味を直接適用します / （RAW には影響しません）。
    3 | ライブ動画 | switch off | 64 (A:)
        ? ライブ動画にも現在の 3D / LUT を適用します。
-   4 | LUT を解除 | switch off
+   4 | NP3 を無効化 | switch off
+       ? オンにすると、LUT を使用す / る写真はカスタム NP3 の代 / わりに「フラット」ピクチャ / ーコントロールを使い、NP3 / の色味と重ねません。LUT ま / たはこの設定をオフにすると / 元の NP3 に戻ります。
+   5 | LUT を解除 | ON
        ? 現在の LUT を解除し通常の / 色に戻します。 / カード上の .cube ファイル / は削除されません。
-   5 | プレビュー再初期化 | ON
+   6 | プレビュー再初期化
        ? プレビューの色更新が止まっ / た時に LUT バッファを再初 / 期化します。
-   6 | 現在 | TEAL.CUBE
+   7 | 現在 | TEAL.CUBE
        ? 現在読み込まれている LUT / ファイル名を表示します（表 / 示専用）。
   OK 0
     lut master=1 preview=0 still=0 live=0
@@ -550,28 +558,37 @@
     -> view 3 row 3 target 0x68c
     first row 3D LUT Master | now Live Photo Video
   OK 4
-    lut clear
+    lut np3_off=1
     -> view 3 row 4 target 0x68c
-    first row 3D LUT Master | now Clear Active LUT
+    first row 3D LUT Master | now Disable NP3
   OKx2 4
-    lut clear
-    lut clear
+    lut np3_off=1
+    lut np3_off=1
     -> view 3 row 4 target 0x68c
-    first row 3D LUT Master | now Clear Active LUT
+    first row 3D LUT Master | now Disable NP3
   OK 5
-    lut reset preview
+    lut clear
     -> view 3 row 5 target 0x68c
-    first row 3D LUT Master | now Reset Preview Pool
+    first row 3D LUT Master | now Clear Active LUT
   OKx2 5
-    lut reset preview
-    lut reset preview
+    lut clear
+    lut clear
     -> view 3 row 5 target 0x68c
-    first row 3D LUT Master | now Reset Preview Pool
+    first row 3D LUT Master | now Clear Active LUT
   OK 6
+    lut reset preview
     -> view 3 row 6 target 0x68c
-    first row 3D LUT Master | now Active
+    first row 3D LUT Master | now Reset Preview Pool
   OKx2 6
+    lut reset preview
+    lut reset preview
     -> view 3 row 6 target 0x68c
+    first row 3D LUT Master | now Reset Preview Pool
+  OK 7
+    -> view 3 row 7 target 0x68c
+    first row 3D LUT Master | now Active
+  OKx2 7
+    -> view 3 row 7 target 0x68c
     first row 3D LUT Master | now Active
   LEFT
     -> view 0 target 0x68c

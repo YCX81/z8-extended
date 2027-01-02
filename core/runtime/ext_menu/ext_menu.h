@@ -74,7 +74,10 @@ typedef struct {
     uint8_t  preview_on;
     uint8_t  still_on;
     uint8_t  live_on;
-    uint8_t  reserved[12];
+    uint8_t  np3_off;
+    uint8_t  reserved_a[3];
+    uint32_t np3_saved_pc;
+    uint8_t  reserved_b[4];
 } ExtLutCfg;
 _Static_assert(sizeof(ExtLutCfg) == EXT_LUT_CFG_BYTES, "ExtLutCfg must be 32 B");
 
@@ -219,6 +222,7 @@ typedef struct {
     Z8FilmSimStatus fs_status;
 
     V71r7LutIpcState lut_state;
+    uint32_t lut_np3_off;
 
     uint32_t portrait_on;
     uint32_t c64_limit;
@@ -313,6 +317,7 @@ void ext_cfg_apply_live_format(uint8_t format);
 uint32_t ext_cfg_get_live_format(void);
 void ext_cfg_apply_filmsim(const Z8FilmSimConfig *cfg);
 void ext_cfg_apply_lut(uint8_t master_on, uint8_t preview_on, uint8_t still_on, uint8_t live_on);
+void ext_cfg_apply_lut_np3_off(uint8_t np3_off);
 void ext_cfg_clear_lut(void);
 void ext_cfg_reset_lut_preview(void);
 void ext_cfg_apply_portrait(uint32_t on);

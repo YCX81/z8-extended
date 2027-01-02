@@ -29,6 +29,7 @@ static int mock_stock_down(void *a) { (void)a; ++g_stock_down_calls; return 12; 
 #define ROM_STOCK_UP_ACTION     mock_stock_up
 #define ROM_STOCK_DOWN_ACTION   mock_stock_down
 
+#define EXT_MENU_HOST_TEST 1
 #include "ext_menu_ui.c"
 #include "features_card.h"
 #undef LABEL4

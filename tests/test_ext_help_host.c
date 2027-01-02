@@ -9,6 +9,7 @@
 #include <assert.h>
 #include <stdio.h>
 #define Z8_BIRD_AF
+#define EXT_MENU_HOST_TEST 1
 #include "ext_menu_ui.c"
 #include "features_card.h"
 

@@ -334,7 +334,9 @@ Open `AF Strategy → Advanced settings` with Subject tracking on. Scene presets
 
 The `lut-3d` browser and `lut-dial` controls are independent. Omit both to remove LUT processing. Either can use the shared engine without FilmSim or Live Photo.
 
-### 7.1 `Z8 Extensions → 3D LUT Grading` (7 Rows, `FXLUT0/1.CFG`)
+- **Still-LUT page cache (optional build switch)**: Set the environment variable `Z8_LUT_PAGE_MIB` to `8`, `16`, or up to `32` before running `build.py` to replace the default 64 MiB full still-LUT table (`0`, default) with an exact page-directory cache of that size. Values above `32` are rejected at compile time; leave it unset or set `0` for the full-table path.
+
+### 7.1 `Z8 Extensions → 3D LUT Grading` (8 Rows, `FXLUT0/1.CFG`)
 
 | Row | English | 简体中文 | Options | Default | Behavior |
 | :-: | :--- | :--- | :--- | :---: | :--- |
@@ -342,9 +344,10 @@ The `lut-3d` browser and `lut-dial` controls are independent. Omit both to remov
 | 2 | `Viewfinder Preview` | `实时取景预览` | `On` / `Off` | **`On`** | Layer 0 EVF/LCD preview gate. **Turn Off to eliminate EVF/AF-C frame-rate jitter while keeping Still JPEG LUT active.** |
 | 3 | `Still JPEG` | `照片直出应用` | `On` / `Off` | **`On`** | Stage 0 LUT gate for 45.4MP JPEG stills (`14-bit .NEF` strictly untouched). |
 | 4 | `Live Photo Video` | `实况视频应用` | `On` / `Off` | **`On`** | Stage 0 LUT gate for `1280×852` HEVC Live Photo clips. |
-| 5 | `Clear Active LUT` | `清除当前 LUT` | Action | — | Unloads current LUT and clears `FXPHOTO0/1.CFG`. |
-| 6 | `Reset Preview Pool` | `重置预览缓冲` | Action | — | Re-initializes Layer 0 preview workspace cleanly. |
-| 7 | `Active` | `当前` | Read-only path / `None` | `None` | Active relative `.cube` path (e.g. `LUTS\01-Fuji-Film\WarmFilm.cube`) or `None`. |
+| 5 | `Disable NP3` | `关闭 NP3` | `On` / `Off` | **`Off`** | Temporarily uses stock Flat Picture Control for LUT photos instead of a custom NP3, then restores it when LUT is off. |
+| 6 | `Clear Active LUT` | `清除当前 LUT` | Action | — | Unloads current LUT and clears `FXPHOTO0/1.CFG`. |
+| 7 | `Reset Preview Pool` | `重置预览缓冲` | Action | — | Re-initializes Layer 0 preview workspace cleanly. |
+| 8 | `Active` | `当前` | Read-only path / `None` | `None` | Active relative `.cube` path (e.g. `LUTS\01-Fuji-Film\WarmFilm.cube`) or `None`. |
 
 ### 7.2 Photo Shooting Menu Row 47: `Select LUT` (`Page 0x5D6`)
 

@@ -14,7 +14,7 @@
 #include "layer0_provider.h"
 
 /* Simulated 16 KiB DRAM Anchor + Flight Recorder region (0xA11640000..0xA11644000). */
-uint8_t v71r7_host_dram_region[0x4000];
+_Alignas(64) uint8_t v71r7_host_dram_region[0x4000];
 
 /* ============================================================================
  * Mock Infrastructure (Class 0x24, Display HW, Pool 0, Flight, LUT, WYSIWYG)
@@ -198,6 +198,12 @@ typedef struct {
     /* Flight recorder log */
     MockFlightEntry flight[MOCK_FLIGHT_CAP];
     uint32_t        flight_count;
+
+    /* V71.8 fused Stage 0 LUT + Stage 2 live grain overlay */
+    const int8_t *lut_grain_tile;
+    uint32_t      lut_grain_acquire_calls;
+    uint32_t      lut_grain_release_calls;
+    uint32_t      lut_grain_apply_calls;
 } MockEnv;
 
 static MockEnv g_env;
@@ -331,11 +337,24 @@ uint32_t filmsim_runtime_pool_suspend(void)
 
 int v71r7_neon_sentinel_is_allowed(void) { return g_env.neon_allowed; }
 
-int v71r7_lut_is_active(uint32_t *gen_out, int *is_1d_separable_out)
+int v71r7_lut_exact_step(void) { return 0; }
+int v71r7_lut_exact_release(void) { return 1; }
+
+int v71r7_lut_is_active(uint32_t *gen_out)
 {
     if (gen_out) *gen_out = g_env.lut_active ? g_env.lut_gen : 0U;
-    if (is_1d_separable_out) *is_1d_separable_out = 0;
     return g_env.lut_active;
+}
+
+const int8_t *filmsim_runtime_wysiwyg_lut_grain_acquire(void)
+{
+    ++g_env.lut_grain_acquire_calls;
+    return g_env.lut_grain_tile;
+}
+
+void filmsim_runtime_wysiwyg_lut_grain_release(void)
+{
+    ++g_env.lut_grain_release_calls;
 }
 
 /* Mock Stage 0 (.cube 3D LUT) row-range entry point (V71.7-r8 ABI):
@@ -388,6 +407,34 @@ int v71r7_lut_apply_nv12_rows(uint8_t *y, uint8_t *uv, uint32_t width, uint32_t 
         g_env.on_lut_done(first_row, end_row);
     }
     return 1;
+}
+
+int v71r7_lut_apply_nv12_rows_grain(uint8_t *y, uint8_t *uv,
+                                    uint32_t width, uint32_t height,
+                                    uint32_t y_stride, uint32_t uv_stride,
+                                    uint32_t *cache_4mib, uint32_t *cache_gen_inout,
+                                    uint32_t first_row, uint32_t end_row,
+                                    int use_smp,
+                                    const int8_t *grain_tile512x256)
+{
+    assert(grain_tile512x256 != NULL);
+    ++g_env.lut_grain_apply_calls;
+    int rc = v71r7_lut_apply_nv12_rows(y, uv, width, height,
+                                       y_stride, uv_stride,
+                                       cache_4mib, cache_gen_inout,
+                                       first_row, end_row, use_smp);
+    if (rc > 0) {
+        for (uint32_t r = first_row; r < end_row; ++r) {
+            uint8_t *row = y + (size_t)r * y_stride;
+            const int8_t *trow = grain_tile512x256 + (size_t)(r & 255u) * 512u;
+            uint32_t tx = ((r >> 8) * 192u) & 511u;
+            for (uint32_t c = 0u; c < width; ++c) {
+                int32_t v = (int32_t)row[c] + (int32_t)trow[(c + tx) & 511u];
+                row[c] = (uint8_t)(v < 0 ? 0 : (v > 255 ? 255 : v));
+            }
+        }
+    }
+    return rc;
 }
 
 int v71r7_lut_apply_nv12(uint8_t *y, uint8_t *uv, uint32_t width, uint32_t height,
@@ -7756,6 +7803,237 @@ static void test_suite27_r30_non_hdf_lut_reverse_feed_and_pvtr_sensor(void)
            pv->l0_reverse_pushes);
 }
 
+/* ============================================================================
+ * Suite 28: Menu-selected LUT 4 MiB preview-cache prebuild
+ * ============================================================================ */
+
+static void s28_release_cache_reader(uint32_t ms, uint32_t call)
+{
+    (void)ms;
+    (void)call;
+    v71r7_layer0_cache_release();
+    g_env.on_sleep = NULL;
+}
+
+static uint32_t g_s28_suspend_cr;
+
+static void s28_suspend_on_chunk(uint32_t first_cr, uint32_t end_cr)
+{
+    (void)end_cr;
+    if (g_s28_suspend_cr != UINT32_MAX && first_cr >= g_s28_suspend_cr) {
+        v71r7_anchor()->flags |= V71R7_ANCHOR_FLAG_POOL_SUSPENDED;
+        g_s28_suspend_cr = UINT32_MAX;
+    }
+}
+
+static void test_suite28_menu_preview_cache_rebuild(void)
+{
+    env_reset();
+    env_set_route_lcd();
+    assert(v71r7_layer0_init() == 0);
+    g_env.lut_active = 1;
+    g_env.lut_gen = 301U;
+    v71r7_layer0_notify_lut_changed(301U, 1);
+    assert(v71r7_layer0_workspace_allocated() == 0);
+
+    /* Explicit menu warm allocates workspace and fills every 4-cr chunk. */
+    g_env.build_4mib_calls = 0U;
+    g_env.build_4mib_cr_mask = 0U;
+    assert(v71r7_layer0_rebuild_preview_cache(301U) == 1);
+    assert(v71r7_layer0_workspace_allocated() == 1);
+    assert(g_env.build_4mib_calls == 16U);
+    assert(g_env.build_4mib_cr_mask == UINT64_MAX);
+    assert(g_env.build_4mib_last_gen == 301U);
+
+    uint32_t c_ready = 0U, c_lut = 0U;
+    v71r7_host_test_get_r11_state(NULL, NULL, NULL, NULL, NULL, NULL, &c_ready, &c_lut);
+    assert(c_ready == 301U && c_lut == 301U);
+
+    /* Wrong generation is rejected without clobbering a ready cache. */
+    g_env.build_4mib_calls = 0U;
+    g_env.build_4mib_cr_mask = 0U;
+    assert(v71r7_layer0_rebuild_preview_cache(302U) == 0);
+    assert(g_env.build_4mib_calls == 0U && g_env.build_4mib_cr_mask == 0U);
+    v71r7_host_test_get_r11_state(NULL, NULL, NULL, NULL, NULL, NULL, &c_ready, &c_lut);
+    assert(c_ready == 301U && c_lut == 301U);
+
+    /* Inactive LUT is rejected without building. */
+    g_env.lut_active = 0;
+    assert(v71r7_layer0_rebuild_preview_cache(301U) == 0);
+    assert(g_env.build_4mib_calls == 0U);
+    g_env.lut_active = 1;
+
+    /* Existing workspace + live reader: must wait for the reader to drain,
+     * not bail out via prepare_workspace() BUSY, then rebuild for new gen. */
+    uint32_t acquired_gen = 0U;
+    uint32_t *cache = v71r7_layer0_cache_acquire(&acquired_gen);
+    assert(cache != NULL && acquired_gen == 301U);
+    g_env.lut_gen = 302U;
+    v71r7_layer0_notify_lut_changed(302U, 1);
+    g_env.build_4mib_calls = 0U;
+    g_env.build_4mib_cr_mask = 0U;
+    g_env.on_sleep = s28_release_cache_reader;
+    assert(v71r7_layer0_rebuild_preview_cache(302U) == 1);
+    assert(g_env.on_sleep == NULL);
+    assert(g_env.build_4mib_calls == 16U);
+    assert(g_env.build_4mib_cr_mask == UINT64_MAX);
+    assert(g_env.build_4mib_last_gen == 302U);
+    v71r7_host_test_get_r11_state(NULL, NULL, NULL, NULL, NULL, NULL, &c_ready, &c_lut);
+    assert(c_ready == 302U && c_lut == 302U);
+
+    /* A failed rebuild must keep the old table invalidated (never expose a
+     * partially overwritten 4 MiB cache); the retry then rebuilds all chunks. */
+    g_env.lut_gen = 303U;
+    v71r7_layer0_notify_lut_changed(303U, 1);
+    g_env.build_4mib_calls = 0U;
+    g_env.build_4mib_cr_mask = 0U;
+    g_env.build_4mib_force_rc = -99;
+    assert(v71r7_layer0_rebuild_preview_cache(303U) == 0);
+    assert(g_env.build_4mib_calls == 1U);
+    v71r7_host_test_get_r11_state(NULL, NULL, NULL, NULL, NULL, NULL, &c_ready, &c_lut);
+    assert(c_ready == 0U && c_lut == 0U);
+    g_env.build_4mib_force_rc = 0;
+    assert(v71r7_layer0_rebuild_preview_cache(303U) == 1);
+    assert(g_env.build_4mib_calls == 17U);
+    assert(g_env.build_4mib_cr_mask == UINT64_MAX);
+    v71r7_host_test_get_r11_state(NULL, NULL, NULL, NULL, NULL, NULL, &c_ready, &c_lut);
+    assert(c_ready == 303U && c_lut == 303U);
+
+    /* Repeated LUT switches must reuse the single 14.55 MiB workspace and
+     * overwrite the 4 MiB cache in place (zero new Class 0x24 allocations). */
+    uint32_t ws_allocs_before = g_env.ws_alloc_calls;
+    uint32_t builds_before = g_env.build_4mib_calls;
+    uint64_t ws_bytes_before = g_env.ws_live_bytes;
+    assert(g_env.ws_live_count == 1U);
+    for (uint32_t round = 0U; round < 16U; ++round) {
+        uint32_t gen = 310U + round;
+        g_env.lut_gen = gen;
+        v71r7_layer0_notify_lut_changed(gen, 1);
+        assert(v71r7_layer0_rebuild_preview_cache(gen) == 1);
+        assert(g_env.ws_alloc_calls == ws_allocs_before);
+        assert(g_env.ws_live_count == 1U);
+        assert(g_env.ws_live_bytes == ws_bytes_before);
+        assert(g_env.build_4mib_calls == builds_before + (round + 1U) * 16U);
+        assert(g_env.build_4mib_cr_mask == UINT64_MAX);
+    }
+
+    /* A reader that does not drain within the bounded wait is counted and
+     * leaves the cache invalid until a retry succeeds. */
+    uint32_t held_gen = 0U;
+    uint32_t *held_cache = v71r7_layer0_cache_acquire(&held_gen);
+    assert(held_cache != NULL && held_gen == 325U);
+    g_env.lut_gen = 304U;
+    v71r7_layer0_notify_lut_changed(304U, 1);
+    g_env.build_4mib_calls = 0U;
+    g_env.build_4mib_cr_mask = 0U;
+    assert(v71r7_layer0_rebuild_preview_cache(304U) == 0);
+    assert(g_env.build_4mib_calls == 0U);
+    v71r7_host_test_get_r11_state(NULL, NULL, NULL, NULL, NULL, NULL, &c_ready, &c_lut);
+    assert(c_ready == 0U);
+    v71r7_layer0_cache_release();
+    assert(v71r7_layer0_rebuild_preview_cache(304U) == 1);
+    assert(g_env.build_4mib_calls == 16U);
+    assert(g_env.build_4mib_cr_mask == UINT64_MAX);
+    v71r7_host_test_get_r11_state(NULL, NULL, NULL, NULL, NULL, NULL, &c_ready, &c_lut);
+    assert(c_ready == 304U && c_lut == 304U);
+
+    /* Power-off/cancel during rebuild: abort at the next 4-row chunk boundary,
+     * leave the 4 MiB cache invalid, then rebuild cleanly after resume. */
+    g_env.lut_gen = 330U;
+    v71r7_layer0_notify_lut_changed(330U, 1);
+    g_env.build_4mib_calls = 0U;
+    g_env.build_4mib_cr_mask = 0U;
+    g_s28_suspend_cr = 8U;
+    g_env.on_build_4mib_chunk = s28_suspend_on_chunk;
+    assert(v71r7_layer0_rebuild_preview_cache(330U) == 0);
+    assert(g_env.build_4mib_calls == 3U); /* cr 0,4,8; abort before cr 12 */
+    assert((v71r7_anchor()->flags & V71R7_ANCHOR_FLAG_POOL_SUSPENDED) != 0U);
+    v71r7_host_test_get_r11_state(NULL, NULL, NULL, NULL, NULL, NULL, &c_ready, &c_lut);
+    assert(c_ready == 0U && c_lut == 0U);
+    v71r7_anchor()->flags &= ~V71R7_ANCHOR_FLAG_POOL_SUSPENDED;
+    g_env.on_build_4mib_chunk = NULL;
+    assert(v71r7_layer0_rebuild_preview_cache(330U) == 1);
+    assert(g_env.build_4mib_calls == 19U); /* 3 aborted + 16 full rebuild */
+    assert(g_env.build_4mib_cr_mask == UINT64_MAX);
+    v71r7_host_test_get_r11_state(NULL, NULL, NULL, NULL, NULL, NULL, &c_ready, &c_lut);
+    assert(c_ready == 330U && c_lut == 330U);
+
+    printf("  PASS (28 menu preview cache prebuild: workspace alloc, 16 chunks, gen guard, reader drain)\n");
+}
+
+static void test_suite29_fused_lut_grain_overlay(void)
+{
+    printf("[Suite 29] V71.8 fused Stage 0 LUT + Stage 2 live grain overlay (single pass)...\n");
+    env_reset();
+    assert(v71r7_layer0_init() == 0);
+
+    MockFilmSim fs;
+    memset(&fs, 0, sizeof(fs));
+    fs.state = (V71r7WysiwygState){
+        .active = 1U, .hdf_level = 0U, .zf_intensity = 3U,
+        .xm6_mode = 0U, .cfg_version = 3U
+    };
+    V71r7WysiwygOps wops = {
+        .ctx = &fs,
+        .query_state = mock_fs_query_state,
+        .is_still_capturing = mock_fs_is_still_capturing,
+        .apply_hdf_nv12 = mock_fs_apply_hdf,
+        .apply_grain_nv12 = mock_fs_apply_grain
+    };
+    assert(v71r7_layer0_set_wysiwyg_ops(&wops) == 0);
+
+    g_env.lut_active = 1U;
+    g_env.lut_gen = 77U;
+    v71r7_layer0_notify_lut_changed(77U, 1);
+    assert(v71r7_layer0_worker_step() == V71R7_L0_OK);
+
+    int8_t *tile = (int8_t *)malloc(512u * 256u);
+    assert(tile != NULL);
+    memset(tile, 10, 512u * 256u);
+    g_env.lut_grain_tile = tile;
+
+    uint8_t *src1 = alloc_aligned_512(0x1C2000U);
+    uint8_t *src2 = alloc_aligned_512(0x1C2000U);
+    fill_source_frame(src1, 1024U, 682U, 40U, 100U);
+    fill_source_frame(src2, 1024U, 682U, 41U, 101U);
+
+    _Alignas(8) uint8_t pkt[0x40], desc[0x140];
+    uint64_t rect = 0U, stamp = 1001U;
+    build_enqueue_packet(pkt, &rect, 1024U, 682U, 0U,
+                         (uintptr_t)src1, (uintptr_t)(src1 + 0x12C000U));
+    assert(v71r7_layer0_enqueue_hook(0U, pkt, &rect, &stamp,
+                                     (void *)v71r7_host_stock_complete_cb()) == 1U);
+    stamp = 1002U;
+    build_enqueue_packet(pkt, &rect, 1024U, 682U, 0U,
+                         (uintptr_t)src2, (uintptr_t)(src2 + 0x12C000U));
+    assert(v71r7_layer0_enqueue_hook(0U, pkt, &rect, &stamp,
+                                     (void *)v71r7_host_stock_complete_cb()) == 1U);
+
+    assert(v71r7_layer0_worker_step() == V71R7_L0_OK);
+    assert(g_env.lut_grain_acquire_calls == 1U);
+    assert(g_env.lut_grain_release_calls == 1U);
+    assert(g_env.lut_grain_apply_calls == 1U);
+    assert(fs.grain_calls == 0U); /* Stage 2 ran inside Stage 0, not as a second pass. */
+    assert(v71r7_layer0_last_stages_applied() ==
+           (V71R7_L0_STAGE_LUT | V71R7_L0_STAGE_GRAIN));
+
+    build_display_desc(desc, 1024U, 682U, 0, 0xA05000000ULL, 0xA0512C000ULL);
+    assert(v71r7_layer0_display_hook(0U, desc) == 1U);
+    const uint8_t *presented_y =
+        (const uint8_t *)v71r7_host_ws_to_cpu((uintptr_t)g_env.stock_display_seen_y);
+    const uint8_t *presented_uv =
+        (const uint8_t *)v71r7_host_ws_to_cpu((uintptr_t)g_env.stock_display_seen_uv);
+    /* Mock LUT: Y=(40+10)*2=100, UV=100^0x11=117; fused tile +10 => Y=110. */
+    assert(presented_y[0] == 110U && presented_y[1024U * 682U - 1U] == 110U);
+    assert(presented_uv[0] == 117U);
+
+    g_env.lut_grain_tile = NULL;
+    free(tile);
+    free(src1);
+    free(src2);
+    printf("  PASS (29 fused LUT+grain single pass, 1 acquire/release, 0 separate grain calls)\n");
+}
+
 int main(void)
 {
     test_suite1_dormant_and_early_boot();
@@ -7785,8 +8063,10 @@ int main(void)
     test_suite25_r28_photo_active_evf_yield_and_lut_keep();
     test_suite26_r29_fullframe_tear_guard_and_lcd_120hz_lock();
     test_suite27_r30_non_hdf_lut_reverse_feed_and_pvtr_sensor();
+    test_suite28_menu_preview_cache_rebuild();
+    test_suite29_fused_lut_grain_overlay();
 
     env_reset(); /* Final clean teardown for LeakSanitizer */
-    printf("\nALL 27 V71.7-r30 LAYER 0 HOST SUITES PASSED (0 errors, 0 leaks)!\n");
+    printf("\nALL 29 V71.8 LAYER 0 HOST SUITES PASSED (0 errors, 0 leaks)!\n");
     return 0;
 }

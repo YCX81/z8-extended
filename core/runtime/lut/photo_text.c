@@ -19,10 +19,10 @@ static const Labels4 k_title_master_off =
            "選擇 LUT (已關閉)",
            "LUT 選択 (OFF)");
 static const Labels4 k_help_master_off =
-    LABEL4("Turn on 3D LUT in Setup > Z8 Extensions > 3D LUT.",
-           "请在 设定 > Z8 扩展设置 > 3D LUT 中开启。",
-           "請在 設定 > Z8 擴展設定 > 3D LUT 中開啟。",
-           "セットアップ > Z8 拡張設定で 3D LUT をオンにしてください。");
+    LABEL4("LUT unavailable: off or burst >10 fps.",
+           "LUT 不可用：未开启或连拍高于 10 fps。",
+           "LUT 不可用：未開啟或連拍高於 10 fps。",
+           "LUT 無効: OFF または 10 fps 超。");
 int v71r7_photo_menu_lookup_text(int32_t language, uint32_t text_id,
                                  const uint16_t **text_out, uint32_t *bytes_out) {
     if (!text_out || !bytes_out) return 0;
@@ -30,10 +30,12 @@ int v71r7_photo_menu_lookup_text(int32_t language, uint32_t text_id,
     if (index >= (uint32_t)(sizeof(k_labels) / sizeof(k_labels[0]))) return 0;
     const Labels4 *lbl = &k_labels[index];
     uint32_t dis = lut_ui_disabled_mode();
+    if (text_id == 0x1F42u || text_id == 0x1F43u)
+        photo_ui_parent_lut_row_disable(dis == 3u ? 1u : 0u);
     if (dis == 1u) {
         if (text_id == 0x1F42u) lbl = &k_title_mod_disabled;
         else if (text_id == 0x1F43u) lbl = &k_help_mod_disabled;
-    } else if (dis == 2u) {
+    } else if (dis >= 2u) {
         if (text_id == 0x1F42u) lbl = &k_title_master_off;
         else if (text_id == 0x1F43u) lbl = &k_help_master_off;
     }

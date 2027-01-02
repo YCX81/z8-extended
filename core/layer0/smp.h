@@ -89,7 +89,7 @@ typedef struct V71r7SmpPool {
     uint32_t sync_yields;
     uint32_t helper_stripes[V71R7_SMP_HELPER_COUNT];
     uint64_t generation;
-    uint64_t join_timeout_ms_override; /* 0 = default (50ms JPEG / 200ms Rear) */
+    uint64_t join_timeout_ms_override; /* 0 = default (150ms JPEG / 200ms Rear) */
     V71r7SmpJob    job_ring[V71R7_SMP_JOB_SLOTS];
     V71r7SmpHelper helpers[V71R7_SMP_HELPER_COUNT];
 } V71r7SmpPool;

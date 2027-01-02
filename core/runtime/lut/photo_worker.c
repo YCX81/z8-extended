@@ -15,6 +15,7 @@
  */
 #include "photo_menu.h"
 #include "lut_runtime.h"
+#include "cube_frame.h"
 #include "layer0_provider.h"
 #include "photo_service.h"
 
@@ -35,6 +36,7 @@
 #define ROM_CARD_CLOSE  FN(0x402dd558, uint32_t (*)(int32_t))
 #define ROM_CARD_READ   FN(0x402dd6c8, uint32_t (*)(int32_t, void *, uint32_t, uint32_t *))
 #define ROM_CARD_WRITE  FN(0x402dd78c, uint32_t (*)(int32_t, const void *, uint32_t, uint32_t *, void *))
+#define ROM_CARD_LSEEK  FN(0x402dd8e8, uint32_t (*)(int32_t, int64_t, uint32_t, uint64_t *))
 #define ROM_CARD_RENAME FN(0x402dd9fc, uint32_t (*)(const char *, const char *))
 #define ROM_CARD_REMOVE FN(0x402dda4c, uint32_t (*)(const char *))
 #define ROM_DIR_OPEN    FN(0x402ddc6c, uint32_t (*)(const char *, int32_t *))
@@ -84,8 +86,24 @@ enum {
     JOB_PREPARE = 4u,
     JOB_SAVE = 5u,
     JOB_OUTPUT = 6u,
-    JOB_CLEAN_ERROR = 7u
+    JOB_CLEAN_ERROR = 7u,
+    JOB_WARM_EXACT = 8u,
+    JOB_CACHE_CHECK = 9u,
+    JOB_CACHE_LOAD = 10u,
+    JOB_GEN_EXACT = 11u,
+    JOB_GEN_FINISH = 12u,
+    JOB_TABLE_WAIT = 13u
 };
+
+#if defined(__aarch64__) && defined(__ELF__) && !defined(V71R7_HOST_TEST)
+#define LUT_LARGE_WORKER_TEXT \
+    __attribute__((section(".reserve_slot_d.lut_worker"), noinline, minsize))
+#define LUT_LARGE_WORKER_TEXT_A \
+    __attribute__((section(".reserve_slot_a.lut_worker"), noinline, minsize))
+#else
+#define LUT_LARGE_WORKER_TEXT
+#define LUT_LARGE_WORKER_TEXT_A
+#endif
 
 enum {
     PAGE_OPEN = 1u,
@@ -193,6 +211,18 @@ static uint32_t w_card_read(PhotoMenuCtx *ctx, int32_t fd, void *dst, uint32_t b
 #else
     (void)ctx;
     return ROM_CARD_READ(fd, dst, bytes, done);
+#endif
+}
+
+static LUT_LARGE_WORKER_TEXT int w_card_lseek(PhotoMenuCtx *ctx, int32_t fd, int64_t offset,
+                                              uint32_t origin, uint64_t *pos) {
+#ifdef V71R7_HOST_TEST
+    if (ctx && ctx->plat && ctx->plat->file_seek)
+        return ctx->plat->file_seek(ctx->plat->user, fd, offset, origin, pos) ? 1 : 0;
+    return 0;
+#else
+    (void)ctx;
+    return ROM_CARD_LSEEK(fd, offset, origin, pos) ? 1 : 0;
 #endif
 }
 
@@ -877,6 +907,292 @@ static void directory_slice(PhotoMenuCtx *ctx) {
 /* ============================================================================
  * 6. Streaming .cube Reader, LUT Prepare, Journal Restore/Save & Layer 0 Pump
  * ============================================================================ */
+static uint32_t w_str_len(const char *s)
+{
+    uint32_t n = 0u;
+    if (s) {
+        while (s[n]) ++n;
+    }
+    return n;
+}
+
+static void put_le32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16);
+    p[3] = (uint8_t)(v >> 24);
+}
+
+static uint32_t get_le32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static LUT_LARGE_WORKER_TEXT void cache_card_path(char drive, const char *relative, int kind,
+                                                  char out[PHOTO_PATH_BYTES])
+{
+    static const char hex[] = "0123456789ABCDEF";
+    uint32_t hash = photo_crc32((const uint8_t *)relative, w_str_len(relative));
+    char name[16];
+    name[0] = 'L';
+    name[1] = 'C';
+    hash ^= hash >> 24;
+    for (unsigned i = 0u; i < 6u; ++i) {
+        name[2u + i] = hex[(hash >> (20u - i * 4u)) & 15u];
+    }
+    memcpy(name + 8u, kind == 2 ? ".P1" : (kind == 1 ? ".TMP" : ".BIN"), 5u);
+    photo_card_path(drive, name, out);
+}
+
+static LUT_LARGE_WORKER_TEXT void cache_footer_build(
+    uint8_t out[PHOTO_LUT_CACHE_FOOTER], uint32_t grid, uint32_t payload_crc,
+    uint64_t source_size, uint32_t source_crc, const char *path)
+{
+    memset(out, 0, PHOTO_LUT_CACHE_FOOTER);
+    memcpy(out, "Z8LUTC01", 8u);
+    put_le32(out + 8u, PHOTO_LUT_CACHE_VERSION);
+    put_le32(out + 12u, PHOTO_LUT_CACHE_FOOTER);
+    put_le32(out + 16u, grid);
+    put_le32(out + 20u, CUBE_EXACT_BYTES);
+    put_le32(out + 24u, payload_crc);
+    put_le32(out + 28u, source_crc);
+    put_le32(out + 96u, (uint32_t)source_size);
+    put_le32(out + 100u, (uint32_t)(source_size >> 32));
+    if (path) {
+        for (unsigned i = 0u; i + 1u < FX_Z8_LUT_PATH_BYTES && path[i]; ++i) {
+            out[32u + i] = (uint8_t)path[i];
+        }
+    }
+}
+
+static LUT_LARGE_WORKER_TEXT int cache_footer_parse(
+    const uint8_t in[PHOTO_LUT_CACHE_FOOTER], const char *path,
+    uint32_t *grid_out, uint32_t *payload_crc_out,
+    uint64_t *source_size_out, uint32_t *source_crc_out)
+{
+    if (memcmp(in, "Z8LUTC01", 8u) ||
+        get_le32(in + 8u) != PHOTO_LUT_CACHE_VERSION ||
+        get_le32(in + 12u) != PHOTO_LUT_CACHE_FOOTER ||
+        get_le32(in + 20u) != CUBE_EXACT_BYTES) {
+        return 0;
+    }
+    uint32_t grid = get_le32(in + 16u);
+    if (grid < CUBE_MAX_GRID + 1u || grid > CUBE_COMPACT_MAX_GRID) {
+        return 0;
+    }
+    uint32_t len = w_str_len(path);
+    if (len >= FX_Z8_LUT_PATH_BYTES) {
+        return 0;
+    }
+    for (unsigned i = 0u; i < FX_Z8_LUT_PATH_BYTES; ++i) {
+        uint8_t expect = (i < len) ? (uint8_t)path[i] : 0u;
+        if (in[32u + i] != expect) {
+            return 0;
+        }
+    }
+    *grid_out = grid;
+    *payload_crc_out = get_le32(in + 24u);
+    *source_crc_out = get_le32(in + 28u);
+    *source_size_out = (uint64_t)get_le32(in + 96u) |
+                       ((uint64_t)get_le32(in + 100u) << 32);
+    return 1;
+}
+
+static LUT_LARGE_WORKER_TEXT FxResult ensure_cache_buffer(PhotoMenuCtx *ctx)
+{
+    PhotoWorkerState *w = &ctx->worker;
+    if (w->cube_buf && w->cube_cap >= PHOTO_CACHE_CHUNK_BYTES) {
+        return FX_OK;
+    }
+    if (w->cube_buf) {
+        w_heap_free(ctx, w->cube_buf_raw ? w->cube_buf_raw : (void *)w->cube_buf);
+        w->cube_buf = NULL;
+        w->cube_buf_raw = NULL;
+        w->cube_cap = 0u;
+    }
+    uint8_t *raw = (uint8_t *)w_heap_alloc(ctx, PHOTO_CACHE_CHUNK_BYTES + 64u, 0u);
+    uintptr_t aligned = ((uintptr_t)raw + 63u) & ~(uintptr_t)63u;
+    w->cube_buf_raw = raw;
+    w->cube_buf = raw ? (uint8_t *)aligned : NULL;
+    if (!raw) {
+        return FX_BUDGET;
+    }
+    w->cube_cap = PHOTO_CACHE_CHUNK_BYTES;
+    return FX_OK;
+}
+
+static LUT_LARGE_WORKER_TEXT FxResult read_exact_stage(
+    PhotoMenuCtx *ctx, int32_t fd, uint8_t *dst, uint32_t bytes, uint32_t *done_out)
+{
+    PhotoWorkerState *w = &ctx->worker;
+    if (!w->cube_buf || w->cube_cap < PHOTO_CACHE_CHUNK_BYTES || !dst || !done_out) {
+        return FX_STATE;
+    }
+    uint32_t total = 0u;
+    while (total < bytes) {
+        uint32_t ask = bytes - total;
+        if (ask > PHOTO_CACHE_CHUNK_BYTES) {
+            ask = PHOTO_CACHE_CHUNK_BYTES;
+        }
+        uint32_t got = 0u;
+        FxResult rc = file_read_cb(ctx, fd, w->cube_buf, ask, &got);
+        if (rc != FX_OK) {
+            return rc;
+        }
+        if (got == 0u || got > ask) {
+            break;
+        }
+        if (dst == w->cube_buf) {
+            memmove(dst + total, w->cube_buf, got);
+        } else {
+            memcpy(dst + total, w->cube_buf, got);
+        }
+        total += got;
+    }
+    *done_out = total;
+    return FX_OK;
+}
+
+#ifndef V71R7_HOST_TEST
+int z8_fs_plat_clean_dcache(uint8_t *p, uint32_t bytes);
+#endif
+
+static LUT_LARGE_WORKER_TEXT FxResult clean_exact_slab(PhotoMenuCtx *ctx)
+{
+#ifdef V71R7_HOST_TEST
+    (void)ctx;
+    return FX_OK;
+#else
+    uint8_t *slab = v71r7_lut_stream_slab_hold(ctx->worker.cube_stream);
+    if (!slab) {
+        return FX_STATE;
+    }
+    int cleaned = z8_fs_plat_clean_dcache(slab, CUBE_EXACT_BYTES);
+    v71r7_lut_stream_slab_drop(ctx->worker.cube_stream);
+    return cleaned ? FX_OK : FX_IO;
+#endif
+}
+
+static LUT_LARGE_WORKER_TEXT FxResult card_write_raw(
+    PhotoMenuCtx *ctx, int32_t fd, const void *src, uint32_t bytes, uint32_t *done)
+{
+    if (!src || !bytes || !done) {
+        return FX_ARGUMENT;
+    }
+    if (!io_admit(ctx, 1)) {
+        return FX_STALE;
+    }
+    v71r7_heartbeat_enter(FX_Z8_HB_WORKER, FX_Z8_STAGE_WORKER_CARD_IO, 0u, FX_Z8_HB_CARD_WRITE);
+    uint32_t rc = w_card_write(ctx, fd, src, bytes, done);
+    v71r7_heartbeat_enter(FX_Z8_HB_WORKER, FX_Z8_STAGE_WORKER_STEP, 0u, ctx->worker.job);
+    return finish_io(ctx, rc, 0);
+}
+
+static LUT_LARGE_WORKER_TEXT FxResult cache_read_footer_at(
+    PhotoMenuCtx *ctx, int32_t fd, uint8_t footer[PHOTO_LUT_CACHE_FOOTER])
+{
+    if (!io_admit(ctx, 1)) {
+        return FX_STALE;
+    }
+    uint64_t size = 0u, pos = 0u;
+    int ok = w_card_lseek(ctx, fd, 0, 2u, &size);
+    fx_z8_lut_io_drop(v71r7_io_gate());
+    if (!ok) return FX_IO;
+    if (size != (uint64_t)CUBE_EXACT_BYTES + PHOTO_LUT_CACHE_FOOTER) {
+        return FX_INTEGRITY;
+    }
+    if (!io_admit(ctx, 1)) return FX_STALE;
+    ok = w_card_lseek(ctx, fd, (int64_t)CUBE_EXACT_BYTES, 0u, &pos);
+    fx_z8_lut_io_drop(v71r7_io_gate());
+    if (!ok || pos != CUBE_EXACT_BYTES) return FX_IO;
+    uint32_t got = 0u;
+    FxResult rc = read_exact_stage(ctx, fd, footer, PHOTO_LUT_CACHE_FOOTER, &got);
+    if (rc != FX_OK) {
+        return rc;
+    }
+    if (got != PHOTO_LUT_CACHE_FOOTER) {
+        return FX_INTEGRITY;
+    }
+    if (!io_admit(ctx, 1)) return FX_STALE;
+    ok = w_card_lseek(ctx, fd, 0, 0u, &pos);
+    fx_z8_lut_io_drop(v71r7_io_gate());
+    if (!ok || pos != 0u) return FX_IO;
+    return FX_OK;
+}
+
+static LUT_LARGE_WORKER_TEXT FxResult source_fingerprint(
+    PhotoMenuCtx *ctx, uint64_t *size_out, uint32_t *crc_out)
+{
+    PhotoWorkerState *w = &ctx->worker;
+    char path[PHOTO_PATH_BYTES];
+    photo_card_path(w->drive, w->name, path);
+    int32_t fd = -1;
+    FxResult rc = file_open_cb(ctx, path, 0u, &fd);
+    if (rc != FX_OK) {
+        return rc;
+    }
+    if (!io_admit(ctx, 1)) {
+        (void)file_close_cb(ctx, fd);
+        return FX_STALE;
+    }
+    uint64_t size = 0u;
+    int seek_ok = w_card_lseek(ctx, fd, 0, 2u, &size);
+    fx_z8_lut_io_drop(v71r7_io_gate());
+    if (!seek_ok) {
+        (void)file_close_cb(ctx, fd);
+        return FX_IO;
+    }
+    int64_t offsets[4];
+    offsets[0] = 0;
+    offsets[1] = (int64_t)(size / 3u);
+    offsets[2] = (int64_t)((size * 2u) / 3u);
+    offsets[3] = size > PHOTO_LUT_CACHE_SAMPLE
+                     ? (int64_t)(size - PHOTO_LUT_CACHE_SAMPLE) : 0;
+    _Alignas(64) uint8_t sample[PHOTO_LUT_CACHE_SAMPLE];
+    uint32_t crc = UINT32_MAX;
+    for (unsigned i = 0u; i < 4u; ++i) {
+        uint64_t off = (uint64_t)offsets[i];
+        if (off >= size) {
+            continue;
+        }
+        uint64_t remain = size - off;
+        uint32_t want = remain < PHOTO_LUT_CACHE_SAMPLE
+                            ? (uint32_t)remain : PHOTO_LUT_CACHE_SAMPLE;
+        uint64_t pos = 0u;
+        if (!io_admit(ctx, 1)) {
+            rc = FX_STALE;
+            break;
+        }
+        seek_ok = w_card_lseek(ctx, fd, offsets[i], 0u, &pos);
+        fx_z8_lut_io_drop(v71r7_io_gate());
+        if (!seek_ok || pos != off) {
+            rc = FX_IO;
+            break;
+        }
+        uint32_t got = 0u;
+        rc = read_exact_stage(ctx, fd, sample, want, &got);
+        if (rc != FX_OK) {
+            break;
+        }
+        if (got != want) {
+            rc = FX_INTEGRITY;
+            break;
+        }
+        crc = photo_crc32_update(crc, sample, got);
+    }
+    FxResult close_rc = file_close_cb(ctx, fd);
+    if (rc == FX_OK) {
+        rc = close_rc;
+    }
+    if (rc == FX_OK) {
+        *size_out = size;
+        *crc_out = ~crc;
+    }
+    return rc;
+}
+
 static void release_cube_stream(PhotoMenuCtx *ctx) {
     PhotoWorkerState *w = &ctx->worker;
     if (w->cube_fd_open) {
@@ -884,16 +1200,40 @@ static void release_cube_stream(PhotoMenuCtx *ctx) {
         w->cube_fd = -1;
         w->cube_fd_open = 0u;
     }
+    if (w->cache_fd_open) {
+        (void)file_close_cb(ctx, w->cache_fd);
+        w->cache_fd = -1;
+        w->cache_fd_open = 0u;
+    }
+    if (w->pass1_fd_open) {
+        (void)file_close_cb(ctx, w->pass1_fd);
+        w->pass1_fd = -1;
+        w->pass1_fd_open = 0u;
+    }
     if (w->cube_stream) {
         v71r7_lut_stream_abort(w->cube_stream);
         w->cube_stream = NULL;
     }
-    if (w->cube_buf) {
+    if (w->cube_buf_raw) {
+        w_heap_free(ctx, w->cube_buf_raw);
+        w->cube_buf_raw = NULL;
+        w->cube_buf = NULL;
+    } else if (w->cube_buf) {
         w_heap_free(ctx, w->cube_buf);
         w->cube_buf = NULL;
     }
     w->cube_cap = 0u;
     w->cube_bytes = 0u;
+    w->cube_resume = 0u;
+    w->large_next_page = 0u;
+    w->large_crc = UINT32_MAX;
+    w->large_generation = 0u;
+    w->large_reload = 0u;
+    w->parse_pass = 1u;
+    w->gen_pass = 0u;
+    w->two_pass = 0u;
+    w->source_size = 0u;
+    w->source_crc = 0u;
 }
 
 static void deactivate_lut_core(PhotoMenuCtx *ctx) {
@@ -911,6 +1251,12 @@ static void fail_job(PhotoMenuCtx *ctx, FxResult rc) {
     uint32_t opened = w->ticket;
     (void)__atomic_compare_exchange_n(&v71r7_anchor()->output_permit, &opened,
                                       w->ticket & ~1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+    if (v71r7_lut_take_table_loss()) {
+        /* Playback took the table of a large LUT, loaded or halfway: once more when the pool is back. */
+        publish_status(ctx, PHOTO_QUEUED, FX_OK, 0u, 0u);
+        w->job = JOB_TABLE_WAIT;
+        return;
+    }
     w->save_result = rc;
     publish_status(ctx, rc == FX_EMPTY ? PHOTO_MISSING : PHOTO_LOAD_ERROR, rc, 0u, 0u);
     if (rc == FX_IO || rc == FX_CLOSE || rc == FX_STALE) w->media_fault = 1u;
@@ -946,6 +1292,640 @@ static void restore_from_journal(PhotoMenuCtx *ctx) {
     publish_status(ctx, PHOTO_QUEUED, FX_OK, 0u, 0u);
 }
 
+#if defined(__aarch64__) && defined(__ELF__) && !defined(V71R7_HOST_TEST)
+__attribute__((section(".face_ux.text.lut_warm"),noinline))
+#endif
+static void lut_warm_exact_step(PhotoMenuCtx *ctx) {
+    PhotoWorkerState *w = &ctx->worker;
+    if (!work_current(ctx)) {
+        deactivate_lut_core(ctx);
+        w->job = JOB_NONE;
+        return;
+    }
+    int ready = 0;
+    for (unsigned i = 0u; i < 4u; ++i) {
+        if (v71r7_lut_exact_step()) {
+            ready = 1;
+            break;
+        }
+    }
+    if (!ready && ++w->rear_wait < 1500u) {
+        return;
+    }
+    v71r7_layer0_notify_lut_changed(w->lut_generation, 1u);
+    (void)v71r7_layer0_rebuild_preview_cache(w->lut_generation);
+    uint32_t closed = w->ticket & ~1u;
+    if (work_current(ctx) &&
+        __atomic_compare_exchange_n(&v71r7_anchor()->output_permit, &closed, w->ticket, 0,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        publish_status(ctx, PHOTO_READY, FX_OK, 0u, 0u);
+        w->rear_presented = 0u;
+        w->save_result = FX_OK;
+        w->job = w->restore ? JOB_OUTPUT : JOB_SAVE;
+    }
+}
+
+static FxResult begin_cube_read_pass(PhotoMenuCtx *ctx, uint32_t pass)
+{
+    PhotoWorkerState *w = &ctx->worker;
+    char full_path[PHOTO_PATH_BYTES];
+    photo_card_path(w->drive, w->name, full_path);
+    int32_t fd = -1;
+    FxResult rc = file_open_cb(ctx, full_path, 0u, &fd);
+    if (rc != FX_OK) {
+        return rc;
+    }
+    w->cube_fd = fd;
+    w->cube_fd_open = 1u;
+    w->cube_bytes = 0u;
+    w->cube_resume = 0u;
+    w->parse_pass = pass;
+    w->gen_pass = 0u;
+    if (pass == 1u) {
+        w->two_pass = 0u;
+    }
+    if (!w->cube_buf) {
+        w->cube_buf_raw = NULL;
+        w->cube_buf = (uint8_t *)w_heap_alloc(ctx, PHOTO_CUBE_CHUNK_BYTES, 0u);
+        if (!w->cube_buf) {
+            return FX_BUDGET;
+        }
+        w->cube_cap = PHOTO_CUBE_CHUNK_BYTES;
+    }
+    V71r7DramAnchor *a = v71r7_anchor();
+    uint32_t next_gen = __atomic_load_n(&a->active_generation, __ATOMIC_ACQUIRE) + 1u;
+    if (!next_gen) next_gen = 1u;
+    FxZ8LutProgress prog;
+    memset(&prog, 0, sizeof(prog));
+    w->cube_stream = (pass == 2u)
+                         ? v71r7_lut_stream_begin_pass(next_gen, 2u, &prog)
+                         : v71r7_lut_stream_begin(next_gen, &prog);
+    if (!w->cube_stream) {
+        return FX_BUDGET;
+    }
+    w->job = JOB_READ_CUBE;
+    publish_status(ctx, PHOTO_READING, FX_OK, 0u, 0u);
+    return FX_OK;
+}
+
+static FxResult begin_cube_read(PhotoMenuCtx *ctx)
+{
+    return begin_cube_read_pass(ctx, 1u);
+}
+
+static LUT_LARGE_WORKER_TEXT int cache_reject_and_reparse(PhotoMenuCtx *ctx)
+{
+    PhotoWorkerState *w = &ctx->worker;
+    char cache_path[PHOTO_PATH_BYTES];
+    cache_card_path(w->drive, w->name, 0, cache_path);
+    if (w->cache_fd_open) {
+        (void)file_close_cb(ctx, w->cache_fd);
+        w->cache_fd = -1;
+        w->cache_fd_open = 0u;
+    }
+    if (w->pass1_fd_open) {
+        (void)file_close_cb(ctx, w->pass1_fd);
+        w->pass1_fd = -1;
+        w->pass1_fd_open = 0u;
+    }
+    if (w->cube_stream) {
+        v71r7_lut_stream_abort(w->cube_stream);
+        w->cube_stream = NULL;
+    }
+    w->cube_resume = 0u;
+    w->large_next_page = 0u;
+    w->large_crc = UINT32_MAX;
+    w->large_reload = 0u;
+    (void)file_remove_cb(ctx, cache_path);
+    char pass1_path[PHOTO_PATH_BYTES];
+    cache_card_path(w->drive, w->name, 2, pass1_path);
+    (void)file_remove_cb(ctx, pass1_path);
+    FxResult rc = begin_cube_read(ctx);
+    if (rc != FX_OK) {
+        fail_job(ctx, rc);
+        return 0;
+    }
+    return 1;
+}
+
+static LUT_LARGE_WORKER_TEXT int job_cache_check(PhotoMenuCtx *ctx)
+{
+    PhotoWorkerState *w = &ctx->worker;
+    FxResult rc;
+    char cache_path[PHOTO_PATH_BYTES];
+    cache_card_path(w->drive, w->name, 0, cache_path);
+    int32_t fd = -1;
+    rc = file_open_cb(ctx, cache_path, 0u, &fd);
+    if (rc != FX_OK) {
+        if (rc != FX_EMPTY) {
+            fail_job(ctx, rc);
+            return 0;
+        }
+        rc = begin_cube_read(ctx);
+        if (rc != FX_OK) {
+            fail_job(ctx, rc);
+            return 0;
+        }
+        return 1;
+    }
+    w->cache_fd = fd;
+    w->cache_fd_open = 1u;
+    rc = ensure_cache_buffer(ctx);
+    if (rc != FX_OK) {
+        (void)file_close_cb(ctx, w->cache_fd);
+        w->cache_fd = -1;
+        w->cache_fd_open = 0u;
+        fail_job(ctx, rc);
+        return 0;
+    }
+    _Alignas(64) uint8_t footer[PHOTO_LUT_CACHE_FOOTER];
+    uint32_t cache_grid = 0u, cached_payload_crc = 0u, cached_source_crc = 0u;
+    uint64_t cached_source_size = 0u;
+    rc = cache_read_footer_at(ctx, fd, footer);
+    if (rc == FX_OK &&
+        !cache_footer_parse(footer, w->name, &cache_grid, &cached_payload_crc,
+                            &cached_source_size, &cached_source_crc)) {
+        rc = FX_INTEGRITY;
+    }
+    if (rc != FX_OK) {
+        if (rc == FX_INTEGRITY) {
+            return cache_reject_and_reparse(ctx);
+        }
+        (void)file_close_cb(ctx, w->cache_fd);
+        w->cache_fd = -1;
+        w->cache_fd_open = 0u;
+        fail_job(ctx, rc);
+        return 0;
+    }
+    (void)cached_payload_crc;
+    uint64_t source_size = 0u;
+    uint32_t source_crc = 0u;
+    rc = source_fingerprint(ctx, &source_size, &source_crc);
+    if (rc != FX_OK) {
+        (void)file_close_cb(ctx, w->cache_fd);
+        w->cache_fd = -1;
+        w->cache_fd_open = 0u;
+        fail_job(ctx, rc);
+        return 0;
+    }
+    if (source_size != cached_source_size || source_crc != cached_source_crc) {
+        return cache_reject_and_reparse(ctx);
+    }
+    w->source_size = source_size;
+    w->source_crc = source_crc;
+    V71r7DramAnchor *a = v71r7_anchor();
+    uint32_t next_gen = __atomic_load_n(&a->active_generation, __ATOMIC_ACQUIRE) + 1u;
+    if (!next_gen) next_gen = 1u;
+    FxZ8LutProgress prog;
+    memset(&prog, 0, sizeof(prog));
+    w->cube_stream = v71r7_lut_cache_begin(cache_grid, next_gen, &prog);
+    if (!w->cube_stream) {
+        (void)file_close_cb(ctx, w->cache_fd);
+        w->cache_fd = -1;
+        w->cache_fd_open = 0u;
+        rc = begin_cube_read(ctx);
+        if (rc != FX_OK) {
+            fail_job(ctx, rc);
+            return 0;
+        }
+        return 1;
+    }
+    w->large_generation = next_gen;
+    w->large_next_page = 0u;
+    w->large_crc = UINT32_MAX;
+    w->large_reload = 0u;
+    w->job = JOB_CACHE_LOAD;
+    publish_status(ctx, PHOTO_PREPARING, FX_OK, 0u, CUBE_EXACT_BYTES);
+    return 1;
+}
+
+static LUT_LARGE_WORKER_TEXT FxResult open_cache_new(PhotoMenuCtx *ctx, int kind,
+                                                     int32_t *fd_out)
+{
+    PhotoWorkerState *w = &ctx->worker;
+    char path[PHOTO_PATH_BYTES];
+    cache_card_path(w->drive, w->name, kind, path);
+    int32_t probe = -1;
+    FxResult rc = file_open_cb(ctx, path, 0u, &probe);
+    if (rc == FX_OK) {
+        (void)file_close_cb(ctx, probe);
+        rc = file_remove_cb(ctx, path);
+        if (rc != FX_OK) {
+            return rc;
+        }
+    } else if (rc != FX_EMPTY) {
+        return rc;
+    }
+    int32_t fd = -1;
+    rc = file_open_cb(ctx, path, 0x101u, &fd);
+    if (rc == FX_OK) {
+        *fd_out = fd;
+    }
+    return rc;
+}
+
+static LUT_LARGE_WORKER_TEXT FxResult open_cache_existing(PhotoMenuCtx *ctx, int kind,
+                                                          int32_t *fd_out)
+{
+    PhotoWorkerState *w = &ctx->worker;
+    char path[PHOTO_PATH_BYTES];
+    cache_card_path(w->drive, w->name, kind, path);
+    int32_t fd = -1;
+    FxResult rc = file_open_cb(ctx, path, 0u, &fd);
+    if (rc == FX_OK) {
+        *fd_out = fd;
+    }
+    return rc;
+}
+
+static LUT_LARGE_WORKER_TEXT void remove_cache_if_present(PhotoMenuCtx *ctx, int kind)
+{
+    PhotoWorkerState *w = &ctx->worker;
+    char path[PHOTO_PATH_BYTES];
+    cache_card_path(w->drive, w->name, kind, path);
+    int32_t fd = -1;
+    if (file_open_cb(ctx, path, 0u, &fd) == FX_OK) {
+        (void)file_close_cb(ctx, fd);
+        (void)file_remove_cb(ctx, path);
+    }
+}
+
+static LUT_LARGE_WORKER_TEXT int job_large_prepare(PhotoMenuCtx *ctx, uint32_t next_gen)
+{
+    PhotoWorkerState *w = &ctx->worker;
+    FxResult rc;
+    FxZ8LutProgress prog;
+    memset(&prog, 0, sizeof(prog));
+    int fin = v71r7_lut_stream_finish_large(w->cube_stream, &prog);
+    if (fin == 2) {
+        return 0;
+    }
+    if (fin <= 0) {
+        FxResult err = (prog.result == 2u || prog.result == 3u) ? FX_BUDGET : FX_INTEGRITY;
+        fail_job(ctx, err);
+        return 0;
+    }
+    rc = ensure_cache_buffer(ctx);
+    if (rc != FX_OK) {
+        fail_job(ctx, rc);
+        return 0;
+    }
+    if (w->parse_pass == 1u) {
+        uint64_t source_size = 0u;
+        uint32_t source_crc = 0u;
+        rc = source_fingerprint(ctx, &source_size, &source_crc);
+        if (rc != FX_OK) {
+            fail_job(ctx, rc);
+            return 0;
+        }
+        w->source_size = source_size;
+        w->source_crc = source_crc;
+        w->large_generation = next_gen;
+    } else if (!w->large_generation) {
+        fail_job(ctx, FX_STATE);
+        return 0;
+    }
+    w->large_next_page = 0u;
+    w->large_crc = UINT32_MAX;
+    w->large_reload = 0u;
+    int second = (w->parse_pass == 1u) &&
+                 v71r7_lut_stream_needs_second_pass(w->cube_stream);
+    w->two_pass = second ? 1u : (w->parse_pass == 2u ? 1u : 0u);
+    int32_t fd = -1;
+    if (second) {
+        w->gen_pass = 1u;
+        rc = open_cache_new(ctx, 2, &fd);
+        if (rc != FX_OK) {
+            fail_job(ctx, rc);
+            return 0;
+        }
+        w->cache_fd = fd;
+        w->cache_fd_open = 1u;
+    } else {
+        w->gen_pass = (w->parse_pass == 2u) ? 2u : 1u;
+        if (w->gen_pass == 2u) {
+            if (!w->two_pass) {
+                fail_job(ctx, FX_STATE);
+                return 0;
+            }
+            rc = open_cache_existing(ctx, 2, &fd);
+            if (rc != FX_OK) {
+                fail_job(ctx, rc);
+                return 0;
+            }
+            w->pass1_fd = fd;
+            w->pass1_fd_open = 1u;
+        }
+        fd = -1;
+        rc = open_cache_new(ctx, 1, &fd);
+        if (rc != FX_OK) {
+            if (w->pass1_fd_open) {
+                (void)file_close_cb(ctx, w->pass1_fd);
+                w->pass1_fd = -1;
+                w->pass1_fd_open = 0u;
+            }
+            fail_job(ctx, rc);
+            return 0;
+        }
+        w->cache_fd = fd;
+        w->cache_fd_open = 1u;
+    }
+    w->job = JOB_GEN_EXACT;
+    publish_status(ctx, PHOTO_PREPARING, FX_OK, 0u, CUBE_EXACT_BYTES);
+    return 1;
+}
+
+static LUT_LARGE_WORKER_TEXT int job_gen_exact(PhotoMenuCtx *ctx)
+{
+    PhotoWorkerState *w = &ctx->worker;
+    if (!w->cube_stream || !w->cache_fd_open || !w->cube_buf ||
+        w->cube_cap < 1024u) {
+        fail_job(ctx, FX_STATE);
+        return 0;
+    }
+    uint32_t pages_per = w->cube_cap / 1024u;
+    uint32_t remaining = PHOTO_LUT_CACHE_PAGES - w->large_next_page;
+    uint32_t count = remaining < pages_per ? remaining : pages_per;
+    if (w->two_pass && w->gen_pass == 1u) {
+        uint32_t made = v71r7_lut_stream_large_generate(
+            w->cube_stream, w->large_next_page, count,
+            (uint32_t *)(void *)w->cube_buf);
+        if (made != count) {
+            fail_job(ctx, FX_INTEGRITY);
+            return 0;
+        }
+        uint32_t bytes = count * 1024u;
+        uint32_t done = 0u;
+        FxResult rc = card_write_raw(ctx, w->cache_fd, w->cube_buf, bytes, &done);
+        if (rc != FX_OK || done != bytes) {
+            fail_job(ctx, rc != FX_OK ? rc : FX_IO);
+            return 0;
+        }
+        w->large_next_page += count;
+        publish_status(ctx, PHOTO_PREPARING, FX_OK,
+                       w->large_next_page * 1024u, CUBE_EXACT_BYTES);
+        if (w->large_next_page == PHOTO_LUT_CACHE_PAGES) {
+            rc = file_close_cb(ctx, w->cache_fd);
+            w->cache_fd = -1;
+            w->cache_fd_open = 0u;
+            if (rc != FX_OK) {
+                fail_job(ctx, rc);
+                return 0;
+            }
+            if (w->cube_stream) {
+                v71r7_lut_stream_abort(w->cube_stream);
+                w->cube_stream = NULL;
+            }
+            w->parse_pass = 2u;
+            w->large_next_page = 0u;
+            w->large_crc = UINT32_MAX;
+            rc = begin_cube_read_pass(ctx, 2u);
+            if (rc != FX_OK) {
+                fail_job(ctx, rc);
+                return 0;
+            }
+        }
+        return 1;
+    }
+    if (w->gen_pass == 2u) {
+        if (!w->pass1_fd_open) {
+            fail_job(ctx, FX_STATE);
+            return 0;
+        }
+        uint32_t want = count * 1024u;
+        uint32_t got = 0u;
+        FxResult rc = read_exact_stage(ctx, w->pass1_fd, w->cube_buf, want, &got);
+        if (rc != FX_OK) {
+            fail_job(ctx, rc);
+            return 0;
+        }
+        if (got != want) {
+            fail_job(ctx, FX_INTEGRITY);
+            return 0;
+        }
+        if (v71r7_lut_stream_large_merge(
+                w->cube_stream, w->large_next_page, count,
+                (uint32_t *)(void *)w->cube_buf) != count) {
+            fail_job(ctx, FX_INTEGRITY);
+            return 0;
+        }
+    } else {
+    uint32_t made = v71r7_lut_stream_large_generate(
+        w->cube_stream, w->large_next_page, count,
+        (uint32_t *)(void *)w->cube_buf);
+    if (made != count) {
+        fail_job(ctx, FX_INTEGRITY);
+        return 0;
+    }
+    }
+    uint32_t bytes = count * 1024u;
+    w->large_crc = photo_crc32_update(w->large_crc, w->cube_buf, bytes);
+    uint32_t done = 0u;
+    FxResult rc = card_write_raw(ctx, w->cache_fd, w->cube_buf, bytes, &done);
+    if (rc != FX_OK || done != bytes) {
+        fail_job(ctx, rc != FX_OK ? rc : FX_IO);
+        return 0;
+    }
+    w->large_next_page += count;
+    publish_status(ctx, PHOTO_PREPARING, FX_OK,
+                   w->large_next_page * 1024u, CUBE_EXACT_BYTES);
+    if (w->large_next_page == PHOTO_LUT_CACHE_PAGES) {
+        w->job = JOB_GEN_FINISH;
+    }
+    return 1;
+}
+
+static LUT_LARGE_WORKER_TEXT int job_gen_finish(PhotoMenuCtx *ctx)
+{
+    PhotoWorkerState *w = &ctx->worker;
+    if (!w->cube_stream || !w->cache_fd_open) {
+        fail_job(ctx, FX_STATE);
+        return 0;
+    }
+    FxResult rc = FX_OK;
+    if (w->pass1_fd_open) {
+        rc = file_close_cb(ctx, w->pass1_fd);
+        w->pass1_fd = -1;
+        w->pass1_fd_open = 0u;
+        if (rc != FX_OK) {
+            fail_job(ctx, rc);
+            return 0;
+        }
+    }
+    _Alignas(64) uint8_t footer[PHOTO_LUT_CACHE_FOOTER];
+    cache_footer_build(footer, v71r7_lut_stream_grid(w->cube_stream),
+                       ~w->large_crc, w->source_size, w->source_crc, w->name);
+    uint32_t done = 0u;
+    rc = card_write_raw(ctx, w->cache_fd, footer, PHOTO_LUT_CACHE_FOOTER, &done);
+    if (rc != FX_OK || done != PHOTO_LUT_CACHE_FOOTER) {
+        fail_job(ctx, rc != FX_OK ? rc : FX_IO);
+        return 0;
+    }
+    rc = file_close_cb(ctx, w->cache_fd);
+    w->cache_fd = -1;
+    w->cache_fd_open = 0u;
+    if (rc != FX_OK) {
+        fail_job(ctx, rc);
+        return 0;
+    }
+    char temp_path[PHOTO_PATH_BYTES], final_path[PHOTO_PATH_BYTES];
+    cache_card_path(w->drive, w->name, 1, temp_path);
+    cache_card_path(w->drive, w->name, 0, final_path);
+    int32_t probe = -1;
+    rc = file_open_cb(ctx, final_path, 0u, &probe);
+    if (rc == FX_OK) {
+        (void)file_close_cb(ctx, probe);
+        rc = file_remove_cb(ctx, final_path);
+        if (rc != FX_OK) {
+            fail_job(ctx, rc);
+            return 0;
+        }
+    } else if (rc != FX_EMPTY) {
+        fail_job(ctx, rc);
+        return 0;
+    }
+    rc = file_rename_cb(ctx, temp_path, final_path);
+    if (rc != FX_OK) {
+        fail_job(ctx, rc);
+        return 0;
+    }
+    remove_cache_if_present(ctx, 2);
+    int32_t fd = -1;
+    rc = file_open_cb(ctx, final_path, 0u, &fd);
+    if (rc != FX_OK) {
+        fail_job(ctx, rc);
+        return 0;
+    }
+    w->cache_fd = fd;
+    w->cache_fd_open = 1u;
+    w->large_next_page = 0u;
+    w->large_crc = UINT32_MAX;
+    w->large_reload = 1u;
+    w->job = JOB_CACHE_LOAD;
+    publish_status(ctx, PHOTO_PREPARING, FX_OK, 0u, CUBE_EXACT_BYTES);
+    return 1;
+}
+
+static LUT_LARGE_WORKER_TEXT_A int job_cache_load(PhotoMenuCtx *ctx)
+{
+    PhotoWorkerState *w = &ctx->worker;
+    if (!w->cache_fd_open || !w->cube_stream || !w->cube_buf ||
+        w->cube_cap < PHOTO_CACHE_CHUNK_BYTES) {
+        fail_job(ctx, FX_STATE);
+        return 0;
+    }
+    if (w->large_next_page < CUBE_EXACT_BYTES) {
+        uint32_t want = CUBE_EXACT_BYTES - w->large_next_page;
+        if (want > PHOTO_CACHE_CHUNK_BYTES) want = PHOTO_CACHE_CHUNK_BYTES;
+        uint32_t got = 0u;
+        FxResult rc = file_read_cb(ctx, w->cache_fd, w->cube_buf, want, &got);
+        if (rc != FX_OK) {
+            fail_job(ctx, rc);
+            return 0;
+        }
+        if (got == 0u || got > want) {
+            if (w->large_reload) {
+                fail_job(ctx, FX_INTEGRITY);
+                return 0;
+            }
+            return cache_reject_and_reparse(ctx);
+        }
+        w->large_crc = photo_crc32_update(w->large_crc, w->cube_buf, got);
+        uint8_t *slab = v71r7_lut_stream_slab_hold(w->cube_stream);
+        if (!slab) {
+            fail_job(ctx, FX_STATE);
+            return 0;
+        }
+        memcpy(slab + w->large_next_page, w->cube_buf, got);
+        v71r7_lut_stream_slab_drop(w->cube_stream);
+        w->large_next_page += got;
+        if (w->large_next_page == CUBE_EXACT_BYTES) {
+            rc = clean_exact_slab(ctx);
+            if (rc != FX_OK) {
+                fail_job(ctx, rc);
+                return 0;
+            }
+        }
+        publish_status(ctx, PHOTO_PREPARING, FX_OK,
+                       w->large_next_page, CUBE_EXACT_BYTES);
+        return 1;
+    }
+
+    _Alignas(64) uint8_t footer[PHOTO_LUT_CACHE_FOOTER];
+    _Alignas(64) uint8_t eof_probe[64];
+    uint32_t got = 0u;
+    FxResult rc = read_exact_stage(ctx, w->cache_fd, footer,
+                                   PHOTO_LUT_CACHE_FOOTER, &got);
+    if (rc != FX_OK) {
+        fail_job(ctx, rc);
+        return 0;
+    }
+    if (got != PHOTO_LUT_CACHE_FOOTER) {
+        if (w->large_reload) {
+            fail_job(ctx, FX_INTEGRITY);
+            return 0;
+        }
+        return cache_reject_and_reparse(ctx);
+    }
+    rc = read_exact_stage(ctx, w->cache_fd, eof_probe, 1u, &got);
+    if (rc != FX_OK) {
+        fail_job(ctx, rc);
+        return 0;
+    }
+    if (got != 0u) {
+        if (w->large_reload) {
+            fail_job(ctx, FX_INTEGRITY);
+            return 0;
+        }
+        return cache_reject_and_reparse(ctx);
+    }
+    rc = file_close_cb(ctx, w->cache_fd);
+    w->cache_fd = -1;
+    w->cache_fd_open = 0u;
+    if (rc != FX_OK) {
+        fail_job(ctx, rc);
+        return 0;
+    }
+    uint32_t grid = 0u;
+    uint32_t payload_crc = 0u, source_crc = 0u;
+    uint64_t source_size = 0u;
+    if (!cache_footer_parse(footer, w->name, &grid, &payload_crc,
+                            &source_size, &source_crc) ||
+        payload_crc != ~w->large_crc ||
+        source_size != w->source_size ||
+        source_crc != w->source_crc) {
+        if (w->large_reload) {
+            fail_job(ctx, FX_INTEGRITY);
+            return 0;
+        }
+        return cache_reject_and_reparse(ctx);
+    }
+    (void)grid;
+    uint32_t gen = w->large_generation;
+    void *stream = w->cube_stream;
+    w->cube_stream = NULL;
+    FxZ8LutProgress prog;
+    memset(&prog, 0, sizeof(prog));
+    int commit_rc = v71r7_lut_stream_commit_large(stream, w->name, gen, &prog);
+    release_cube_stream(ctx);
+    if (!work_current(ctx)) {
+        if (commit_rc > 0) deactivate_lut_core(ctx);
+        return 0;
+    }
+    if (commit_rc <= 0) {
+        fail_job(ctx, (prog.result == 2u || prog.result == 3u) ? FX_BUDGET : FX_INTEGRITY);
+        return 0;
+    }
+    V71r7DramAnchor *a = v71r7_anchor();
+    __atomic_store_n(&a->active_generation, gen, __ATOMIC_RELEASE);
+    __atomic_fetch_or(&a->flags, V71R7_ANCHOR_FLAG_LUT_ACTIVE, __ATOMIC_ACQ_REL);
+    w->lut_generation = gen;
+    w->rear_wait = 0u;
+    w->job = JOB_WARM_EXACT;
+    publish_status(ctx, PHOTO_PREPARING, FX_OK, 0u, 0u);
+    return 1;
+}
+
 static int step_job(PhotoMenuCtx *ctx) {
     PhotoWorkerState *w = &ctx->worker;
     PhotoFileIO io = make_file_io(ctx);
@@ -957,8 +1937,8 @@ static int step_job(PhotoMenuCtx *ctx) {
         if (w->name[0]) {
             /* Keep the previous LUT live while streaming the next .cube; JOB_PREPARE
              * swaps atomically and fail_job/JOB_CLEAN_ERROR deactivates on any error. */
-            w->job = JOB_OPEN_CUBE;
-            publish_status(ctx, PHOTO_READING, FX_OK, 0u, 0u);
+            w->job = JOB_CACHE_CHECK;
+            publish_status(ctx, PHOTO_QUEUED, FX_OK, 0u, 0u);
             return 1;
         }
         deactivate_lut_core(ctx);
@@ -966,37 +1946,22 @@ static int step_job(PhotoMenuCtx *ctx) {
         if (w->restore) publish_status(ctx, PHOTO_NO_LUT, FX_OK, 0u, 0u);
         return w->job != JOB_NONE ? 1 : 0;
 
+    case JOB_TABLE_WAIT:
+        if (__atomic_load_n(&v71r7_anchor()->flags, __ATOMIC_ACQUIRE) & V71R7_ANCHOR_FLAG_POOL_SUSPENDED) {
+            return 0;
+        }
+        w->job = JOB_DRAIN;
+        return 1;
+
+    case JOB_CACHE_CHECK:
+        return job_cache_check(ctx);
+
     case JOB_OPEN_CUBE: {
-        char full_path[PHOTO_PATH_BYTES];
-        photo_card_path(w->drive, w->name, full_path);
-        int32_t fd = -1;
-        rc = file_open_cb(ctx, full_path, 0u, &fd);
+        rc = begin_cube_read(ctx);
         if (rc != FX_OK) {
             fail_job(ctx, rc);
             break;
         }
-        w->cube_fd = fd;
-        w->cube_fd_open = 1u;
-        w->cube_bytes = 0u;
-        /* Fixed 16 KiB chunk buffer + streaming parser (~229 KiB total peak heap vs 3 MiB doubling). */
-        w->cube_buf = (uint8_t *)w_heap_alloc(ctx, PHOTO_CUBE_CHUNK_BYTES, 0u);
-        if (!w->cube_buf) {
-            fail_job(ctx, FX_BUDGET);
-            break;
-        }
-        w->cube_cap = PHOTO_CUBE_CHUNK_BYTES;
-        V71r7DramAnchor *a = v71r7_anchor();
-        uint32_t next_gen = __atomic_load_n(&a->active_generation, __ATOMIC_ACQUIRE) + 1u;
-        if (!next_gen) next_gen = 1u;
-        FxZ8LutProgress prog;
-        memset(&prog, 0, sizeof(prog));
-        w->cube_stream = v71r7_lut_stream_begin(next_gen, &prog);
-        if (!w->cube_stream) {
-            fail_job(ctx, FX_BUDGET);
-            break;
-        }
-        w->job = JOB_READ_CUBE;
-        publish_status(ctx, PHOTO_READING, FX_OK, 0u, 0u);
         return 1;
     }
 
@@ -1004,6 +1969,22 @@ static int step_job(PhotoMenuCtx *ctx) {
         if (!w->cube_fd_open || !w->cube_buf || !w->cube_stream) {
             fail_job(ctx, FX_STATE);
             break;
+        }
+        if (w->cube_resume) {
+            FxZ8LutProgress prog;
+            memset(&prog, 0, sizeof(prog));
+            int feed_rc = v71r7_lut_stream_feed(w->cube_stream, NULL, 0u, &prog);
+            if (feed_rc == 2) {
+                return 0;
+            }
+            if (feed_rc == 0) {
+                FxResult err = (prog.result == 1u) ? FX_BOUNDS :
+                               (prog.result == 2u || prog.result == 3u) ? FX_BUDGET : FX_INTEGRITY;
+                fail_job(ctx, err);
+                break;
+            }
+            w->cube_resume = 0u;
+            return 1;
         }
         _Alignas(64) uint8_t eof_probe[64];
         void *dst;
@@ -1038,11 +2019,6 @@ static int step_job(PhotoMenuCtx *ctx) {
             rc = file_close_cb(ctx, w->cube_fd);
             w->cube_fd = -1;
             w->cube_fd_open = 0u;
-            if (w->cube_buf) {
-                w_heap_free(ctx, w->cube_buf);
-                w->cube_buf = NULL;
-                w->cube_cap = 0u;
-            }
             if (rc != FX_OK) {
                 fail_job(ctx, rc);
                 break;
@@ -1061,15 +2037,17 @@ static int step_job(PhotoMenuCtx *ctx) {
         }
         FxZ8LutProgress prog;
         memset(&prog, 0, sizeof(prog));
-        if (!v71r7_lut_stream_feed(w->cube_stream, w->cube_buf, got, &prog)) {
+        int feed_rc = v71r7_lut_stream_feed(w->cube_stream, w->cube_buf, got, &prog);
+        if (feed_rc == 0) {
             FxResult err = (prog.result == 1u) ? FX_BOUNDS :
                            (prog.result == 2u || prog.result == 3u) ? FX_BUDGET : FX_INTEGRITY;
             fail_job(ctx, err);
             break;
         }
         w->cube_bytes += got;
+        w->cube_resume = (feed_rc == 2) ? 1u : 0u;
         publish_status(ctx, PHOTO_READING, FX_OK, w->cube_bytes, 0u);
-        return 1;
+        return feed_rc == 2 ? 0 : 1;
     }
 
     case JOB_PREPARE: {
@@ -1080,6 +2058,9 @@ static int step_job(PhotoMenuCtx *ctx) {
         V71r7DramAnchor *a = v71r7_anchor();
         uint32_t next_gen = __atomic_load_n(&a->active_generation, __ATOMIC_ACQUIRE) + 1u;
         if (!next_gen) next_gen = 1u;
+        if (v71r7_lut_stream_is_large(w->cube_stream)) {
+            return job_large_prepare(ctx, next_gen);
+        }
         /* P1 Cache Race Fix: invalidate Layer 0's 4 MiB cache & drain readers BEFORE
          * v71r7_lut_stream_commit() advances LutCoreCtx->generation! */
         v71r7_layer0_cache_invalidate_before_swap();
@@ -1101,20 +2082,24 @@ static int step_job(PhotoMenuCtx *ctx) {
         __atomic_store_n(&a->active_generation, next_gen, __ATOMIC_RELEASE);
         __atomic_fetch_or(&a->flags, V71R7_ANCHOR_FLAG_LUT_ACTIVE, __ATOMIC_ACQ_REL);
         w->lut_generation = next_gen;
-        v71r7_layer0_notify_lut_changed(next_gen, 1);
-
-        uint32_t closed = w->ticket & ~1u;
-        if (work_current(ctx) &&
-            __atomic_compare_exchange_n(&a->output_permit, &closed, w->ticket, 0,
-                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-            publish_status(ctx, PHOTO_READY, FX_OK, 0u, 0u);
-            w->rear_presented = 0u;
-            w->save_result = FX_OK;
-            w->job = w->restore ? JOB_OUTPUT : JOB_SAVE;
-            return 1;
-        }
+        w->rear_wait = 0u;
+        w->job = JOB_WARM_EXACT;
+        publish_status(ctx, PHOTO_PREPARING, FX_OK, 0u, 0u);
         break;
     }
+
+    case JOB_GEN_EXACT:
+        return job_gen_exact(ctx);
+
+    case JOB_GEN_FINISH:
+        return job_gen_finish(ctx);
+
+    case JOB_CACHE_LOAD:
+        return job_cache_load(ctx);
+
+    case JOB_WARM_EXACT:
+        lut_warm_exact_step(ctx);
+        break;
 
     case JOB_SAVE:
         rc = photo_journal_save(&io, w->drive, w->name);
@@ -1132,7 +2117,7 @@ static int step_job(PhotoMenuCtx *ctx) {
 
     case JOB_OUTPUT: {
         uint32_t active_gen = 0u;
-        if (!v71r7_lut_is_active(&active_gen, NULL)) {
+        if (!v71r7_lut_is_active(&active_gen)) {
             fail_job(ctx, FX_STATE);
             break;
         }
@@ -1216,6 +2201,16 @@ uint32_t photo_service_state(void) {
     if (phase == PHOTO_READY) return PHOTO_SERVICE_ACTIVE;
     return phase == PHOTO_QUEUED || phase == PHOTO_READING || phase == PHOTO_PREPARING || phase == PHOTO_CLEAR_RETIRING
                ? PHOTO_SERVICE_BUSY : PHOTO_SERVICE_ERROR;
+}
+
+int photo_service_np3_disabled(void) {
+    const V71r7DramAnchor *a = v71r7_anchor();
+    if (!a ||
+        (__atomic_load_n(&a->flags, __ATOMIC_ACQUIRE) & V71R7_ANCHOR_FLAG_NP3_OFF) == 0u) {
+        return 0;
+    }
+    return v71r7_lut_is_active_for(V71R7_LUT_STAGE_STILL, 0) != 0 ||
+           v71r7_lut_is_active_for(V71R7_LUT_STAGE_PREVIEW, 0) != 0;
 }
 
 int photo_service_scan(const char *folder, const char *after,
@@ -1618,10 +2613,8 @@ int v71r7_lut_ipc_service_call(uint32_t op, const void *req, uint32_t req_bytes,
         st.active_drive = (uint8_t)((drv == 'B') ? 'B' : 'A');
 
         uint32_t gen = 0u;
-        int is_1d = 0;
-        int active = v71r7_lut_is_active(&gen, &is_1d);
+        int active = v71r7_lut_is_active(&gen);
         st.lut_active         = active ? 1u : 0u;
-        st.is_1d_separable    = is_1d ? 1u : 0u;
         st.generation         = gen;
         st.neon_allowed       = v71r7_neon_sentinel_is_allowed() ? 1u : 0u;
         st.smp_helpers_online = (uint8_t)v71r7_smp_online_helpers();
@@ -1676,6 +2669,7 @@ int v71r7_lut_ipc_service_call(uint32_t op, const void *req, uint32_t req_bytes,
             cfg.version != V71R7_LUT_IPC_VERSION ||
             cfg.bytes != sizeof(V71r7LutIpcSetCfg) ||
             cfg.master_on > 1u ||
+            cfg.np3_off > 1u ||
             (cfg.stage_mask & ~V71R7_LUT_STAGE_ALL) != 0u) {
             return -2;
         }
@@ -1686,6 +2680,11 @@ int v71r7_lut_ipc_service_call(uint32_t op, const void *req, uint32_t req_bytes,
         uint8_t prev_master = v71r7_lut_effective_master_on();
         __atomic_store_n(&a->lut_master_on, cfg.master_on, __ATOMIC_RELEASE);
         __atomic_store_n(&a->lut_stage_mask, cfg.stage_mask, __ATOMIC_RELEASE);
+        if (cfg.np3_off) {
+            __atomic_fetch_or(&a->flags, V71R7_ANCHOR_FLAG_NP3_OFF, __ATOMIC_ACQ_REL);
+        } else {
+            __atomic_fetch_and(&a->flags, ~V71R7_ANCHOR_FLAG_NP3_OFF, __ATOMIC_ACQ_REL);
+        }
         __atomic_store_n(&a->lut_cfg_set, 1u, __ATOMIC_RELEASE);
 
         if (prev_master && !cfg.master_on) {
@@ -1702,7 +2701,7 @@ int v71r7_lut_ipc_service_call(uint32_t op, const void *req, uint32_t req_bytes,
                 v71r7_layer0_notify_lut_changed(gen, 0);
             } else {
                 uint32_t cur_gen = 0u;
-                if (v71r7_lut_is_active(&cur_gen, NULL)) {
+                if (v71r7_lut_is_active(&cur_gen)) {
                     v71r7_layer0_notify_lut_changed(cur_gen, 1);
                 }
             }

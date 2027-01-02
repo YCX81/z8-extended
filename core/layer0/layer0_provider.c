@@ -69,6 +69,18 @@ typedef struct {
     uint32_t active;
 } FsLayer0LivePush;
 
+/* Optional Stage 0 LUT + Stage 2 live grain fusion (strong override in filmsim_runtime.c). */
+__attribute__((weak, section(".filmsim.lut_grain_l0")))
+const int8_t *filmsim_runtime_wysiwyg_lut_grain_acquire(void)
+{
+    return 0;
+}
+
+__attribute__((weak, section(".filmsim.lut_grain_l0")))
+void filmsim_runtime_wysiwyg_lut_grain_release(void)
+{
+}
+
 __attribute__((weak))
 int filmsim_runtime_live_push_layer0_nv12(const uint8_t *y, const uint8_t *uv,
                                           uint32_t w, uint32_t h,
@@ -1102,7 +1114,7 @@ static int query_lut_active(const Layer0Ctx *s, uint32_t *gen_out)
         return 0;
     }
     uint32_t core_gen = 0U;
-    if (v71r7_lut_is_active(&core_gen, NULL)) {
+    if (v71r7_lut_is_active(&core_gen)) {
         if (gen_out) {
             *gen_out = core_gen ? core_gen : atomic_load_explicit(&s->lut_generation, memory_order_acquire);
         }
@@ -3501,6 +3513,7 @@ uint32_t layer0_run_lut_rows(Layer0Ctx *s, RenderCancelCtx *cancel,
                              const Geometry *g, uint32_t ticket,
                              const V71r7WysiwygState *wstate,
                              uint32_t first_row, uint32_t end_row,
+                             const int8_t *grain_tile512x256,
                              uint32_t *lut_gen_io, uint32_t *stages_applied_io,
                              uint32_t *lut_us_accum)
 {
@@ -3576,10 +3589,15 @@ uint32_t layer0_run_lut_rows(Layer0Ctx *s, RenderCancelCtx *cancel,
 
     uint64_t lut_start = l0_ticks();
     v71r7_heartbeat_enter(FX_Z8_HB_REAR_STEP, FX_Z8_STAGE_REAR_GRADE, 0U, ticket);
-    int lrc = v71r7_lut_apply_nv12_rows(bank_y, bank_uv, g->width, g->height,
-                                        g->width, g->width,
-                                        cache_4mib, &s->cache_lut_gen,
-                                        first_row, end_row, use_smp);
+    int lrc = grain_tile512x256
+                  ? v71r7_lut_apply_nv12_rows_grain(
+                        bank_y, bank_uv, g->width, g->height,
+                        g->width, g->width, cache_4mib, &s->cache_lut_gen,
+                        first_row, end_row, use_smp, grain_tile512x256)
+                  : v71r7_lut_apply_nv12_rows(
+                        bank_y, bank_uv, g->width, g->height,
+                        g->width, g->width, cache_4mib, &s->cache_lut_gen,
+                        first_row, end_row, use_smp);
     l0_atomic_dec_u32(&s->cache_readers);
     v71r7_heartbeat_progress(FX_Z8_HB_REAR_STEP);
     *lut_us_accum += duration_us(lut_start);
@@ -3596,6 +3614,9 @@ uint32_t layer0_run_lut_rows(Layer0Ctx *s, RenderCancelCtx *cancel,
         }
         if (end_row >= g->height) {
             *stages_applied_io |= V71R7_L0_STAGE_LUT;
+            if (grain_tile512x256) {
+                *stages_applied_io |= V71R7_L0_STAGE_GRAIN;
+            }
         }
         return V71R7_L0_OK;
     }
@@ -4224,9 +4245,17 @@ uint32_t layer0_render_bank(Layer0Ctx *s, const Stage *stage, const SourcePlanes
 
     /* Stage 0: .cube 3D LUT via fast 4 MiB tagged cache (full frame 0..height). */
     if (lut_active && !(stages_applied & V71R7_L0_STAGE_LUT)) {
+        const int8_t *lut_grain_tile = 0;
+        if (!live_reused && neon_allowed && has_wops && wops->apply_grain_nv12 &&
+            wstate->active && wstate->zf_intensity > 0u && wstate->hdf_level == 0u) {
+            lut_grain_tile = filmsim_runtime_wysiwyg_lut_grain_acquire();
+        }
         uint32_t lrc = layer0_run_lut_rows(s, &cancel, bank_y, bank_uv, g, stage->ticket,
-                                           wstate, 0U, g->height, &want_lut_gen,
-                                           &stages_applied, &lut_us);
+                                           wstate, 0U, g->height, lut_grain_tile,
+                                           &want_lut_gen, &stages_applied, &lut_us);
+        if (lut_grain_tile) {
+            filmsim_runtime_wysiwyg_lut_grain_release();
+        }
         if (lrc != V71R7_L0_OK) {
             return lrc;
         }
@@ -5045,7 +5074,7 @@ static __attribute__((noinline)) uint32_t make_frame(Layer0Ctx *s, int lut_activ
                  * continuously across all 638 rows without stalling at 212-row quarter barriers! */
                 uint32_t target_row = ((g->height * 3U) >> 2) & ~1U;
                 rc = layer0_run_lut_rows(s, &cancel, bank_y, bank_uv, g, ticket, wstate,
-                                         0U, target_row, &want_lut_gen,
+                                         0U, target_row, 0, &want_lut_gen,
                                          &stages_applied, &lut_us);
                 if (rc == V71R7_L0_OK) {
                     if (want_lut_gen == 0U) {
@@ -5075,7 +5104,7 @@ static __attribute__((noinline)) uint32_t make_frame(Layer0Ctx *s, int lut_activ
         if (rc == V71R7_L0_OK) {
             if (eff_lut_active && !(stages_applied & V71R7_L0_STAGE_LUT)) {
                 rc = layer0_run_lut_rows(s, &cancel, bank_y, bank_uv, g, ticket, wstate,
-                                         lut_done_row, g->height, &want_lut_gen,
+                                         lut_done_row, g->height, 0, &want_lut_gen,
                                          &stages_applied, &lut_us);
             } else if (!eff_lut_active) {
                 int copy_smp = (v71r7_neon_sentinel_is_allowed() && direct_stage.copy_mode != 1U &&
@@ -5446,6 +5475,101 @@ V71R7_BANK2_COLD void v71r7_layer0_notify_lut_changed(uint32_t generation, int a
     }
 }
 
+/* Rebuild the 4 MiB Layer 0 direct preview table immediately after the menu
+ * worker finishes loading a selected LUT.  This is deliberately called after
+ * the 64 MiB still table is ready, so the next live-view frame already has
+ * the matching preview table without a first-frame build stall. */
+int v71r7_layer0_rebuild_preview_cache(uint32_t generation)
+{
+    Layer0Ctx *s = layer0_ctx_get();
+    if (!s || !generation || !v71r7_lut_is_enabled_for(V71R7_LUT_STAGE_PREVIEW)) {
+        return 0;
+    }
+    int have_busy = 0;
+    for (unsigned i = 0U; i < 3U && !have_busy; ++i) {
+        have_busy = claim(&s->busy, 0U, 1U);
+        if (!have_busy && SLEEP_MS(1U) != 0) {
+            break;
+        }
+    }
+    if (!have_busy) {
+        return 0;
+    }
+
+    int ok = 0;
+    uint32_t active_gen = 0U;
+    if (!atomic_load(&s->metrics.quarantined) &&
+        s->load_error == V71R7_L0_OK &&
+        atomic_load(&s->metrics.online) &&
+        !anchor_pool_suspended(s) &&
+        !atomic_load_explicit(&s->power_closing, memory_order_acquire) &&
+        !atomic_load_explicit(&s->stop_lifecycle, memory_order_acquire) &&
+        !is_still_capturing(s) &&
+        v71r7_lut_is_active(&active_gen) && active_gen == generation) {
+        int ready = s->view.cpu != NULL;
+        if (!ready) {
+            uint64_t slice_start = l0_ticks();
+            ready = prepare_workspace(s, &slice_start, 1) == V71R7_L0_OK;
+        }
+        if (ready) {
+            atomic_store_explicit(&s->cache_ready_gen, 0U, memory_order_seq_cst);
+            atomic_store_explicit(&s->baked_ready_gen, 0U, memory_order_seq_cst);
+            atomic_store_explicit(&s->cache_invalidate_req, 1U, memory_order_seq_cst);
+            int drained = 0;
+            for (unsigned i = 0U; i < 50U; ++i) {
+                if (atomic_load_explicit(&s->cache_readers, memory_order_seq_cst) == 0U) {
+                    drained = 1;
+                    break;
+                }
+                if (SLEEP_MS(1U) != 0) {
+                    break;
+                }
+            }
+            if (drained) {
+                s->cache_lut_gen = 0U;
+                s->baked_lut_gen = 0U;
+                s->cache_ready = 0U;
+                uint32_t *cache = (uint32_t *)(void *)(s->view.cpu + CACHE_OFFSET);
+                int use_smp = (fx_z8_lut_frame_count(v71r7_io_gate()) == 0U &&
+                               !filmsim_runtime_photo_active()) ? 1 : 0;
+                int built = 1;
+                for (uint32_t cr = 0U; cr < 64U; cr += 4U) {
+                    int susp = anchor_pool_suspended(s);
+                    int pclosing = atomic_load_explicit(&s->power_closing, memory_order_acquire);
+                    int gate_off = !fx_z8_lut_io_epoch(v71r7_io_gate());
+                    if (susp || pclosing ||
+                        atomic_load_explicit(&s->stop_lifecycle, memory_order_acquire) || gate_off) {
+                        built = 0;
+                        break;
+                    }
+                    if (v71r7_lut_build_direct_4mib_rows(cache, generation, cr, cr + 4U,
+                                                         use_smp) <= 0) {
+                        built = 0;
+                        break;
+                    }
+                }
+                if (built) {
+                    uint32_t check_gen = 0U;
+                    built = v71r7_lut_is_active(&check_gen) && check_gen == generation &&
+                            !anchor_pool_suspended(s) &&
+                            !atomic_load_explicit(&s->power_closing, memory_order_acquire) &&
+                            !atomic_load_explicit(&s->stop_lifecycle, memory_order_acquire) &&
+                            fx_z8_lut_io_epoch(v71r7_io_gate()) != 0U;
+                }
+                if (built) {
+                    s->cache_lut_gen = generation;
+                    s->cache_ready = 1U;
+                    atomic_store_explicit(&s->cache_ready_gen, generation, memory_order_release);
+                    atomic_store_explicit(&s->cache_invalidate_req, 0U, memory_order_release);
+                    ok = 1;
+                }
+            }
+        }
+    }
+    atomic_store(&s->busy, 0U);
+    return ok;
+}
+
 /* HangFix V69 + V71.7-r17 Mandatory Hook: disable swaps at 0x40CD862C, wait bounded <= 500 ms
  * for active VSync bank leases & worker_step to drain, release 14.55 MiB photo_workspace.
  * Returns tri-state: 0 = drained (0 B held), 1 = still_busy (timed out), 2 = quarantined. */
@@ -5463,7 +5587,7 @@ int v71r7_layer0_pool_suspend(void)
         if (!prev_flag) {
             v71r7_flight_record(FX_Z8_FLIGHT_POOL_SUSPEND, l0_core_id(), 0U, 0U, 0U);
         }
-        return 0;
+        return v71r7_lut_exact_release() ? 0 : 1;
     }
 
     uint32_t prev_ctx = atomic_exchange_explicit(&s->pool_suspended, 1U, memory_order_acq_rel);
@@ -5499,7 +5623,7 @@ int v71r7_layer0_pool_suspend(void)
                        (now - entered) >= POOL_SUSPEND_DRAIN_MS);
         is_quar = (atomic_load(&s->metrics.quarantined) ||
                    photo_workspace_is_quarantined(&s->pool)) ? 1 : 0;
-        if (have_busy) {
+        if (have_busy && v71r7_lut_exact_release()) {
             if (!photo_workspace_is_allocated(&s->pool) && !s->view.cpu) {
                 atomic_store(&s->busy, 0U);
                 return 0;
@@ -5567,6 +5691,7 @@ V71R7_L0_COLD_C_SEC void v71r7_layer0_power_off_sync(void)
 {
     FxZ8LutIoGate *gate = v71r7_io_gate();
     fx_z8_lut_io_close(gate, 0);
+    int table_drained = v71r7_lut_exact_release();
 
     Layer0Ctx *s = layer0_ctx_get();
     if (!s) {
@@ -5586,7 +5711,7 @@ V71R7_L0_COLD_C_SEC void v71r7_layer0_power_off_sync(void)
 
     uint64_t start = l0_ticks();
     int drained = display_drained(s);
-    if (layer0_is_dormant_fast(s) && drained && !io_pending() &&
+    if (table_drained && layer0_is_dormant_fast(s) && drained && !io_pending() &&
         !atomic_load(&s->metrics.hook_active)) {
         atomic_store(&s->power.elapsed_us, duration_us(start));
         atomic_store(&s->power.after_mask, 0U);
@@ -5637,10 +5762,11 @@ V71R7_L0_COLD_C_SEC void v71r7_layer0_power_off_sync(void)
     v71r7_heartbeat_idle(FX_Z8_HB_REAR_STEP);
 
     drained = display_drained(s);
+    if (!table_drained) table_drained = v71r7_lut_exact_release();
     atomic_store(&s->power.elapsed_us, duration_us(start));
     atomic_store(&s->power.after_mask, atomic_load(&s->metrics.active_banks_mask));
     atomic_store(&s->power.result,
-                 (drained && !io_pending() && !photo_workspace_is_allocated(&s->pool))
+                 (table_drained && drained && !io_pending() && !photo_workspace_is_allocated(&s->pool))
                      ? V71R7_L0_OK
                      : V71R7_L0_BUSY);
 }
@@ -5687,6 +5813,7 @@ void v71r7_power_sync_hook_c(uint32_t command, uint64_t payload)
 V71R7_BANK2_COLD void v71r7_layer0_lifecycle_stop(void)
 {
     fx_z8_lut_io_close(v71r7_io_gate(), 1); /* Sets FX_Z8_LUT_IO_STOPPED bit 31 permanently */
+    (void)v71r7_lut_exact_release();
     Layer0Ctx *s = layer0_ctx_get();
     if (!s) {
         return;
@@ -5751,6 +5878,9 @@ uint32_t v71r7_layer0_worker_step(void)
         goto done;
     }
 
+    /* Run at most one slice outside capture. The still dispatcher never waits
+     * on the table and never borrows the preview workspace. */
+    (void)v71r7_lut_exact_step();
     uint32_t lut_gen = 0U;
     int lut_on = query_lut_active(s, &lut_gen);
     V71r7WysiwygOps wops;
@@ -5897,7 +6027,7 @@ static __attribute__((noinline)) uint32_t *layer0_table_acquire(uint32_t *gen_ou
         return NULL;
     }
     uint32_t active_gen = 0U;
-    if (!v71r7_lut_is_active(&active_gen, NULL) || active_gen == 0U) {
+    if (!v71r7_lut_is_active(&active_gen) || active_gen == 0U) {
         return NULL;
     }
     _Atomic uint32_t *ready_gen = baked ? &s->baked_ready_gen : &s->cache_ready_gen;

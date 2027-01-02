@@ -123,6 +123,7 @@ void ext_cfg_apply_filmsim(const Z8FilmSimConfig *c) {
            c->apply_mode, c->raw_apply, c->live_link, c->wysiwyg_preview, c->xm6_mode);
 }
 void ext_cfg_apply_lut(uint8_t m, uint8_t p, uint8_t s, uint8_t l) { printf("    lut master=%u preview=%u still=%u live=%u\n", m, p, s, l); }
+void ext_cfg_apply_lut_np3_off(uint8_t v) { printf("    lut np3_off=%u\n", v); }
 void ext_cfg_clear_lut(void) { printf("    lut clear\n"); }
 void ext_cfg_reset_lut_preview(void) { printf("    lut reset preview\n"); }
 void ext_cfg_apply_portrait(uint32_t v) { printf("    portrait=%u\n", v); }
@@ -328,6 +329,7 @@ static void settings_random(void) {
     s->xm6_diag_state = rnd(4u);
     s->lut_state.master_on = (uint8_t)rnd(2u); s->lut_state.preview_on = (uint8_t)rnd(2u);
     s->lut_state.still_on = (uint8_t)rnd(2u); s->lut_state.live_on = (uint8_t)rnd(2u);
+    s->lut_np3_off = rnd(2u);
     if (rnd(2u)) memcpy(s->lut_state.active_path, "FILM/KODAK_2383.CUBE", 21u);
     s->portrait_on = rnd(2u);
     s->c64_limit = rnd(4u) == 0u ? 0u : rnd(3u) == 0u ? 9u : rnd(2u) ? 32u : 64u;

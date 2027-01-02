@@ -166,6 +166,11 @@ static uint32_t lut_cfg_crc(const ExtLutCfg *c) {
     return ext_crc32_ieee(raw, EXT_LUT_CFG_BYTES);
 }
 
+static int lut_pc_is_np3(uint32_t selector) {
+    return (selector >= 31u && selector <= 39u) ||
+           (selector >= 0x1009u && selector <= 0x103fu);
+}
+
 void ext_lut_cfg_finalize(ExtLutCfg *c, uint32_t seq) {
     c->magic      = EXT_LUT_CFG_MAGIC;
     c->version    = EXT_LUT_CFG_VERSION;
@@ -175,7 +180,10 @@ void ext_lut_cfg_finalize(ExtLutCfg *c, uint32_t seq) {
     c->preview_on = c->preview_on ? 1u : 0u;
     c->still_on   = c->still_on   ? 1u : 0u;
     c->live_on    = c->live_on    ? 1u : 0u;
-    memset(c->reserved, 0, sizeof(c->reserved));
+    c->np3_off    = c->np3_off ? 1u : 0u;
+    if (!lut_pc_is_np3(c->np3_saved_pc)) c->np3_saved_pc = 0u;
+    memset(c->reserved_a, 0, sizeof(c->reserved_a));
+    memset(c->reserved_b, 0, sizeof(c->reserved_b));
     c->crc32 = 0u;
     c->crc32 = lut_cfg_crc(c);
 }
@@ -185,10 +193,13 @@ int ext_lut_cfg_valid(const ExtLutCfg *c) {
     if (c->magic != EXT_LUT_CFG_MAGIC || c->version != EXT_LUT_CFG_VERSION ||
         c->bytes != EXT_LUT_CFG_BYTES)
         return 0;
-    if (c->master_on > 1u || c->preview_on > 1u || c->still_on > 1u || c->live_on > 1u)
+    if (c->master_on > 1u || c->preview_on > 1u || c->still_on > 1u || c->live_on > 1u ||
+        c->np3_off > 1u || (c->np3_saved_pc != 0u && !lut_pc_is_np3(c->np3_saved_pc)))
         return 0;
-    for (uint32_t i = 0u; i < sizeof(c->reserved); ++i)
-        if (c->reserved[i] != 0u) return 0;
+    for (uint32_t i = 0u; i < sizeof(c->reserved_a); ++i)
+        if (c->reserved_a[i] != 0u) return 0;
+    for (uint32_t i = 0u; i < sizeof(c->reserved_b); ++i)
+        if (c->reserved_b[i] != 0u) return 0;
     return c->crc32 == lut_cfg_crc(c);
 }
 
@@ -1219,6 +1230,71 @@ static int hw_apply_selector(uint32_t bank, uint32_t selector) {
     return SLOTS_NATIVE_SEL(selector) == 1u;
 }
 
+/* LUT-only photo mode: temporarily use the stock Flat Picture Control for
+ * the custom NP3/C-slot selection, then restore it when LUT is no longer
+ * active for photos or the user turns "Disable NP3" off.
+ * Stock selector 10 is color Flat (verified via JPEG EXIF MakerNote
+ * PictureControlName on the camera; selector 5 is Flat Monochrome and 7
+ * is Portrait). */
+#define LUT_NP3_BASE_PC_SEL 10u
+
+static int lut_np3_guard_wanted(const ExtCfgCtx *ctx) {
+    if (!ctx || !ctx->lut_cfg.np3_off || !ctx->lut_cfg.master_on) return 0;
+    if (!ctx->lut_cfg.still_on && !ctx->lut_cfg.preview_on) return 0;
+    if (*(const volatile uint32_t *)(uintptr_t)Z8_DRAM_PHOTO_VIDEO_SW_VA != 0u) return 0;
+    /* Use the stage-gated query so CH/C15/C30/C60/C120 (>10 fps) restore
+     * the user's NP3 automatically while LUT is hard-gated off. */
+    if (ctx->lut_cfg.still_on &&
+        v71r7_lut_is_active_for(V71R7_LUT_STAGE_STILL, 0) != 0) return 1;
+    if (ctx->lut_cfg.preview_on &&
+        v71r7_lut_is_active_for(V71R7_LUT_STAGE_PREVIEW, 0) != 0) return 1;
+    return 0;
+}
+
+static int lut_np3_guard_active(const ExtCfgCtx *ctx) {
+    return ctx && ctx->lut_cfg.np3_saved_pc != 0u;
+}
+
+static void lut_np3_guard_step(ExtCfgCtx *ctx) {
+    if (!ctx) return;
+    if (*(const volatile uint32_t *)(uintptr_t)Z8_DRAM_PHOTO_VIDEO_SW_VA != 0u) return;
+    const volatile uint32_t *sel =
+        (const volatile uint32_t *)(uintptr_t)SLOTS_SELECTORS_VA;
+    uint32_t cur = sel[0];
+    int want = lut_np3_guard_wanted(ctx);
+    int changed = 0;
+
+    if (want) {
+        if (lut_pc_is_np3(cur)) {
+            if (ctx->lut_cfg.np3_saved_pc != cur) {
+                ctx->lut_cfg.np3_saved_pc = cur;
+                changed = 1;
+            }
+            if (SLOTS_NATIVE_SEL(LUT_NP3_BASE_PC_SEL) == 1u) {
+                SLOTS_REPUBLISH_FN();
+                z8_slots_cache_invalidate();
+            }
+        } else if (cur != LUT_NP3_BASE_PC_SEL && ctx->lut_cfg.np3_saved_pc != 0u) {
+            ctx->lut_cfg.np3_saved_pc = 0u;
+            changed = 1;
+        }
+    } else if (ctx->lut_cfg.np3_saved_pc != 0u) {
+        if (cur == LUT_NP3_BASE_PC_SEL) {
+            if (SLOTS_NATIVE_SEL(ctx->lut_cfg.np3_saved_pc) == 1u) {
+                SLOTS_REPUBLISH_FN();
+                z8_slots_cache_invalidate();
+                ctx->lut_cfg.np3_saved_pc = 0u;
+                changed = 1;
+            }
+        } else {
+            ctx->lut_cfg.np3_saved_pc = 0u;
+            changed = 1;
+        }
+    }
+
+    if (changed) ext_cfg_request_action(Z8_NF_SAVE_LUT);
+}
+
 /* ============================================================================
  * 4. Pure-EL1 Sc (SC*.REC) Synchronous Driver (runs on CPU2 prio-30 worker)
  * ============================================================================ */
@@ -1429,6 +1505,9 @@ static void c64_flush_choice_now(ExtCfgCtx *ctx, char drv) {
     if (__atomic_load_n(&z8_nf_ctrl()->c64_limit, __ATOMIC_ACQUIRE) <= 9u) return;
     const volatile uint32_t *sel = (const volatile uint32_t *)(uintptr_t)SLOTS_SELECTORS_VA;
     uint32_t p = sel[0], v = sel[1];
+    if (lut_np3_guard_active(ctx)) {
+        p = ctx->lut_cfg.np3_saved_pc;
+    }
     if (p < 0x1000u) ctx->sc_legal[0] = p;
     if (v < 0x1000u) ctx->sc_legal[1] = v;
     hw_set_proxy(ctx->sc_legal[0], ctx->sc_legal[1]);
@@ -1442,6 +1521,7 @@ static void c64_flush_choice_now(ExtCfgCtx *ctx, char drv) {
 /* CPU2 only. Debounce two words separately from the large record CRC scan. */
 static void c64_watch_choice(ExtCfgCtx *ctx, char drv, uint64_t now) {
     if (!ctx->sc_loaded || now < ctx->sc_poll_after) return;
+    if (lut_np3_guard_active(ctx)) return;
     ctx->sc_poll_after = now + UINT64_C(100000);
     const volatile uint32_t *sel = (const volatile uint32_t *)(uintptr_t)SLOTS_SELECTORS_VA;
     uint32_t p = sel[0], v = sel[1];
@@ -1589,9 +1669,11 @@ static void c64_commit_dirty(ExtCfgCtx *ctx, char drv, int force_limit_commit) {
     int flags_changed = ((ctx->sc->flags & SC_FLAG_HIDE_C20) != hide_c20);
 
     const volatile uint32_t *sel = (const volatile uint32_t *)(uintptr_t)SLOTS_SELECTORS_VA;
-    uint32_t s0 = sel[0], s1 = sel[1];
+    int guard = lut_np3_guard_active(ctx);
+    uint32_t s0 = guard ? ctx->sc_last_sel[0] : sel[0];
+    uint32_t s1 = sel[1];
     int sel_changed = (s0 != ctx->sc_last_sel[0] || s1 != ctx->sc_last_sel[1]);
-    if (s0 < 0x1000u) ctx->sc_legal[0] = s0;
+    if (!guard && s0 < 0x1000u) ctx->sc_legal[0] = s0;
     if (s1 < 0x1000u) ctx->sc_legal[1] = s1;
     hw_set_proxy(ctx->sc_legal[0], ctx->sc_legal[1]);
 
@@ -1828,7 +1910,8 @@ static void load_all_configs(ExtCfgCtx *ctx, char drv, int card_store) {
             .bytes = (uint16_t)sizeof(V71r7LutIpcSetCfg),
             .master_on = best.master_on,
             .stage_mask = smask,
-            .reserved = { 0u, 0u, 0u, 0u, 0u, 0u }
+            .np3_off = best.np3_off,
+            .reserved = { 0u, 0u, 0u, 0u, 0u }
         };
         uint32_t rsz = 0u;
         (void)v71r7_lut_ipc_service_call(V71R7_LUT_OP_SET_CFG, &set, sizeof(set), NULL, &rsz);
@@ -2113,6 +2196,7 @@ static void flush_dirty_saves(ExtCfgCtx *ctx) {
 #endif
 #ifndef Z8_NO_LUT_3D
         ext_cfg_apply_lut(1u, 1u, 1u, 1u);
+        ext_cfg_apply_lut_np3_off(0u);
         ext_cfg_clear_lut();
 #endif
         ext_cfg_apply_portrait(1u);
@@ -2723,7 +2807,10 @@ void v71nf_ext_cfg_worker_step(void) {
 
 #endif
 #ifndef Z8_NO_C64_SLOTS
-    if (ctx->sc_loaded && __atomic_load_n(&z8_nf_ctrl()->c64_limit, __ATOMIC_ACQUIRE) > 9u)
+    lut_np3_guard_step(ctx);
+
+    if (ctx->sc_loaded && !lut_np3_guard_active(ctx) &&
+        __atomic_load_n(&z8_nf_ctrl()->c64_limit, __ATOMIC_ACQUIRE) > 9u)
         c64_watch_choice(ctx, active_drv_char(), now);
 
     /* Only the bulk record scan needs the long write delay. */
@@ -2818,6 +2905,7 @@ void ext_cfg_snapshot(ExtSnapshot *out) {
 
     uint32_t luts = sizeof(out->lut_state);
     (void)v71r7_lut_ipc_service_call(V71R7_LUT_OP_GET_STATE, NULL, 0u, &out->lut_state, &luts);
+    out->lut_np3_off = (cfg_ctx && cfg_ctx->lut_cfg.np3_off) ? 1u : 0u;
 
 #ifndef Z8_NO_SQ_VIDEO
     const volatile Z8SqRuntimeState *sq = z8_sq_state();
@@ -3020,6 +3108,8 @@ void ext_cfg_apply_filmsim(const Z8FilmSimConfig *cfg) {
 }
 
 void ext_cfg_apply_lut(uint8_t master_on, uint8_t preview_on, uint8_t still_on, uint8_t live_on) {
+    ExtCfgCtx *ctx = cfg_ctx_get(0);
+    uint8_t np3_off = ctx ? ctx->lut_cfg.np3_off : 0u;
     uint8_t smask = (uint8_t)((preview_on ? V71R7_LUT_STAGE_PREVIEW : 0u) |
                               (still_on   ? V71R7_LUT_STAGE_STILL   : 0u) |
                               (live_on    ? V71R7_LUT_STAGE_LIVE    : 0u));
@@ -3029,17 +3119,40 @@ void ext_cfg_apply_lut(uint8_t master_on, uint8_t preview_on, uint8_t still_on, 
         .bytes = (uint16_t)sizeof(V71r7LutIpcSetCfg),
         .master_on = master_on ? 1u : 0u,
         .stage_mask = smask,
-        .reserved = { 0u, 0u, 0u, 0u, 0u, 0u }
+        .np3_off = np3_off,
+        .reserved = { 0u, 0u, 0u, 0u, 0u }
     };
     uint32_t rsz = 0u;
     (void)v71r7_lut_ipc_service_call(V71R7_LUT_OP_SET_CFG, &set, sizeof(set), NULL, &rsz);
-    ExtCfgCtx *ctx = cfg_ctx_get(0);
     if (ctx) {
         ctx->lut_cfg.master_on  = set.master_on;
         ctx->lut_cfg.preview_on = preview_on ? 1u : 0u;
         ctx->lut_cfg.still_on   = still_on   ? 1u : 0u;
         ctx->lut_cfg.live_on    = live_on    ? 1u : 0u;
     }
+    ext_cfg_request_action(Z8_NF_SAVE_LUT);
+}
+
+void ext_cfg_apply_lut_np3_off(uint8_t np3_off) {
+    ExtCfgCtx *ctx = cfg_ctx_get(0);
+    if (!ctx) return;
+    uint8_t v = np3_off ? 1u : 0u;
+    if (ctx->lut_cfg.np3_off == v) return;
+    ctx->lut_cfg.np3_off = v;
+    uint8_t smask = (uint8_t)((ctx->lut_cfg.preview_on ? V71R7_LUT_STAGE_PREVIEW : 0u) |
+                              (ctx->lut_cfg.still_on   ? V71R7_LUT_STAGE_STILL   : 0u) |
+                              (ctx->lut_cfg.live_on    ? V71R7_LUT_STAGE_LIVE    : 0u));
+    V71r7LutIpcSetCfg set = {
+        .magic = V71R7_LUT_IPC_MAGIC,
+        .version = V71R7_LUT_IPC_VERSION,
+        .bytes = (uint16_t)sizeof(V71r7LutIpcSetCfg),
+        .master_on = ctx->lut_cfg.master_on,
+        .stage_mask = smask,
+        .np3_off = v,
+        .reserved = { 0u, 0u, 0u, 0u, 0u }
+    };
+    uint32_t rsz = 0u;
+    (void)v71r7_lut_ipc_service_call(V71R7_LUT_OP_SET_CFG, &set, sizeof(set), NULL, &rsz);
     ext_cfg_request_action(Z8_NF_SAVE_LUT);
 }
 

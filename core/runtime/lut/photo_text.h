@@ -71,10 +71,11 @@ static const Labels4 k_labels[] = {
 _Static_assert(sizeof(k_labels) / sizeof(k_labels[0]) == PHOTO_TEXT_END - PHOTO_FIRST_TEXT,
                "published text ID count");
 
-/* 0 = enabled, 1 = lut.wlm module disabled/unloaded, 2 = lut.wlm loaded & master_on == 0 */
+/* 0 = enabled, 1 = module disabled, 2 = master off, 3 = burst speed >10 fps */
 static inline uint32_t lut_ui_disabled_mode(void) {
     if (!v71r7_lut_is_module_loaded()) return 1u;
     if (!v71r7_lut_effective_master_on()) return 2u;
+    if (!v71r7_lut_cont_speed_allowed()) return 3u;
     return 0u;
 }
 

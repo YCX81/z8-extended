@@ -36,13 +36,12 @@ extern void filmsim_runtime_record_hif_tap(uint16_t width, uint16_t height,
 #define FX_Z8_STAGE_JPEG_XM6          8u
 #endif
 
-static inline int nfsp_lut_is_active(uint32_t *gen_out, int *is_1d_out)
+static inline int nfsp_lut_is_active(uint32_t *gen_out)
 {
 #if NFSP_HAS_V71R7_LUT
-    return v71r7_lut_is_active_for(V71R7_LUT_STAGE_STILL, gen_out, is_1d_out);
+    return v71r7_lut_is_active_for(V71R7_LUT_STAGE_STILL, gen_out);
 #else
     if (gen_out) *gen_out = 0u;
-    if (is_1d_out) *is_1d_out = 0;
     return 0;
 #endif
 }
@@ -57,18 +56,6 @@ static inline int nfsp_xm6_is_hung_dma(int rc, const struct z8_xm6_bridge *xm6)
         return 1;
     }
     return 0;
-}
-
-static inline int nfsp_lut_get_curves(Z8Xm6RgblutCurves *out)
-{
-#if NFSP_HAS_V71R7_LUT
-    if (!out) return 0;
-    memset(out, 0, sizeof(*out));
-    return v71r7_lut_get_active_curves(out->values, out->source, 0);
-#else
-    (void)out;
-    return 0;
-#endif
 }
 
 static inline int nfsp_lut_apply_still_nv16(uint8_t *y, uint8_t *uv,
@@ -405,7 +392,7 @@ Z8_NFSP_COLD_SECT int z8_nfsp_begin(struct z8_native_filmsim_photo *p, uint64_t 
         return 0;
     }
     if (!ctx || !cfg || !z8_filmsim_cfg_validate(cfg) ||
-        (z8_filmsim_cfg_is_dormant(cfg) && !nfsp_lut_is_active(0, 0))) {
+        (z8_filmsim_cfg_is_dormant(cfg) && !nfsp_lut_is_active(0))) {
         __atomic_fetch_add(&p->photos_bypassed, 1u, __ATOMIC_RELAXED);
         return 0;
     }
@@ -461,7 +448,7 @@ Z8_NFSP_COLD_SECT int z8_nfsp_begin(struct z8_native_filmsim_photo *p, uint64_t 
      * When shooting RAW only and raw_apply disables all active HDF/Grain stages (with 3D LUT off),
      * release the slot immediately back to IDLE with 0 B Class 0x24 allocation and 0 worker work. */
     int raw_only_skip = 0;
-    if (valid && !nfsp_lut_is_active(0, 0) &&
+    if (valid && !nfsp_lut_is_active(0) &&
         rd_gen(p, g, metadata + 0x294u, &quality, 4u) && quality == 1u) {
         int raw_hdf = (cfg->raw_apply >= Z8_RAW_APPLY_HDF_ONLY) && z8_filmsim_cfg_needs_hdf(cfg);
         int raw_grain = (cfg->raw_apply == Z8_RAW_APPLY_HDF_GRAIN) && z8_filmsim_cfg_needs_grain(cfg);
@@ -995,9 +982,8 @@ void z8_nfsp_worker(struct z8_native_filmsim_photo *p)
     }
 
     uint32_t lut_gen = 0u;
-    int lut_is_1d = 0;
     int raw_only = (p->snapshot.quality == 1u);
-    int want_lut = nfsp_lut_is_active(&lut_gen, &lut_is_1d);
+    int want_lut = nfsp_lut_is_active(&lut_gen);
     int want_hdf = z8_filmsim_cfg_needs_hdf(&p->cfg) &&
                    (!raw_only || p->cfg.raw_apply >= Z8_RAW_APPLY_HDF_ONLY);
     int want_grain = z8_filmsim_cfg_needs_grain(&p->cfg) &&
@@ -1140,16 +1126,10 @@ void z8_nfsp_worker(struct z8_native_filmsim_photo *p)
     struct z8_xm6_bridge *xm6 = (struct z8_xm6_bridge *)assets.xm6_bridge;
     const Z8Xm6BridgeOps *xops = (xm6 && xm6->ops) ? xm6->ops : 0;
     int xm6_auto = (xops && p->cfg.xm6_mode == Z8_XM6_MODE_AUTO &&
-                    ((want_lut && lut_is_1d) || want_hdf || run_grain));
+                    (want_hdf || run_grain));
     int try_xm6 = xm6_auto && xops->hw_ready(xm6, p->cfg.xm6_mode);
     if (xm6_auto && !try_xm6) {
         xops->record_fallback(xm6, Z8_XM6_ERR_NOT_READY);
-    }
-
-    Z8Xm6RgblutCurves lut_curves;
-    int have_1d_curves = 0;
-    if (want_lut && lut_is_1d && try_xm6 && xops->still_rgblut) {
-        have_1d_curves = nfsp_lut_get_curves(&lut_curves);
     }
 
     uint8_t plane_copied[Z8_PHOTO_SOURCE_COUNT];
@@ -1552,132 +1532,6 @@ void z8_nfsp_worker(struct z8_native_filmsim_photo *p)
                     xops->record_fallback(xm6, Z8_XM6_ERR_IOMMU_OOB);
                 }
             }
-        } else if (want_lut_j && have_1d_curves && try_xm6 && xops->still_rgblut &&
-                   xops->hw_ready(xm6, p->cfg.xm6_mode)) {
-            /* V71.7 Stage 0 Fast Path: Full-frame 1D separable .cube LUT via XM6 Op12
-             * out-of-place (source.dma -> shadow.dma), chaining Stage 1 HDF + Stage 2 Grain
-             * directly in DRAM with 0 CPU copy & 0 D-cache clean! */
-            int is_full_frame = (d->roi_x == 0u && d->roi_y == 0u &&
-                                 d->roi_w == d->source.storage_width &&
-                                 d->roi_h == d->source.storage_height &&
-                                 d->source.y_stride == d->source.uv_stride);
-            if (is_full_frame) {
-                uint32_t dt_us = 0u;
-                nfsp_hb_enter(FX_Z8_STAGE_JPEG_XM6, p->shot_seq, j);
-                if (!source_enter(p, gen_load(p))) {
-                    abort_reason = Z8_NFSP_CANCELLED;
-                    abort_count_fail = 1;
-                    goto abort_shot;
-                }
-                int lrc = xops->still_rgblut(xm6, p->cfg.xm6_mode, &lut_curves,
-                                             0, 0,
-                                             d->source.y_address, d->source.uv_address,
-                                             0, 0,
-                                             d->y_dma, d->uv_dma,
-                                             d->roi_w, d->roi_h,
-                                             d->source.y_stride, &dt_us);
-                source_leave(p);
-
-                if (nfsp_xm6_is_hung_dma(lrc, xm6)) {
-                    hung_dma_abort = 1;
-                    abort_reason = Z8_NFSP_TIMEOUT;
-                    abort_count_fail = 1;
-                    goto abort_shot;
-                }
-                if (lrc == Z8_XM6_STILL_OK) {
-                    plane_copied[j] = 1u;
-                    plane_lut_done[j] = 1u;
-                    plane_cpu_dirty[j] = 0u;
-                    any_xm6_ok = 1;
-                    xm6_total_us += dt_us;
-
-                    uint8_t reduced_res = (j == main_idx) ? 0u : 1u;
-                    uint32_t grain_seed = xops->fold_grain_seed(
-                        p->job.shot_id ^ ((uint64_t)j * UINT64_C(0x9E3779B97F4A7C15)));
-                    int can_grain_xm6 = run_grain && (assets.xm6_zf_raw_buf != 0);
-                    int can_fuse = nfsp_can_fuse_hdf_grain(xops, want_hdf, can_grain_xm6,
-                                                           p->cfg.zf_size, reduced_res, 0);
-                    int dirty_abort = 0;
-
-                    if (want_hdf) {
-                        int hrc = Z8_XM6_STILL_FALLBACK_CLEAN;
-                        if (xops->hw_ready(xm6, p->cfg.xm6_mode)) {
-                            hrc = can_fuse
-                                      ? xops->still_hdf_fused(xm6, p->cfg.xm6_mode,
-                                                              d->y_dma, d->uv_dma,
-                                                              d->y_dma, d->uv_dma,
-                                                              d->roi_w, d->roi_h,
-                                                              d->source.y_stride, d->source.uv_stride,
-                                                              d->y_bytes, d->uv_bytes,
-                                                              Z8_HDF_SPEC_PACK(p->cfg.hdf_level, p->cfg.hdf_style), Z8_XM6_FMT_NV16,
-                                                              p->cfg.zf_intensity, p->cfg.zf_size,
-                                                              p->cfg.zf_blur_mode, reduced_res,
-                                                              grain_seed, assets.xm6_zf_raw_buf, &dt_us)
-                                      : xops->still_hdf(xm6, p->cfg.xm6_mode,
-                                                        d->y_dma, d->uv_dma,
-                                                        d->y_dma, d->uv_dma,
-                                                        d->roi_w, d->roi_h,
-                                                        d->source.y_stride, d->source.uv_stride,
-                                                        d->y_bytes, d->uv_bytes,
-                                                        Z8_HDF_SPEC_PACK(p->cfg.hdf_level, p->cfg.hdf_style), Z8_XM6_FMT_NV16, &dt_us);
-                        }
-                        if (nfsp_xm6_is_hung_dma(hrc, xm6)) {
-                            hung_dma_abort = 1;
-                            abort_reason = Z8_NFSP_TIMEOUT;
-                            abort_count_fail = 1;
-                            goto abort_shot;
-                        }
-                        if (hrc == Z8_XM6_STILL_OK) {
-                            plane_hdf_done[j] = 1u;
-                            if (can_fuse) {
-                                plane_grain_done[j] = 1u;
-                            }
-                            xm6_total_us += dt_us;
-                        } else if (hrc == Z8_XM6_STILL_FALLBACK_DIRTY) {
-                            dirty_abort = 1;
-                        } else {
-                            /* Clean Stage 0 DRAM output -> invalidate CPU cache before ARM HDF */
-                            (void)p->ops.clean(p->ops.context, d->y, d->y_bytes);
-                            (void)p->ops.clean(p->ops.context, d->uv, d->uv_bytes);
-                        }
-                    }
-
-                    if (!dirty_abort && run_grain && !plane_grain_done[j] &&
-                        (!want_hdf || plane_hdf_done[j])) {
-                        int grc = Z8_XM6_STILL_FALLBACK_CLEAN;
-                        if (can_grain_xm6 && xops->hw_ready(xm6, p->cfg.xm6_mode)) {
-                            grc = xops->still_grain(xm6, p->cfg.xm6_mode,
-                                                    d->y_dma, d->y_dma,
-                                                    d->roi_w, d->roi_h,
-                                                    d->source.y_stride, d->y_bytes,
-                                                    p->cfg.zf_intensity, p->cfg.zf_size,
-                                                    p->cfg.zf_blur_mode, reduced_res,
-                                                    grain_seed, assets.xm6_zf_raw_buf, &dt_us);
-                        }
-                        if (nfsp_xm6_is_hung_dma(grc, xm6)) {
-                            hung_dma_abort = 1;
-                            abort_reason = Z8_NFSP_TIMEOUT;
-                            abort_count_fail = 1;
-                            goto abort_shot;
-                        }
-                        if (grc == Z8_XM6_STILL_OK) {
-                            plane_grain_done[j] = 1u;
-                            xm6_total_us += dt_us;
-                        } else if (grc == Z8_XM6_STILL_FALLBACK_DIRTY) {
-                            dirty_abort = 1;
-                        } else {
-                            (void)p->ops.clean(p->ops.context, d->y, d->y_bytes);
-                        }
-                    }
-
-                    if (dirty_abort) {
-                        plane_copied[j] = 0u;
-                        plane_lut_done[j] = 0u;
-                        plane_hdf_done[j] = 0u;
-                        plane_grain_done[j] = 0u;
-                    }
-                }
-            }
         }
 
         if (!plane_copied[j]) {
@@ -1710,7 +1564,7 @@ void z8_nfsp_worker(struct z8_native_filmsim_photo *p)
     __atomic_store_n(&p->phase, Z8_NFSP_PROCESS, __ATOMIC_RELEASE);
     nfsp_hb_enter(FX_Z8_STAGE_JPEG_GRADE, p->shot_seq, (uint32_t)(want_lut | (want_hdf << 1) | (run_grain << 2)));
     nfsp_flight(FX_Z8_FLIGHT_JPEG_GRADE_START, 0u, p->shot_seq,
-                (uint32_t)(want_lut | (want_hdf << 1) | (run_grain << 2)), (uint32_t)lut_is_1d);
+                (uint32_t)(want_lut | (want_hdf << 1) | (run_grain << 2)), 0u);
 
     /* V71.7 Stage 0: Apply 3D/fallback .cube LUT via SMP + NEON/Scalar (with 4 MiB cache)
      * strictly BEFORE Stage 1 HDF & Stage 2 Grain. */

@@ -17,7 +17,7 @@ trap 'rm -rf "${TMP_DIR}"' EXIT
 
 echo "=== [1/3] Building & running V71.7 LUT Core + XM6 Hardening Host Suite (ASan + UBSan) ==="
 HOST_CFLAGS=(
-    -std=c11 -O2 -g
+    -std=c11 -D_GNU_SOURCE -O2 -g
     -Wall -Wextra -Werror
     -fsanitize=address,undefined -fno-omit-frame-pointer
     -pthread

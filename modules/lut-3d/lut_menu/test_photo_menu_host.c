@@ -14,6 +14,7 @@
  *            0x2DE7 -> Page 0x5D6, 23 child rows 0x4800..0x4816, zero BURST)
  */
 #include "photo_menu.h"
+#include "photo_service.h"
 #include "lut_runtime.h"
 #include "layer0_provider.h"
 #include <assert.h>
@@ -24,7 +25,7 @@
 /* ============================================================================
  * Host DRAM Backing & Mocked Bank 1 (lut_core / lut_preview) Symbols
  * ============================================================================ */
-uint8_t v71r7_host_dram_region[0x4000];
+_Alignas(64) uint8_t v71r7_host_dram_region[0x4000];
 
 typedef struct {
     int      flight_inits;
@@ -38,6 +39,8 @@ typedef struct {
     int      layer0_notifies;
     uint32_t last_notify_gen;
     int      last_notify_active;
+    int      layer0_rebuild_calls;
+    uint32_t last_rebuild_gen;
     int      layer0_steps;
     uint32_t layer0_step_ret;
     int      layer0_ws_allocated;
@@ -49,6 +52,7 @@ typedef struct {
     char     last_prep_path[FX_Z8_LUT_PATH_BYTES];
     uint32_t last_prep_crc;
     int      force_prep_fail;
+    int      table_lost;
     int      cache_inval_calls;
     int      cache_inval_before_last_prep;
     int      pool_suspend_calls;
@@ -153,6 +157,77 @@ void v71r7_lut_stream_abort(void *stream_handle) {
     free(stream_handle);
 }
 
+int v71r7_lut_stream_is_large(void *stream_handle) {
+    (void)stream_handle;
+    return 0;
+}
+
+uint8_t *v71r7_lut_stream_slab_hold(void *stream_handle) {
+    (void)stream_handle;
+    return NULL;
+}
+
+void v71r7_lut_stream_slab_drop(void *stream_handle) { (void)stream_handle; }
+
+int v71r7_lut_take_table_loss(void) {
+    int lost = g_b1.table_lost;
+    g_b1.table_lost = 0;
+    return lost;
+}
+
+uint32_t v71r7_lut_stream_large_pages(void *stream_handle) {
+    (void)stream_handle;
+    return 0u;
+}
+
+uint32_t v71r7_lut_stream_grid(void *stream_handle) {
+    (void)stream_handle;
+    return 0u;
+}
+
+void *v71r7_lut_stream_begin_pass(uint32_t generation, uint32_t pass,
+                                  FxZ8LutProgress *prog_out) {
+    (void)pass;
+    return v71r7_lut_stream_begin(generation, prog_out);
+}
+
+int v71r7_lut_stream_needs_second_pass(void *stream_handle) {
+    (void)stream_handle;
+    return 0;
+}
+
+uint32_t v71r7_lut_stream_large_generate(void *stream_handle, uint32_t first_page,
+                                         uint32_t page_count, uint32_t *out) {
+    (void)stream_handle; (void)first_page; (void)page_count; (void)out;
+    return 0u;
+}
+
+uint32_t v71r7_lut_stream_large_merge(void *stream_handle, uint32_t first_page,
+                                      uint32_t page_count, uint32_t *pages) {
+    (void)stream_handle; (void)first_page; (void)page_count; (void)pages;
+    return 0u;
+}
+
+int v71r7_lut_stream_finish_large(void *stream_handle, FxZ8LutProgress *prog_out) {
+    (void)stream_handle;
+    if (prog_out) prog_out->result = 4u;
+    return 0;
+}
+
+int v71r7_lut_stream_commit_large(void *stream_handle, const char *path,
+                                  uint32_t generation, FxZ8LutProgress *prog_out) {
+    (void)stream_handle; (void)path; (void)generation;
+    if (prog_out) prog_out->result = 4u;
+    return 0;
+}
+
+void *v71r7_lut_cache_begin(uint32_t grid, uint32_t generation,
+                            FxZ8LutProgress *prog_out) {
+    (void)grid; (void)generation;
+    if (prog_out) prog_out->result = 3u;
+    return NULL;
+}
+
 int v71r7_lut_stream_commit(void *stream_handle, const char *path, uint32_t generation,
                             FxZ8LutProgress *prog_out) {
     MockLutStream *st = (MockLutStream *)stream_handle;
@@ -189,6 +264,10 @@ int v71r7_lut_stream_commit(void *stream_handle, const char *path, uint32_t gene
         prog_out->phase = FX_Z8_LUT_READY;
         prog_out->result = FX_OK;
     }
+    return 1;
+}
+
+int v71r7_lut_exact_step(void) {
     return 1;
 }
 
@@ -235,10 +314,17 @@ void v71r7_lut_clear_active(void) {
     g_b1.lut_active_gen = 0u;
 }
 
-int v71r7_lut_is_active(uint32_t *gen_out, int *is_1d_out) {
+int v71r7_lut_is_active(uint32_t *gen_out) {
     if (gen_out) *gen_out = g_b1.lut_active_gen;
-    if (is_1d_out) *is_1d_out = 0;
     return g_b1.lut_active;
+}
+
+int v71r7_lut_is_active_for(uint32_t stage_bit, uint32_t *gen_out) {
+    if (!v71r7_lut_is_enabled_for(stage_bit)) {
+        if (gen_out) *gen_out = 0u;
+        return 0;
+    }
+    return v71r7_lut_is_active(gen_out);
 }
 
 int v71r7_layer0_init(void) {
@@ -250,6 +336,12 @@ void v71r7_layer0_notify_lut_changed(uint32_t generation, int active) {
     ++g_b1.layer0_notifies;
     g_b1.last_notify_gen = generation;
     g_b1.last_notify_active = active;
+}
+
+int v71r7_layer0_rebuild_preview_cache(uint32_t generation) {
+    ++g_b1.layer0_rebuild_calls;
+    g_b1.last_rebuild_gen = generation;
+    return 1;
 }
 
 uint32_t v71r7_layer0_worker_step(void) {
@@ -491,6 +583,7 @@ static void j_reopen(JCard *card) {
 }
 
 static void test_suite1_journal(void) {
+    assert(photo_crc32((const uint8_t *)"123456789", 9u) == UINT32_C(0xcbf43926));
     /* Record cases (V1 + V2 CRC vectors, corruption, bounds) */
     JCard card;
     memset(&card, 0, sizeof(card));
@@ -719,6 +812,7 @@ typedef struct {
     uint32_t   last_end_bar_layout_seq;
     int16_t    last_end_bar_y0;
     int        touch_busy;
+    uint32_t   parent_disabled;
 } MockEnv;
 
 static void vfs_reset(MockEnv *e) {
@@ -873,6 +967,19 @@ static uint32_t m_rename(void *u, const char *from, const char *to) {
     if (s < 0 || d >= 0) return 1u;
     snprintf(e->nodes[s].path, sizeof(e->nodes[s].path), "%s", to);
     return 0u;
+}
+
+static uint32_t m_seek(void *u, int32_t fd, int64_t offset, uint32_t origin, uint64_t *pos) {
+    MockEnv *e = (MockEnv *)u;
+    assert(fd >= 0 && fd < VFS_MAX_FDS && e->fds[fd].open && !e->fds[fd].is_dir);
+    VfsHandle *h = &e->fds[fd];
+    VfsNode *n = &e->nodes[h->node_idx];
+    int64_t base = origin == 0u ? 0 : (origin == 1u ? (int64_t)h->offset : (int64_t)n->len);
+    int64_t next = base + offset;
+    if (next < 0 || (uint64_t)next > n->len) return 0u;
+    h->offset = (uint32_t)next;
+    if (pos) *pos = (uint64_t)next;
+    return 1u;
 }
 
 static uint32_t m_dir_open(void *u, const char *path, int32_t *fd_out) {
@@ -1139,6 +1246,9 @@ static void m_stock_back(void *u, void *action) { (void)action; ++((MockEnv *)u)
 static void *m_font_rec(void *u, uint32_t font) { return ((MockEnv *)u)->font_records[font]; }
 static void *m_text_rec(void *u, uint32_t idx) { return ((MockEnv *)u)->text_records[0xfcu + idx]; }
 static void *m_dis_flags(void *u) { return ((MockEnv *)u)->disabled_flags; }
+static void m_parent_disable(void *u, uint32_t disable) {
+    ((MockEnv *)u)->parent_disabled = disable ? 1u : 0u;
+}
 
 static PhotoMenuPlatOps make_plat(MockEnv *e) {
     return (PhotoMenuPlatOps){
@@ -1151,6 +1261,7 @@ static PhotoMenuPlatOps make_plat(MockEnv *e) {
         .file_close = m_close,
         .file_remove = m_remove,
         .file_rename = m_rename,
+        .file_seek = m_seek,
         .dir_open = m_dir_open,
         .dir_next = m_dir_next,
         .dir_close = m_dir_close,
@@ -1193,6 +1304,7 @@ static PhotoMenuPlatOps make_plat(MockEnv *e) {
         .font_record_ptr = m_font_rec,
         .text_record_ptr = m_text_rec,
         .disabled_flags_ptr = m_dis_flags,
+        .parent_disable = m_parent_disable,
     };
 }
 
@@ -1542,6 +1654,8 @@ static void test_suite4_worker_lifecycle(void) {
     assert(!strcmp(g_b1.last_prep_path, "LUTS\\01-Fuji-Film\\classic.cube"));
     assert(v71r7_anchor()->flags & V71R7_ANCHOR_FLAG_LUT_ACTIVE);
     assert(g_b1.last_notify_active == 1);
+    assert(g_b1.layer0_rebuild_calls == 1);
+    assert(g_b1.last_rebuild_gen == g_b1.last_notify_gen);
     assert(photo_lut_status().phase == PHOTO_READY);
     assert(photo_menu_ctx()->worker.cube_buf == NULL && photo_menu_ctx()->worker.cube_stream == NULL);
     assert(env.open_fd_count == 0);
@@ -1552,14 +1666,15 @@ static void test_suite4_worker_lifecycle(void) {
     assert(photo_worker_slice() == 1);
     assert(g_b1.layer0_steps == steps_before + 1);
 
-    /* Test exact 2 MiB .cube SUCCEEDS under strict 32 KiB single-alloc cap (0 OOM on real Z8 General heap!)
-     * and 2 MiB + 1 B is REJECTED with FX_BOUNDS */
-    uint8_t *cube_2m = (uint8_t *)malloc(PHOTO_MAX_CUBE_BYTES + 1u);
+    /* Test exact 2 MiB and 2 MiB + 1 B .cube files both stream successfully
+     * under the strict 32 KiB single-alloc cap (large LUTs now use the slab). */
+    const uint32_t cube_2m_len = 2u * 1024u * 1024u;
+    uint8_t *cube_2m = (uint8_t *)malloc(cube_2m_len + 1u);
     assert(cube_2m != NULL);
-    memset(cube_2m, 'Z', PHOTO_MAX_CUBE_BYTES + 1u);
-    uint32_t cube_2m_crc = photo_crc32(cube_2m, PHOTO_MAX_CUBE_BYTES);
-    vfs_put_file(&env, "A:\\FWEXT\\exact2m.cube", cube_2m, PHOTO_MAX_CUBE_BYTES);
-    vfs_put_file(&env, "A:\\FWEXT\\over2m.cube", cube_2m, PHOTO_MAX_CUBE_BYTES + 1u);
+    memset(cube_2m, 'Z', cube_2m_len + 1u);
+    uint32_t cube_2m_crc = photo_crc32(cube_2m, cube_2m_len);
+    vfs_put_file(&env, "A:\\FWEXT\\exact2m.cube", cube_2m, cube_2m_len);
+    vfs_put_file(&env, "A:\\FWEXT\\over2m.cube", cube_2m, cube_2m_len + 1u);
 
     env.max_read_chunk = 65536u;
     env.max_alloc_limit = 32768u;
@@ -1567,7 +1682,9 @@ static void test_suite4_worker_lifecycle(void) {
     assert(photo_lut_select("exact2m.cube", photo_gui_epoch()) != 0u);
     pump_slices(150);
     assert(photo_lut_status().phase == PHOTO_READY);
-    assert(g_b1.last_prep_bytes == PHOTO_MAX_CUBE_BYTES && g_b1.last_prep_crc == cube_2m_crc);
+    assert(g_b1.layer0_rebuild_calls == 2);
+    assert(g_b1.last_rebuild_gen == g_b1.last_notify_gen);
+    assert(g_b1.last_prep_bytes == cube_2m_len && g_b1.last_prep_crc == cube_2m_crc);
     assert(env.max_alloc_seen == PHOTO_CUBE_CHUNK_BYTES);
     assert(env.open_fd_count == 0 && (v71r7_io_gate()->state & FX_Z8_LUT_IO_CARD) == 0u);
     assert(photo_menu_ctx()->worker.cube_buf == NULL && photo_menu_ctx()->worker.cube_stream == NULL);
@@ -1584,14 +1701,26 @@ static void test_suite4_worker_lifecycle(void) {
     assert(photo_choice_read(env.nodes[s1].data, env.nodes[s1].len, &saved) == FX_OK);
     assert(saved.generation == 8u && !strcmp(saved.path, "exact2m.cube"));
 
-    /* Now select oversized 2 MiB + 1 B -> must fail with FX_BOUNDS & clean up! */
+    /* 2 MiB + 1 B is no longer an overflow; it saves as the next LUT. */
     assert(photo_lut_select("over2m.cube", photo_gui_epoch()) != 0u);
     pump_slices(150);
     PhotoStatus st = photo_lut_status();
-    assert(st.phase == PHOTO_LOAD_ERROR && st.reason == FX_BOUNDS);
+    assert(st.phase == PHOTO_READY && st.reason == FX_OK);
+    assert(g_b1.last_prep_bytes == cube_2m_len + 1u);
+    int s2 = vfs_find(&env, "A:\\FWEXT\\FXPHOTO0.CFG");
+    assert(s2 >= 0 && photo_choice_read(env.nodes[s2].data, env.nodes[s2].len, &saved) == FX_OK);
+    assert(saved.generation == 9u && !strcmp(saved.path, "over2m.cube"));
+
+    /* Injected prepare failure must clean up and deactivate the LUT. */
+    g_b1.force_prep_fail = 2;
+    assert(photo_lut_select("exact2m.cube", photo_gui_epoch()) != 0u);
+    pump_slices(150);
+    st = photo_lut_status();
+    assert(st.phase == PHOTO_LOAD_ERROR && st.reason == FX_BUDGET);
     assert(env.open_fd_count == 0 && photo_menu_ctx()->worker.cube_buf == NULL &&
            photo_menu_ctx()->worker.cube_stream == NULL);
     assert(!(v71r7_anchor()->flags & V71R7_ANCHOR_FLAG_LUT_ACTIVE));
+    g_b1.force_prep_fail = 0;
     env.max_alloc_limit = 0u;
 
     /* User clears LUT (selects "" / "无LUT") -> persists tombstone & goes PHOTO_NO_LUT */
@@ -1599,9 +1728,9 @@ static void test_suite4_worker_lifecycle(void) {
     pump_slices(10);
     assert(photo_lut_status().phase == PHOTO_NO_LUT);
     assert(g_b1.last_notify_active == 0 && g_b1.lut_active == 0);
-    int s0 = vfs_find(&env, "A:\\FWEXT\\FXPHOTO0.CFG");
+    int s0 = vfs_find(&env, "A:\\FWEXT\\FXPHOTO1.CFG");
     assert(s0 >= 0 && photo_choice_read(env.nodes[s0].data, env.nodes[s0].len, &saved) == FX_OK);
-    assert(saved.generation == 9u && saved.path[0] == '\0');
+    assert(saved.generation == 10u && saved.path[0] == '\0');
 
     /* V71.7 Suite #20 CPU2 idle sleep check:
      * When dormant (LUT Off, WYSIWYG Off, workspace unallocated, no job/scan/page_request,
@@ -1699,6 +1828,7 @@ static void test_suite5_ro_tables(void) {
     for (unsigned i = 0; i < 4u; ++i) {
         const V71r7MenuEventEntry *e = &v71r7_photo_parent_lut_event_prog[act_idx[i]];
         assert(e->event == act_ev[i] && e->target == PHOTO_LUT_PAGE);
+        assert(e->callback == photo_lut_parent_activate);
     }
     assert(v71r7_photo_parent_lut_event_prog[92].event == 0x3BBu);
 
@@ -1871,6 +2001,48 @@ static void test_suite6_r4_ipc_dormant_flight_row47(void) {
     assert(g_b1.cache_inval_before_last_prep == 1);
     assert(g_b1.lut_active == 1);
 
+    /* 6c2. Burst >10 fps hard-gates the menu and parent row without erasing the active LUT. */
+    env.language = PHOTO_LANG_ZH_CN;
+    PhotoMenuAction parent_act = { page_buf, 0x286u, PHOTO_LUT_PAGE };
+    static const uint32_t gated_modes[] = {1u, 3u, 4u, 5u, 6u};
+    for (size_t idx = 0u; idx < sizeof(gated_modes) / sizeof(gated_modes[0]); ++idx) {
+        uint32_t mode = gated_modes[idx];
+        v71r7_host_set_lut_release_mode(mode);
+        assert(v71r7_lut_cont_speed_allowed() == 0);
+        assert(v71r7_photo_menu_lookup_text(PHOTO_LANG_EN, 0x1F42u, &txt, &tbytes) == 1);
+        assert(u16_eq(txt, (const uint16_t *)u"Select LUT (Off)"));
+        assert(v71r7_photo_menu_lookup_text(PHOTO_LANG_EN, 0x1F43u, &txt, &tbytes) == 1);
+        assert(u16_eq(txt, (const uint16_t *)u"LUT unavailable: off or burst >10 fps."));
+        assert(env.parent_disabled == 1u);
+        photo_ui_sync_parent_gate();
+        assert(env.parent_disabled == 1u);
+        parent_act.target = PHOTO_LUT_PAGE;
+        assert(photo_lut_parent_activate(&parent_act) == 0);
+        assert(parent_act.target == 0x68cu);
+        dir_before = env.dir_open_calls;
+        assert(photo_lut_entry(page_buf) == 0);
+        assert(env.dir_open_calls == dir_before);
+        assert(u16_eq(env.row_widgets[0].wide_text, (const uint16_t *)u"LUT 已关闭或 >10 fps"));
+        assert(u16_eq(env.status_widget.wide_text, (const uint16_t *)u"LUT 不可用"));
+        assert(photo_lut_activate(&act) == 0);
+        assert(photo_lut_exit(page_buf) == 0);
+    }
+    static const uint32_t allowed_modes[] = {0u, 2u};
+    for (size_t idx = 0u; idx < sizeof(allowed_modes) / sizeof(allowed_modes[0]); ++idx) {
+        uint32_t mode = allowed_modes[idx];
+        v71r7_host_set_lut_release_mode(mode);
+        assert(v71r7_lut_cont_speed_allowed() == 1);
+        assert(v71r7_photo_menu_lookup_text(PHOTO_LANG_EN, 0x1F42u, &txt, &tbytes) == 1);
+        assert(u16_eq(txt, (const uint16_t *)u"Select LUT"));
+        assert(env.parent_disabled == 0u);
+        photo_ui_sync_parent_gate();
+        assert(env.parent_disabled == 0u);
+        parent_act.target = PHOTO_LUT_PAGE;
+        assert(photo_lut_parent_activate(&parent_act) == 0);
+        assert(parent_act.target == PHOTO_LUT_PAGE);
+    }
+    v71r7_host_set_lut_release_mode(0u);
+
     /* 6d. LUT IPC ops 65..68 (GET_STATE, SET_CFG, CLEAR_LUT, RESET_PREVIEW) */
     V71r7LutIpcState st;
     uint32_t rbytes = (uint32_t)sizeof(st);
@@ -1902,6 +2074,34 @@ static void test_suite6_r4_ipc_dormant_flight_row47(void) {
     assert(v71r7_lut_ipc_service_call(V71R7_LUT_OP_SET_CFG, &cfg, sizeof(cfg), NULL, &rbytes) == 0);
     pump_slices(12);
     assert(g_b1.lut_prepares == 2 && g_b1.lut_active == 1);
+
+    /* Playback takes the table of a large LUT: the worker waits for the pool, then loads the LUT again. */
+    __atomic_fetch_or(&v71r7_anchor()->flags, V71R7_ANCHOR_FLAG_POOL_SUSPENDED, __ATOMIC_ACQ_REL);
+    g_b1.lut_active = 0;
+    g_b1.table_lost = 1;
+    pump_slices(12);
+    assert(g_b1.lut_prepares == 2 && g_b1.lut_active == 0);
+    assert(photo_lut_status().phase == PHOTO_QUEUED);
+    __atomic_fetch_and(&v71r7_anchor()->flags, ~V71R7_ANCHOR_FLAG_POOL_SUSPENDED, __ATOMIC_ACQ_REL);
+    pump_slices(12);
+    assert(g_b1.lut_prepares == 3 && g_b1.lut_active == 1);
+    assert(photo_lut_status().phase == PHOTO_READY);
+
+    /* Disable-NP3 flag is tied to <=10 fps LUT stage activity for the i-menu gate. */
+    v71r7_host_set_lut_release_mode(0u);
+    cfg.np3_off = 1u;
+    assert(v71r7_lut_ipc_service_call(V71R7_LUT_OP_SET_CFG, &cfg, sizeof(cfg), NULL, &rbytes) == 0);
+    assert((v71r7_anchor()->flags & V71R7_ANCHOR_FLAG_NP3_OFF) != 0u);
+    assert(photo_service_np3_disabled() == 1);
+    v71r7_host_set_lut_release_mode(1u);
+    assert(photo_service_np3_disabled() == 0);
+    v71r7_host_set_lut_release_mode(2u);
+    assert(photo_service_np3_disabled() == 1);
+    v71r7_host_set_lut_release_mode(0u);
+    cfg.np3_off = 0u;
+    assert(v71r7_lut_ipc_service_call(V71R7_LUT_OP_SET_CFG, &cfg, sizeof(cfg), NULL, &rbytes) == 0);
+    assert((v71r7_anchor()->flags & V71R7_ANCHOR_FLAG_NP3_OFF) == 0u);
+    assert(photo_service_np3_disabled() == 0);
 
     /* RESET_PREVIEW: healthy -> calls pool_suspend + pool_resume; quarantined -> returns -5 (FX_BUSY)! */
     assert(v71r7_lut_ipc_service_call(V71R7_LUT_OP_RESET_PREVIEW, NULL, 0u, NULL, &rbytes) == 0);

@@ -42,7 +42,7 @@ const uint32_t lut_dial_text_name = 0x1F4B, lut_dial_text_help = 0x1F4C, lut_dia
 
 /* ---- the card and lut-3d ---- */
 enum { FOLDERS = 23, FILES = 45 };
-static int g_enabled = 1, g_files = FILES, g_scan_error, g_scans;
+static int g_enabled = 1, g_files = FILES, g_scan_error, g_scans, g_np3_disabled;
 static uint64_t g_epoch = 1;
 static uint32_t g_state;                         /* PHOTO_SERVICE_* */
 static char g_active[64], g_selected[64];
@@ -50,6 +50,7 @@ static int g_selects;
 
 int photo_service_enabled(void) { return g_enabled; }
 uint32_t photo_service_state(void) { return g_state; }
+int photo_service_np3_disabled(void) { return g_np3_disabled; }
 uint64_t photo_gui_epoch(void) { return g_epoch; }
 int photo_name_compare(const char *a, const char *b) { return strcasecmp(a, b); }
 
@@ -515,6 +516,14 @@ static void test_imenu(void)
     z8_imenu_set_overlay(0, 0);
     assert(lut_dial_tile_disabled(1, 79, 3) == 0 && lut_dial_tile_disabled(1, 165, 3) == 1 && lut_dial_tile_disabled(0, 79, 4) == 0);
     assert(lut_dial_tile_icon(3, NULL) == lut_dial_icon_lut && !lut_dial_tile_icon(4, NULL) && lut_dial_tile_title() == PHOTO_SERVICE_TEXT_TITLE);
+    g_function[0][4] = 0x1f;                      /* Picture Control tile */
+    g_np3_disabled = 1;
+    assert(lut_dial_tile_disabled(0, 79, 4) == 1);
+    assert(lut_dial_tile_disabled(0, 79, 5) == 0);
+    assert(lut_dial_tile_disabled(0, 165, 4) == 0);
+    g_np3_disabled = 0;
+    assert(lut_dial_tile_disabled(0, 79, 4) == 0);
+    g_function[0][4] = 0;
     g_dial_index = 0;
 
     words[0] = 0x8001; words[1] = 3;             /* OK counts once while it is down, and nobody else sees it */

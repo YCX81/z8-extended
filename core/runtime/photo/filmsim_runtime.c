@@ -47,7 +47,7 @@
 static inline int rt_lut_is_active(void)
 {
 #if FS_HAS_V71R7
-    return v71r7_lut_is_active(0, 0);
+    return v71r7_lut_is_active(0);
 #else
     return 0;
 #endif
@@ -56,7 +56,7 @@ static inline int rt_lut_is_active(void)
 static inline int rt_still_lut_is_active(void)
 {
 #if FS_HAS_V71R7
-    return v71r7_lut_is_active_for(V71R7_LUT_STAGE_STILL, 0, 0);
+    return v71r7_lut_is_active_for(V71R7_LUT_STAGE_STILL, 0);
 #else
     return 0;
 #endif
@@ -65,7 +65,7 @@ static inline int rt_still_lut_is_active(void)
 static inline int rt_live_lut_is_active(uint32_t *gen_out)
 {
 #if FS_HAS_V71R7
-    return v71r7_lut_is_active_for(V71R7_LUT_STAGE_LIVE, gen_out, 0);
+    return v71r7_lut_is_active_for(V71R7_LUT_STAGE_LIVE, gen_out);
 #else
     if (gen_out) *gen_out = 0u;
     return 0;
@@ -97,12 +97,11 @@ static inline void rt_neon_probe_once(void)
 #endif
 }
 
-static inline void rt_lut_bind_xm6(struct z8_xm6_bridge *b, uint8_t mode)
+static inline void rt_lut_exact_step(void)
 {
 #if FS_HAS_V71R7
-    v71r7_lut_bind_xm6(b, mode);
+    (void)v71r7_lut_exact_step();
 #else
-    (void)b; (void)mode;
 #endif
 }
 
@@ -907,7 +906,6 @@ static __attribute__((minsize)) void filmsim_publish_cfg(struct filmsim_runtime_
     atomic_store_explicit(&ctx->cfg_active, active, memory_order_release);
     atomic_store_explicit(&ctx->dormant, is_dormant, memory_order_release);
 
-    rt_lut_bind_xm6(&ctx->xm6, cfg->xm6_mode);
     int wy_en = (active && cfg->wysiwyg_preview == Z8_WYSIWYG_ON) ? 1 : 0;
     rt_layer0_notify_wysiwyg(
         (wy_en && z8_filmsim_cfg_needs_hdf(cfg))
@@ -1552,6 +1550,10 @@ static void filmsim_photo_worker_entry(void *arg)
         }
         if (hda) {
             rev_did |= z8_hdf_async_review_fast_step(hda);
+        }
+        if (!rev_did && !hda_did && p0 == Z8_NFSP_IDLE && p1 == Z8_NFSP_IDLE &&
+            rt_still_lut_is_active()) {
+            rt_lut_exact_step();
         }
         uint32_t delay_ms = 1u;
         if (!rev_did && !hda_did && p0 == Z8_NFSP_IDLE && p1 == Z8_NFSP_IDLE) {
@@ -2459,6 +2461,47 @@ static int filmsim_wysiwyg_apply_grain_nv12(void *opaque,
                                                     width, height, y_stride, 0u,
                                                     0, 0);
 }
+
+/* V71.8 pair the 30 Hz live grain phase with Layer 0's Stage 0 LUT pass.
+ * The caller invokes the matching release after the LUT SMP stripes finish. */
+const int8_t *filmsim_runtime_wysiwyg_lut_grain_acquire(void)
+{
+    struct filmsim_runtime_context *ctx = filmsim_ctx_get();
+    if (!ctx || !rt_neon_allowed() || !filmsim_reader_enter(ctx)) {
+        return 0;
+    }
+    if (atomic_load_explicit(&ctx->stopped, memory_order_acquire) ||
+        atomic_load_explicit(&ctx->pool_suspended, memory_order_acquire)) {
+        filmsim_reader_leave(ctx);
+        return 0;
+    }
+
+    Z8FilmSimConfig cfg;
+    uint32_t active = 0u;
+    filmsim_resolve_live_cfg(ctx, &cfg, &active, 0);
+    if (!active || cfg.wysiwyg_preview != Z8_WYSIWYG_ON ||
+        cfg.live_link == Z8_LIVE_LINK_ON || cfg.hdf_level != Z8_HDF_OFF ||
+        !z8_filmsim_cfg_needs_grain(&cfg) || !ctx->zf_maps_loaded) {
+        filmsim_reader_leave(ctx);
+        return 0;
+    }
+    if (!filmsim_ensure_wy_gtile_ready(ctx, &cfg)) {
+        filmsim_reader_leave(ctx);
+        return 0;
+    }
+
+    uint32_t pool_bytes = ctx->wy_gtile_ready & FS_WY_GTILE_CAP_MASK;
+    uint32_t phase_key = (uint32_t)(z8_fs_plat_time_us() / FS_WY_GRAIN_CADENCE_US);
+    return filmsim_gtile_pick_slice(ctx->wy_gtile_buf, pool_bytes, phase_key);
+}
+
+void filmsim_runtime_wysiwyg_lut_grain_release(void)
+{
+    struct filmsim_runtime_context *ctx = filmsim_ctx_get();
+    if (ctx) {
+        filmsim_reader_leave(ctx);
+    }
+}
 #endif /* FS_HAS_V71R7 */
 
 /* ---- C 4.67 Native Async HDF ('HDA1') Platform & Hardware Ops ---- */
@@ -3036,8 +3079,7 @@ static struct filmsim_runtime_context *filmsim_ensure_context(void)
 #endif
 
 #if FS_HAS_V71R7
-    /* Bind XM6 bridge for Stage 0 1D separable Op12 & register Layer 0 WYSIWYG provider ops */
-    v71r7_lut_bind_xm6(&ctx->xm6, ctx->cfg.xm6_mode);
+    /* Register Layer 0 WYSIWYG provider ops. */
     (void)v71r7_layer0_init();
     V71r7WysiwygOps wops = {
         .ctx                      = ctx,

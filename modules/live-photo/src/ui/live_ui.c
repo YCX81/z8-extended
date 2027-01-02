@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "../../../../core/runtime/media/overlay.inc"
 
+extern void photo_ui_sync_parent_gate(void);
+
 __attribute__((minsize)) void *live_ui_engine_get(void) {UiState *u=ui();return u?atomic_load_explicit(&u->engine,memory_order_acquire):0;}
 __attribute__((minsize)) _Atomic(void *) *live_ui_filmsim_context_slot(void) {UiState *u=ui();return u?&u->filmsim_context:0;}
 /* Called only while an explicit stock codec handoff is pending. Photo REC
@@ -266,6 +268,7 @@ __attribute__((minsize))
 void live_ui_poll(void) {
     UiState *u=ui();if(!u)return;
     if(atomic_load(&u->shutdown)){z8_nf_ptp_quiesce();filmsim_runtime_on_stop();hide(u);return;}
+    photo_ui_sync_parent_gate();
     overlay_poll_services(u);
     /* FilmSim MUST ALWAYS be polled unconditionally, independent of livephoto.wlm! */
     filmsim_runtime_ui_poll();

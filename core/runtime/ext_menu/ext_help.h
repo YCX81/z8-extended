@@ -26,7 +26,7 @@ static const ExtLabel4 *help_for_row(uint32_t view, uint32_t feature, uint32_t r
         [VIEW_ROOT] = {H_live,H_film,H_lut,H_slots,H_vertical,H_sq,H_face,H_af,H_diag},
         [VIEW_LIVE] = {H_back,H_live,H_lp_fmt,H_mute,H_key,H_store},
         [VIEW_FILMSIM] = {H_back,H_grain,H_strength,H_size,H_sharp,H_hdf,H_mist,H_flive,H_preview},
-        [VIEW_LUT] = {H_back,H_master,H_lp,H_jpeg,H_clip,H_clear,H_pool,H_path},
+        [VIEW_LUT] = {H_back,H_master,H_lp,H_jpeg,H_clip,H_np3,H_clear,H_pool,H_path},
         [VIEW_C64] = {H_back,H_limit,H_hide_c20,H_c64_del,H_drive,H_sync,H_usage,H_card},
         [VIEW_C64_DEL] = {H_back,H_c64_del_item},
         [VIEW_SQ] = {H_back,H_speed,H_rate,H_normal,H_g2,H_g1},

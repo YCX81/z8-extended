@@ -113,29 +113,93 @@ void v71r7_lut_stream_abort(void *stream_handle)
     (void)stream_handle;
 }
 
+int v71r7_lut_stream_is_large(void *stream_handle)
+{
+    (void)stream_handle;
+    return 0;
+}
+
+uint8_t *v71r7_lut_stream_slab_hold(void *stream_handle)
+{
+    (void)stream_handle;
+    return NULL;
+}
+
+void v71r7_lut_stream_slab_drop(void *stream_handle) { (void)stream_handle; }
+int v71r7_lut_take_table_loss(void) { return 0; }
+
+uint32_t v71r7_lut_stream_large_pages(void *stream_handle)
+{
+    (void)stream_handle;
+    return 0u;
+}
+
+uint32_t v71r7_lut_stream_grid(void *stream_handle)
+{
+    (void)stream_handle;
+    return 0u;
+}
+
+void *v71r7_lut_stream_begin_pass(uint32_t generation, uint32_t pass,
+                                  FxZ8LutProgress *prog_out)
+{
+    (void)generation; (void)pass; (void)prog_out;
+    return NULL;
+}
+
+int v71r7_lut_stream_needs_second_pass(void *stream_handle)
+{
+    (void)stream_handle;
+    return 0;
+}
+
+uint32_t v71r7_lut_stream_large_generate(void *stream_handle, uint32_t first_page,
+                                         uint32_t page_count, uint32_t *out)
+{
+    (void)stream_handle; (void)first_page; (void)page_count; (void)out;
+    return 0u;
+}
+
+uint32_t v71r7_lut_stream_large_merge(void *stream_handle, uint32_t first_page,
+                                      uint32_t page_count, uint32_t *pages)
+{
+    (void)stream_handle; (void)first_page; (void)page_count; (void)pages;
+    return 0u;
+}
+
+int v71r7_lut_stream_finish_large(void *stream_handle, FxZ8LutProgress *prog_out)
+{
+    (void)stream_handle; (void)prog_out;
+    return -1;
+}
+
+int v71r7_lut_stream_commit_large(void *stream_handle, const char *path,
+                                  uint32_t generation, FxZ8LutProgress *prog_out)
+{
+    (void)stream_handle; (void)path; (void)generation; (void)prog_out;
+    return -1;
+}
+
+void *v71r7_lut_cache_begin(uint32_t grid, uint32_t generation,
+                            FxZ8LutProgress *prog_out)
+{
+    (void)grid; (void)generation; (void)prog_out;
+    return NULL;
+}
+
 void v71r7_lut_clear_active(void)
 {
 }
 
-int v71r7_lut_is_active(uint32_t *gen_out, int *is_1d_separable_out)
+int v71r7_lut_is_active(uint32_t *gen_out)
 {
     if (gen_out) *gen_out = 0u;
-    if (is_1d_separable_out) *is_1d_separable_out = 0;
     return 0;
 }
 
-int v71r7_lut_is_active_for(uint32_t stage_bit, uint32_t *gen_out, int *is_1d_separable_out)
+int v71r7_lut_is_active_for(uint32_t stage_bit, uint32_t *gen_out)
 {
     (void)stage_bit;
-    if (gen_out) *gen_out = 0u;
-    if (is_1d_separable_out) *is_1d_separable_out = 0;
-    return 0;
-}
-
-int v71r7_lut_get_active_curves(uint16_t curves_out[3][256], uint8_t source_out[3],
-                                uint32_t *gen_out)
-{
-    (void)curves_out; (void)source_out;
     if (gen_out) *gen_out = 0u;
     return 0;
 }
@@ -146,9 +210,52 @@ int v71r7_lut_get_active_path(char path_out[FX_Z8_LUT_PATH_BYTES])
     return 0;
 }
 
-void v71r7_lut_bind_xm6(struct z8_xm6_bridge *bridge, uint8_t xm6_mode)
+int v71r7_lut_exact_step(void) { return 0; }
+int v71r7_lut_exact_release(void) { return 1; }
+const struct V71r7StillTable *v71r7_lut_still_acquire(uint32_t generation)
 {
-    (void)bridge; (void)xm6_mode;
+    (void)generation;
+    return 0;
+}
+void v71r7_lut_still_release(const struct V71r7StillTable *table) { (void)table; }
+void v71r7_lut_still_prepare(const struct V71r7StillTable *table,
+                             const uint8_t *sc, uint32_t width,
+                             uint32_t height, uint32_t stride)
+{
+    (void)table; (void)sc; (void)width; (void)height; (void)stride;
+}
+int v71r7_lut_review_nv16(uint32_t gen, uint8_t *y, uint8_t *uv,
+                          uint32_t width, uint32_t height, uint32_t pitch)
+{
+    (void)gen; (void)y; (void)uv; (void)width; (void)height; (void)pitch;
+    return 0;
+}
+int v71r7_lut_review_nv16_cached(uint32_t gen, uint8_t *y, uint8_t *uv,
+                                 uint32_t width, uint32_t height, uint32_t pitch,
+                                 uint32_t *cache, uint32_t *cache_gen)
+{
+    (void)gen; (void)y; (void)uv; (void)width; (void)height; (void)pitch;
+    (void)cache; (void)cache_gen;
+    return 0;
+}
+
+int v71r7_lut_still_inplace(const struct V71r7StillTable *table, uint8_t *y, uint8_t *uv,
+                            uint32_t width, uint32_t height, uint32_t ys, uint32_t uvs,
+                            uint32_t *completed)
+{
+    (void)completed;
+    (void)table; (void)y; (void)uv; (void)width; (void)height; (void)ys; (void)uvs;
+    return 0;
+}
+
+int v71r7_lut_grade_native_nv16(const V71r7Nv16Reader *reader, uint32_t generation,
+                               uint8_t *y, uint8_t *uv, uint32_t width, uint32_t height,
+                               uint32_t *cache, uint32_t *cache_gen,
+                               const struct V71r7StillTable *table)
+{
+    (void)reader; (void)generation; (void)y; (void)uv; (void)table;
+    (void)width; (void)height; (void)cache; (void)cache_gen;
+    return 0;
 }
 
 int v71r7_lut_apply_still_nv16(uint8_t *y, uint8_t *uv, uint32_t width, uint32_t height,
@@ -201,6 +308,20 @@ int v71r7_lut_apply_nv12_rows(uint8_t *y, uint8_t *uv,
 {
     (void)y; (void)uv; (void)width; (void)height; (void)y_stride; (void)uv_stride;
     (void)cache_4mib; (void)cache_gen_inout; (void)first_row; (void)end_row; (void)use_smp;
+    return 0;
+}
+
+int v71r7_lut_apply_nv12_rows_grain(uint8_t *y, uint8_t *uv,
+                                    uint32_t width, uint32_t height,
+                                    uint32_t y_stride, uint32_t uv_stride,
+                                    uint32_t *cache_4mib, uint32_t *cache_gen_inout,
+                                    uint32_t first_row, uint32_t end_row,
+                                    int use_smp,
+                                    const int8_t *grain_tile512x256)
+{
+    (void)y; (void)uv; (void)width; (void)height; (void)y_stride; (void)uv_stride;
+    (void)cache_4mib; (void)cache_gen_inout; (void)first_row; (void)end_row;
+    (void)use_smp; (void)grain_tile512x256;
     return 0;
 }
 
@@ -322,6 +443,10 @@ int v71r7_photo_menu_lookup_text(int32_t language, uint32_t text_id,
     if (text_out) *text_out = NULL;
     if (bytes_out) *bytes_out = 0u;
     return 0;
+}
+
+void photo_ui_sync_parent_gate(void)
+{
 }
 
 void v71r7_photo_menu_on_card_change(void)

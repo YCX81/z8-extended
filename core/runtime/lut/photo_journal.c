@@ -26,13 +26,24 @@ void photo_card_path(char drive, const char *relative, char *out) {
     } while (relative[i++]);
 }
 
-uint32_t photo_crc32(const uint8_t *data, size_t bytes) {
-    uint32_t crc = UINT32_MAX;
+static const uint32_t k_crc32_nibble[16] = {
+    UINT32_C(0x00000000), UINT32_C(0x1db71064), UINT32_C(0x3b6e20c8), UINT32_C(0x26d930ac),
+    UINT32_C(0x76dc4190), UINT32_C(0x6b6b51f4), UINT32_C(0x4db26158), UINT32_C(0x5005713c),
+    UINT32_C(0xedb88320), UINT32_C(0xf00f9344), UINT32_C(0xd6d6a3e8), UINT32_C(0xcb61b38c),
+    UINT32_C(0x9b64c2b0), UINT32_C(0x86d3d2d4), UINT32_C(0xa00ae278), UINT32_C(0xbdbdf21c)
+};
+
+uint32_t photo_crc32_update(uint32_t crc, const uint8_t *data, size_t bytes) {
     for (size_t i = 0; i < bytes; ++i) {
         crc ^= data[i];
-        for (unsigned bit = 0; bit < 8u; ++bit)
-            crc = (crc >> 1) ^ ((0u - (crc & 1u)) & UINT32_C(0xedb88320));
+        crc = (crc >> 4) ^ k_crc32_nibble[crc & 15u];
+        crc = (crc >> 4) ^ k_crc32_nibble[crc & 15u];
     }
+    return crc;
+}
+
+uint32_t photo_crc32(const uint8_t *data, size_t bytes) {
+    uint32_t crc = photo_crc32_update(UINT32_MAX, data, bytes);
     return ~crc;
 }
 

@@ -9,6 +9,7 @@
 #define SETTING_BANK   0x02001613u   /* custom settings bank, 0 to 3 for A to D */
 #define SETTING_TILE   0x1739u   /* function of the first tile of f1, in the bank that is in use */
 #define FUNCTION_NONE  38u
+#define FUNCTION_PICTURE_CONTROL 0x1fu
 
 #define IMENU_MODE STOCK(uint32_t, 0xA032F82A4)
 #define IMENU_TILE STOCK(uint32_t, 0xA032F84D0)  /* the focused one */
@@ -173,6 +174,9 @@ uint32_t lut_dial_release(uint32_t type, uint32_t tile)
 /* The stock code shows a tile set to None in gray. */
 uint32_t lut_dial_tile_disabled(uint32_t disabled, uint32_t mode, uint32_t tile)
 {
+    if (mode == IMENU_PHOTO && tile < 12u && photo_service_np3_disabled() &&
+        GET(SETTING_TILE + tile) == FUNCTION_PICTURE_CONTROL)
+        return 1;
     return mode == IMENU_PHOTO && imenu_bound(tile) ? 0 : disabled;
 }
 

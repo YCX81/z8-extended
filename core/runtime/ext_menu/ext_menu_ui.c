@@ -223,6 +223,7 @@ static const ExtLabel4 k_lt_master   = LABEL4("3D LUT Master", "3D LUT 总开关
 static const ExtLabel4 k_lt_prev     = LABEL4("Viewfinder Preview", "实时取景预览", "即時取景預覽", "ライブ表示");
 static const ExtLabel4 k_lt_still    = LABEL4("Still JPEG", "照片直出应用", "照片直出套用", "静止画 JPEG");
 static const ExtLabel4 k_lt_live     = LABEL4("Live Photo Video", "实况视频应用", "實況影片套用", "ライブ動画");
+static const ExtLabel4 k_lt_np3      = LABEL4("Disable NP3", "关闭 NP3", "關閉 NP3", "NP3 を無効化");
 static const ExtLabel4 k_lt_clear    = LABEL4("Clear Active LUT", "清除当前 LUT", "清除目前 LUT", "LUT を解除");
 static const ExtLabel4 k_lt_reset    = LABEL4("Reset Preview Pool", "重置预览缓冲", "重設預覽緩衝", "プレビュー再初期化");
 static const ExtLabel4 k_lt_cur      = LABEL4("Active", "当前", "目前", "現在");
@@ -504,7 +505,7 @@ static uint32_t view_row_count(uint32_t view, uint32_t feature, const ExtSnapsho
     case VIEW_MORE:        return !s->safe_bypass && EXT_HAS_MORE ? z8_feature_menus - EXT_MORE_FIRST : 0u;
     case VIEW_LIVE:        return 5u;
     case VIEW_FILMSIM:     return 8u;
-    case VIEW_LUT:         return 7u;
+    case VIEW_LUT:         return 8u;
     case VIEW_C64:         return 7u;
     case VIEW_C64_DEL:     return c64_del_layout(s->c64_used_slots, 0u, NULL, NULL, NULL, NULL);
     case VIEW_SQ:          return 5u;
@@ -646,6 +647,24 @@ typedef struct {
 #endif
 } ExtUiCtx;
 
+__attribute__((always_inline)) static inline int ext_cont_speed_allowed(void)
+{
+#if defined(Z8_MENU_SIM) || defined(EXT_MENU_HOST_TEST)
+    return 1;
+#else
+    return v71r7_lut_cont_speed_allowed();
+#endif
+}
+
+static int ext_speed_disabled_row(uint32_t view, uint32_t row, int safe_bypass)
+{
+    if (ext_cont_speed_allowed()) return 0;
+    if (view == VIEW_ROOT) return !safe_bypass && row == 2u;
+    if (view == VIEW_FILMSIM) return row >= 1u && row <= 6u;
+    if (view == VIEW_LUT) return row >= 1u && row <= 7u;
+    return 0;
+}
+
 #ifdef EXT_PRESENT_TABLES
 /* The native options and feature pages keep their own row keys. Table
  * pages use the index before hidden rows are removed. */
@@ -653,6 +672,30 @@ enum { EXT_PLUGIN_KEY = 254u };
 
 static const Z8UiPage *present_page(uint32_t view) {
     return view >= VIEW_LIVE_FORMAT ? z8ui_page(view) : NULL;
+}
+
+static int ext_page_row_index(uint32_t view, const Z8UiRow *r, uint32_t *out)
+{
+    const Z8UiPage *page = z8ui_page(view);
+    uintptr_t base;
+    uintptr_t cur;
+    uintptr_t end;
+    if (!page || !r) return 0;
+    base = (uintptr_t)page->rows;
+    cur = (uintptr_t)r;
+    end = base + (uintptr_t)page->count * sizeof(page->rows[0]);
+    if (cur < base || cur >= end || ((cur - base) % sizeof(page->rows[0])) != 0u) return 0;
+    if (out) *out = (uint32_t)((cur - base) / sizeof(page->rows[0]));
+    return 1;
+}
+
+static int ext_page_speed_gray(const ExtUiCtx *u, const Z8UiRow *r, int safe_bypass)
+{
+    uint32_t idx = 0u;
+    if (!u || !r || ext_cont_speed_allowed()) return 0;
+    if (!ext_page_row_index(u->view, r, &idx)) return 0;
+    if (u->view == VIEW_ROOT) return !safe_bypass && (idx == 1u || idx == 2u);
+    return ext_speed_disabled_row(u->view, idx, safe_bypass);
 }
 
 #ifdef Z8_UI_PLUGIN_MANAGER
@@ -1119,12 +1162,57 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
     if (entry) {
         Z8UiLine line;
         z8ui_begin(&line, lang);
-        z8ui_format(entry, s, &line);
+        uint32_t idx = 0u;
+        int speed_off = 0;
+        int speed_none = 0;
+        if (!ext_cont_speed_allowed() && ext_page_row_index(u->view, entry, &idx)) {
+            speed_off = (u->view == VIEW_ROOT && (idx == 1u || idx == 2u)) ||
+                        (u->view == VIEW_FILMSIM && (idx == 1u || idx == 5u)) ||
+                        (u->view == VIEW_LUT && idx >= 1u && idx <= 7u);
+            speed_none = (u->view == VIEW_LUT && idx == 8u);
+        }
+        if (speed_off || speed_none) {
+            z8ui_put(&line, entry->label);
+            z8ui_put_ascii(&line, ": ");
+            z8ui_put(&line, speed_none ? &z8ui_none : &z8ui_off);
+        } else {
+            z8ui_format(entry, s, &line);
+        }
         wb_cat_w(b, line.buf);
         b->arrow = entry->kind == Z8UI_KIND_LINK;
         return;
     }
 #endif
+    if (!ext_cont_speed_allowed()) {
+        if (u->view == VIEW_ROOT && (row == 1u || row == 2u)) {
+            wb_kv_lbl(b, row == 1u ? &k_r_filmsim : &k_r_lut, &k_off, lang);
+            return;
+        }
+        if (u->view == VIEW_FILMSIM) {
+            if (row == 1u) {
+                wb_kv_lbl(b, &k_fs_style, &k_off, lang);
+                return;
+            }
+            if (row == 5u) {
+                wb_kv_lbl(b, &k_fs_hdf, &k_off, lang);
+                return;
+            }
+        }
+        if (u->view == VIEW_LUT && row >= 1u && row <= 7u) {
+            const ExtLabel4 *label = row == 1u ? &k_lt_master :
+                                     row == 2u ? &k_lt_prev :
+                                     row == 3u ? &k_lt_still :
+                                     row == 4u ? &k_lt_live :
+                                     row == 5u ? &k_lt_np3 :
+                                     row == 6u ? &k_lt_clear : &k_lt_reset;
+            wb_kv_lbl(b, label, &k_off, lang);
+            return;
+        }
+        if (u->view == VIEW_LUT && row == 8u) {
+            wb_kv_lbl(b, &k_lt_cur, &k_none, lang);
+            return;
+        }
+    }
     if (s->safe_bypass && u->view == VIEW_ROOT) {
         if (row == 0u) wb_cat_w(b, pick4(&k_bp_dormant, lang));
         else if (row == 1u) wb_cat_w(b, pick4((s->bypass_reason == Z8_NF_BYPASS_SAFE_FLAG) ? &k_bp_rm_flag : &k_bp_init_dir, lang));
@@ -1220,8 +1308,9 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
         else if (row == 2u) wb_kv_lbl(b, &k_lt_prev, s->lut_state.preview_on ? &k_on : &k_off, lang);
         else if (row == 3u) wb_kv_lbl(b, &k_lt_still, s->lut_state.still_on ? &k_on : &k_off, lang);
         else if (row == 4u) wb_kv_lbl(b, &k_lt_live, s->lut_state.live_on ? &k_on : &k_off, lang);
-        else if (row == 5u) wb_cat_w(b, pick4(&k_lt_clear, lang));
-        else if (row == 6u) wb_cat_w(b, pick4(&k_lt_reset, lang));
+        else if (row == 5u) wb_kv_lbl(b, &k_lt_np3, s->lut_np3_off ? &k_on : &k_off, lang);
+        else if (row == 6u) wb_cat_w(b, pick4(&k_lt_clear, lang));
+        else if (row == 7u) wb_cat_w(b, pick4(&k_lt_reset, lang));
         else {
             if (s->lut_state.active_path[0]) wb_kv_a(b, &k_lt_cur, s->lut_state.active_path, lang);
             else wb_kv_lbl(b, &k_lt_cur, &k_none, lang);
@@ -1732,7 +1821,13 @@ static void render_view(ExtUiCtx *u, uint8_t *page, int relayout, int restore_po
         format_row(u, &snap, u->keys[i], lang, &row);
 #ifdef EXT_PRESENT_TABLES
         const Z8UiRow *entry = present_row(u->view, u->keys[i]);
-        if (entry) h = (h * 16777619u) ^ z8ui_state(entry, &snap) ^ u->keys[i];
+        if (entry) {
+            int speed_gray = ext_page_speed_gray(u, entry, snap.safe_bypass ? 1 : 0);
+            h = (h * 16777619u) ^ z8ui_state(entry, &snap) ^ (speed_gray ? 2u : 0u) ^ u->keys[i];
+        } else {
+            h = (h * 16777619u) ^
+                (ext_speed_disabled_row(u->view, u->keys[i], snap.safe_bypass ? 1 : 0) ? 2u : 0u);
+        }
 #endif
         h = (h * 16777619u) ^ ext_crc32_ieee((const uint8_t *)row.buf, (row.len+1u)*2u);
     }
@@ -1761,8 +1856,11 @@ static void render_view(ExtUiCtx *u, uint8_t *page, int relayout, int restore_po
             bind_row(page, i, lang, &wb);
 #ifdef EXT_PRESENT_TABLES
             const Z8UiRow *entry = present_row(u->view, u->keys[i]);
-            ROM_ITEM_GRAY(page, EXT_ROW_BASE_ITEM + i,
-                          entry && z8ui_state(entry, &snap) != Z8UI_SHOW);
+            int gray = entry ? (z8ui_state(entry, &snap) != Z8UI_SHOW ||
+                                ext_page_speed_gray(u, entry, snap.safe_bypass ? 1 : 0))
+                             : ext_speed_disabled_row(u->view, u->keys[i],
+                                                      snap.safe_bypass ? 1 : 0);
+            ROM_ITEM_GRAY(page, EXT_ROW_BASE_ITEM + i, gray);
 #endif
         }
         void *title = ROM_FIND_WIDGET(TITLE_WIDGET, page + 0x18u);
@@ -1950,7 +2048,8 @@ int ext_menu_activate(void *action_arg) {
     if (entry) {
         const Z8UiPage *page = present_page(u->view);
         uint8_t shown[EXT_CHILD_ROWS];
-        if (s.safe_bypass || z8ui_state(entry, &s) != Z8UI_SHOW ||
+        if (s.safe_bypass || ext_speed_disabled_row(u->view, row, s.safe_bypass ? 1 : 0) ||
+            z8ui_state(entry, &s) != Z8UI_SHOW ||
             (page && (index >= z8ui_layout(page, &s, shown) || shown[index] != row))) {
             render_view(u, u->page, 1, 0);
             return 0;
@@ -1967,6 +2066,9 @@ int ext_menu_activate(void *action_arg) {
         return 0;
     }
 #endif
+    if (ext_speed_disabled_row(u->view, row, s.safe_bypass ? 1 : 0)) {
+        return 0;
+    }
     int choosing = u->view == VIEW_OPTIONS;
     uint32_t choice = 0;
     if (choosing) {
@@ -2089,8 +2191,9 @@ int ext_menu_activate(void *action_arg) {
         else if (row == 2u) ext_cfg_apply_lut(s.lut_state.master_on, s.lut_state.preview_on ? 0u : 1u, s.lut_state.still_on, s.lut_state.live_on);
         else if (row == 3u) ext_cfg_apply_lut(s.lut_state.master_on, s.lut_state.preview_on, s.lut_state.still_on ? 0u : 1u, s.lut_state.live_on);
         else if (row == 4u) ext_cfg_apply_lut(s.lut_state.master_on, s.lut_state.preview_on, s.lut_state.still_on, s.lut_state.live_on ? 0u : 1u);
-        else if (row == 5u) ext_cfg_clear_lut();
-        else if (row == 6u) ext_cfg_reset_lut_preview();
+        else if (row == 5u) ext_cfg_apply_lut_np3_off(s.lut_np3_off ? 0u : 1u);
+        else if (row == 6u) ext_cfg_clear_lut();
+        else if (row == 7u) ext_cfg_reset_lut_preview();
         break;
 
     case VIEW_C64:

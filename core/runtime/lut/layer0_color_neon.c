@@ -11,6 +11,13 @@
 #include <string.h>
 #include "layer0_color.h"
 
+#if defined(__aarch64__) && defined(__ELF__) && !defined(V71R7_HOST_TEST)
+#define LUT_GRAIN_NEON_SECTION \
+    __attribute__((section(".filmsim.lut_grain_neon"), noinline))
+#else
+#define LUT_GRAIN_NEON_SECTION __attribute__((noinline))
+#endif
+
 #if defined(__aarch64__)
 #include <arm_neon.h>
 
@@ -159,6 +166,165 @@ static __attribute__((noinline)) void grade_nv12_pair_direct_neon(
           "cc", "memory");
 }
 
+/* V71.8 fused Stage 0 4 MiB direct LUT + Stage 2 live grain overlay.
+ * Direct-table high byte carries m = min(Y, 255-Y, 32); the live grain delta
+ * is (g * 2*m + 32) >> 6 == (g * m + 16) >> 5, which is bit-exact with the
+ * standalone live grain kernel and fits in int8 before saturating add. */
+#if defined(__aarch64__) && defined(__ELF__) && !defined(V71R7_HOST_TEST)
+__attribute__((section(".filmsim.lut_grain_neon.rodata"), aligned(16)))
+#endif
+static const _Alignas(16) uint8_t k_grain_idx[48] = {
+    /* +0  chroma (q1): even/odd CbCr pairs from {v2,v3} */
+    1u,  2u,  9u, 10u, 17u, 18u, 25u, 26u,
+    5u,  6u, 13u, 14u, 21u, 22u, 29u, 30u,
+    /* +16 Y (q0): all 16 luma bytes from {v2,v3,v4,v5} */
+    0u,  4u,  8u, 12u, 16u, 20u, 24u, 28u,
+    32u, 36u, 40u, 44u, 48u, 52u, 56u, 60u,
+    /* +32 tone (q20): high byte of each 32-bit table word */
+    3u,  7u, 11u, 15u, 19u, 23u, 27u, 31u,
+    35u, 39u, 43u, 47u, 51u, 55u, 59u, 63u
+};
+
+static LUT_GRAIN_NEON_SECTION void grade_nv12_pair_direct_grain_neon(
+    const uint8_t *table_bytes,
+    const uint8_t *sy0, const uint8_t *sy1, const uint8_t *suv,
+    uint8_t *dy0, uint8_t *dy1, uint8_t *duv,
+    size_t count, uint64_t bayer64,
+    const int8_t *grain0, const int8_t *grain1)
+{
+    size_t bulk = count & ~(size_t)7u;
+    if (bulk == 0u) {
+        return;
+    }
+
+    register const uint8_t *r_table __asm__("x0") = table_bytes;
+    register const uint8_t *r_sy0   __asm__("x1") = sy0;
+    register const uint8_t *r_sy1   __asm__("x2") = sy1;
+    register const uint8_t *r_suv   __asm__("x3") = suv;
+    register uint8_t       *r_dy0   __asm__("x4") = dy0;
+    register uint8_t       *r_dy1   __asm__("x5") = dy1;
+    register uint8_t       *r_duv   __asm__("x6") = duv;
+    register size_t         r_rem   __asm__("x7") = bulk;
+    register uint64_t       r_bayer __asm__("x8") = bayer64;
+    register const uint8_t *r_idx   __asm__("x9") = k_grain_idx;
+    register const int8_t  *r_g0    __asm__("x10") = grain0;
+    register const int8_t  *r_g1    __asm__("x11") = grain1;
+
+    __asm__ volatile(
+        "stp   x19, x20, [sp, #-16]!\n\t"
+        "ands  x7, x7, #0xfffffff8\n\t"
+        "b.eq  2f\n\t"
+        "mov   x19, x10\n\t"
+        "mov   x20, x11\n\t"
+        "ldr   q1, [x9]\n\t"
+        "ldr   q0, [x9, #16]\n\t"
+        "ldr   q20, [x9, #32]\n\t"
+        "mov   x10, #0x003f003f003f003f\n\t"
+        "mov   x9,  #0x0fc00fc00fc00fc0\n\t"
+        "1:\n\t"
+        /* --- Bayer dither + four 4 MiB page pointers --- */
+        "ldr   x11, [x3], #8\n\t"
+        "and   x12, x11, #0x8080808080808080\n\t"
+        "and   x11, x11, #0x7f7f7f7f7f7f7f7f\n\t"
+        "add   x11, x11, x8\n\t"
+        "and   x13, x11, x12\n\t"
+        "orr   x11, x11, x12\n\t"
+        "sub   x13, x13, x13, lsr #7\n\t"
+        "orr   x11, x11, x13\n\t"
+        "and   x12, x10, x11, lsr #2\n\t"
+        "and   x13, x9,  x11, lsr #4\n\t"
+        "orr   x12, x12, x13\n\t"
+        "ubfiz x13, x12, #10, #12\n\t"
+        "add   x13, x0, x13\n\t"
+        "ubfx  x14, x12, #16, #12\n\t"
+        "add   x14, x0, x14, lsl #10\n\t"
+        "ubfx  x15, x12, #32, #12\n\t"
+        "add   x15, x0, x15, lsl #10\n\t"
+        "lsr   x16, x12, #48\n\t"
+        "add   x16, x0, x16, lsl #10\n\t"
+        /* --- Top row gather -> v2/v3 --- */
+        "ldrb  w11, [x1], #8\n\t"
+        "ldurb w12, [x1, #-7]\n\t"
+        "ldurb w17, [x1, #-6]\n\t"
+        "ldr   s2,  [x13, x11, lsl #2]\n\t"
+        "ldr   w12, [x13, x12, lsl #2]\n\t"
+        "ldurb w11, [x1, #-5]\n\t"
+        "ldr   w17, [x14, x17, lsl #2]\n\t"
+        "mov   v2.s[1], w12\n\t"
+        "ldr   w11, [x14, x11, lsl #2]\n\t"
+        "ldurb w12, [x1, #-4]\n\t"
+        "orr   x17, x17, x11, lsl #32\n\t"
+        "ldurb w11, [x1, #-3]\n\t"
+        "mov   v2.d[1], x17\n\t"
+        "ldr   s3,  [x15, x12, lsl #2]\n\t"
+        "ldurb w17, [x1, #-2]\n\t"
+        "ldr   w11, [x15, x11, lsl #2]\n\t"
+        "ldurb w12, [x1, #-1]\n\t"
+        "ldr   w17, [x16, x17, lsl #2]\n\t"
+        "mov   v3.s[1], w11\n\t"
+        "ldr   w12, [x16, x12, lsl #2]\n\t"
+        "orr   x17, x17, x12, lsl #32\n\t"
+        "mov   v3.d[1], x17\n\t"
+        /* --- Bottom row gather -> v4/v5 --- */
+        "ldrb  w11, [x2], #8\n\t"
+        "ldurb w12, [x2, #-7]\n\t"
+        "ldurb w17, [x2, #-6]\n\t"
+        "ldr   s4,  [x13, x11, lsl #2]\n\t"
+        "ldr   w12, [x13, x12, lsl #2]\n\t"
+        "ldurb w11, [x2, #-5]\n\t"
+        "ldr   w17, [x14, x17, lsl #2]\n\t"
+        "mov   v4.s[1], w12\n\t"
+        "ldr   w11, [x14, x11, lsl #2]\n\t"
+        "ldurb w12, [x2, #-4]\n\t"
+        "orr   x17, x17, x11, lsl #32\n\t"
+        "ldurb w11, [x2, #-3]\n\t"
+        "mov   v4.d[1], x17\n\t"
+        "ldr   s5,  [x15, x12, lsl #2]\n\t"
+        "ldurb w17, [x2, #-2]\n\t"
+        "ldr   w11, [x15, x11, lsl #2]\n\t"
+        "ldurb w12, [x2, #-1]\n\t"
+        "ldr   w17, [x16, x17, lsl #2]\n\t"
+        "mov   v5.s[1], w11\n\t"
+        "ldr   w12, [x16, x12, lsl #2]\n\t"
+        "orr   x17, x17, x12, lsl #32\n\t"
+        "mov   v5.d[1], x17\n\t"
+        /* --- Chroma 2x2 average from two 2-reg TBLs --- */
+        "tbl   v6.16b, {v2.16b, v3.16b}, v1.16b\n\t"
+        "tbl   v7.16b, {v4.16b, v5.16b}, v1.16b\n\t"
+        "uaddl v16.8h, v6.8b, v7.8b\n\t"
+        "uaddl2 v17.8h, v6.16b, v7.16b\n\t"
+        "add   v16.8h, v16.8h, v17.8h\n\t"
+        "rshrn v6.8b, v16.8h, #2\n\t"
+        "st1   {v6.8b}, [x6], #8\n\t"
+        /* --- Extract 16 output Y + 16 tone bytes from four LUT regs --- */
+        "tbl   v16.16b, {v2.16b, v3.16b, v4.16b, v5.16b}, v0.16b\n\t"
+        "tbl   v17.16b, {v2.16b, v3.16b, v4.16b, v5.16b}, v20.16b\n\t"
+        /* --- Grain apply: delta = (g * min(Y,255-Y,32) + 16) >> 5 --- */
+        "ld1   {v4.d}[0], [x19], #8\n\t"
+        "ld1   {v4.d}[1], [x20], #8\n\t"
+        "smull v2.8h, v4.8b, v17.8b\n\t"
+        "smull2 v3.8h, v4.16b, v17.16b\n\t"
+        "srshr v2.8h, v2.8h, #5\n\t"
+        "srshr v3.8h, v3.8h, #5\n\t"
+        "sqxtn v2.8b, v2.8h\n\t"
+        "sqxtn2 v2.16b, v3.8h\n\t"
+        "usqadd v16.16b, v2.16b\n\t"
+        "st1   {v16.8b}, [x4], #8\n\t"
+        "st1   {v16.d}[1], [x5], #8\n\t"
+        /* --- Loop control --- */
+        "subs  x7, x7, #8\n\t"
+        "b.ne  1b\n\t"
+        "2:\n\t"
+        "ldp   x19, x20, [sp], #16\n\t"
+        : "+r"(r_sy0), "+r"(r_sy1), "+r"(r_suv),
+          "+r"(r_dy0), "+r"(r_dy1), "+r"(r_duv),
+          "+r"(r_rem), "+r"(r_idx), "+r"(r_g0), "+r"(r_g1)
+        : "r"(r_table), "r"(r_bayer)
+        : "x12", "x13", "x14", "x15", "x16", "x17",
+          "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v20",
+          "cc", "memory");
+}
+
 __attribute__((noinline))
 void layer0_grade_nv12_planes_neon(const JpegCube *cube, uint32_t *cache,
                                    const Layer0Frame *frame,
@@ -221,6 +387,131 @@ void layer0_grade_nv12_planes_neon(const JpegCube *cube, uint32_t *cache,
         dy0 += dy_stride * 2u;
         duv += duv_stride;
     }
+}
+
+static inline int32_t lut_grain_tail_asr(int32_t v, unsigned shift)
+{
+    uint32_t u = (uint32_t)v;
+    uint32_t sign = (v < 0) ? (~0U << (32U - shift)) : 0U;
+    return (int32_t)((u >> shift) | sign);
+}
+
+static LUT_GRAIN_NEON_SECTION uint8_t lut_grain_tail_apply(uint8_t y, int8_t g)
+{
+    uint32_t lo = (uint32_t)y << 1;
+    uint32_t hi = (255u - (uint32_t)y) << 1;
+    uint32_t tone = (lo < hi) ? lo : hi;
+    if (tone > 64u) {
+        tone = 64u;
+    }
+    int32_t delta = lut_grain_tail_asr((int32_t)g * (int32_t)tone + 32, 6U);
+    int32_t out = (int32_t)y + delta;
+    if (out < 0) return 0U;
+    if (out > 255) return 255U;
+    return (uint8_t)out;
+}
+
+static LUT_GRAIN_NEON_SECTION void layer0_grade_nv12_pair_tail_grain(
+    uint8_t *dy0, uint8_t *dy1, unsigned width,
+    const int8_t *grain0, const int8_t *grain1)
+{
+    for (unsigned x = 0u; x < width; ++x) {
+        dy0[x] = lut_grain_tail_apply(dy0[x], grain0[x]);
+        dy1[x] = lut_grain_tail_apply(dy1[x], grain1[x]);
+    }
+}
+
+LUT_GRAIN_NEON_SECTION
+void layer0_grade_nv12_planes_neon_grain(const JpegCube *cube, uint32_t *cache,
+                                         const Layer0Frame *frame,
+                                         unsigned first_row, unsigned end_row,
+                                         const int8_t *grain_tile512x256)
+{
+    if (!grain_tile512x256) {
+        layer0_grade_nv12_planes_neon(cube, cache, frame, first_row, end_row);
+        return;
+    }
+    if (!cache || !frame || !frame->src_y || !frame->src_uv ||
+        !frame->dst_y || !frame->dst_uv) {
+        return;
+    }
+
+    unsigned width = frame->width & ~1u;
+    size_t sy_stride  = frame->src_y_stride  ? frame->src_y_stride  : frame->width;
+    size_t suv_stride = frame->src_uv_stride ? frame->src_uv_stride : frame->width;
+    size_t dy_stride  = frame->dst_y_stride  ? frame->dst_y_stride  : frame->width;
+    size_t duv_stride = frame->dst_uv_stride ? frame->dst_uv_stride : frame->width;
+    if (end_row > frame->height) {
+        end_row = frame->height;
+    }
+    end_row &= ~1u;
+    unsigned row0 = first_row & ~1u;
+    if (row0 >= end_row || width == 0u) {
+        return;
+    }
+
+    /* Fast 64-bit GPR source loads and lane grain loads require matching
+     * alignment. Any odd geometry falls back to the scalar fused path. */
+    if (__builtin_expect((((uintptr_t)frame->src_y | (uintptr_t)frame->src_uv |
+                           sy_stride | suv_stride) & 7u) != 0u ||
+                         (((uintptr_t)grain_tile512x256) & 7u) != 0u, 0)) {
+        layer0_grade_nv12_planes_grain(cube, cache, frame, first_row, end_row,
+                                       grain_tile512x256);
+        return;
+    }
+
+    const uint8_t *table_bytes = (const uint8_t *)cache;
+    const uint8_t *sy0 = frame->src_y  + (size_t)row0 * sy_stride;
+    const uint8_t *suv = frame->src_uv + (size_t)(row0 >> 1) * suv_stride;
+    uint8_t       *dy0 = frame->dst_y  + (size_t)row0 * dy_stride;
+    uint8_t       *duv = frame->dst_uv + (size_t)(row0 >> 1) * duv_stride;
+
+    for (unsigned row = row0; row < end_row; row += 2u) {
+        const uint8_t *sy1 = sy0 + sy_stride;
+        uint8_t       *dy1 = dy0 + dy_stride;
+        unsigned row_phase = row & 2u;
+        uint64_t bayer64 = row_phase ? UINT64_C(0x0101030301010303)
+                                     : UINT64_C(0x0202000002020000);
+        const int8_t *trow0 = grain_tile512x256 + (size_t)(row & 255u) * 512u;
+        const int8_t *trow1 = trow0 + 512u;
+        uint32_t gx = ((row >> 8) * 192u) & 511u;
+
+        unsigned x = 0u;
+        while (x < width) {
+            unsigned seg = 512u - gx;
+            if (seg > width - x) {
+                seg = width - x;
+            }
+            unsigned sb = seg & ~7u;
+            if (sb != 0u) {
+                grade_nv12_pair_direct_grain_neon(
+                    table_bytes,
+                    sy0 + x, sy1 + x, suv + x,
+                    dy0 + x, dy1 + x, duv + x,
+                    sb, bayer64, trow0 + gx, trow1 + gx);
+            }
+            if (sb < seg) {
+                unsigned tx = x + sb;
+                unsigned tw = seg - sb;
+                layer0_grade_nv12_pair_direct(
+                    cache, sy0 + tx, sy1 + tx, suv + tx,
+                    dy0 + tx, dy1 + tx, duv + tx, tw, row_phase);
+                layer0_grade_nv12_pair_tail_grain(
+                    dy0 + tx, dy1 + tx, tw,
+                    trow0 + gx + sb, trow1 + gx + sb);
+            }
+            x += seg;
+            gx = 0u;
+        }
+
+        sy0 += sy_stride * 2u;
+        suv += suv_stride;
+        dy0 += dy_stride * 2u;
+        duv += duv_stride;
+    }
+
+    layer0_lut_dcache_clean_y_rows(frame->dst_y, (uint32_t)dy_stride,
+                                   width, row0, end_row);
 }
 
 /* ---- V71.7-r7 528 KiB L2-Resident 64x64x33 Baked YCbCr 3D LUT (Host Test Only in r8) ---- */
@@ -476,6 +767,16 @@ void layer0_grade_nv12_planes_neon(const JpegCube *cube, uint32_t *cache,
                                    unsigned first_row, unsigned end_row)
 {
     layer0_grade_nv12_planes(cube, cache, frame, first_row, end_row);
+}
+
+LUT_GRAIN_NEON_SECTION
+void layer0_grade_nv12_planes_neon_grain(const JpegCube *cube, uint32_t *cache,
+                                         const Layer0Frame *frame,
+                                         unsigned first_row, unsigned end_row,
+                                         const int8_t *grain_tile512x256)
+{
+    layer0_grade_nv12_planes_grain(cube, cache, frame, first_row, end_row,
+                                   grain_tile512x256);
 }
 
 #ifdef V71R7_HOST_TEST

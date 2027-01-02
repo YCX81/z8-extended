@@ -28,6 +28,7 @@ enum {
 /* ---- any task ---- */
 int photo_service_enabled(void);         /* the LUT master switch is on and the module can work */
 uint32_t photo_service_state(void);      /* PHOTO_SERVICE_* */
+int photo_service_np3_disabled(void);    /* LUT photo active <=10 fps with Disable NP3 on */
 uint64_t photo_gui_epoch(void);
 /* Select a file. Loading goes on in the background. Returns 0 if the card is not the one of `epoch`. */
 uint32_t photo_lut_select(const char *path, uint64_t epoch);

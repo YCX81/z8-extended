@@ -526,7 +526,10 @@ def generate_c_source(main_bytes: bytes) -> Tuple[str, Dict]:
     lines.append("/* Row 47 Select LUT activation event program (0xBA0 = 93 x 32 B -> target Page 0x5D6) */")
     lines.append("const V71r7MenuEventEntry v71r7_photo_parent_lut_event_prog[93] = {")
     for idx, (ev, cb, guard, tgt) in enumerate(parent_lut_prog):
-        cb_s = f"(PhotoMenuCallback)(uintptr_t)UINT64_C({cb:#x})" if cb else "NULL"
+        if idx in PARENT_ACTIVATIONS:
+            cb_s = "photo_lut_parent_activate"
+        else:
+            cb_s = f"(PhotoMenuCallback)(uintptr_t)UINT64_C({cb:#x})" if cb else "NULL"
         lines.append(f"    {{ UINT64_C({ev:#x}), {cb_s}, UINT64_C({guard:#x}), UINT64_C({tgt:#x}) }},")
     lines.append("};")
     lines.append("")

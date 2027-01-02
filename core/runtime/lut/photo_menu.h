@@ -62,8 +62,13 @@ enum {
     PHOTO_DIR_BUF_BYTES       = (PHOTO_DIR_BYTES + 63u) & ~63u,
     PHOTO_PATH_BYTES          = 12u + FX_Z8_LUT_PATH_BYTES,
     PHOTO_CACHE_FILES         = 512u,
-    PHOTO_MAX_CUBE_BYTES      = 2u * 1024u * 1024u,
+    PHOTO_MAX_CUBE_BYTES      = 1024u * 1024u * 1024u,
     PHOTO_CUBE_CHUNK_BYTES    = 16384u,
+    PHOTO_CACHE_CHUNK_BYTES   = 32768u,
+    PHOTO_LUT_CACHE_FOOTER    = 128u,
+    PHOTO_LUT_CACHE_PAGES     = 65536u,
+    PHOTO_LUT_CACHE_VERSION   = 3u,
+    PHOTO_LUT_CACHE_SAMPLE    = 4096u,
     PHOTO_WORKER_STACK_BYTES  = 32768u,
     PHOTO_WORKER_PRIORITY     = 30u,
     PHOTO_WORKER_CPU2_PROC    = 3u,   /* 1-based: 1=CPU0, 2=CPU1, 3=CPU2 */
@@ -263,6 +268,8 @@ typedef struct {
     uint32_t (*file_close)(void *user, int32_t fd);
     uint32_t (*file_remove)(void *user, const char *path);
     uint32_t (*file_rename)(void *user, const char *from, const char *to);
+    uint32_t (*file_seek)(void *user, int32_t fd, int64_t offset,
+                          uint32_t origin, uint64_t *pos);
     uint32_t (*dir_open)(void *user, const char *path, int32_t *fd);
     uint32_t (*dir_next)(void *user, int32_t fd, void *entry_buf);
     uint32_t (*dir_close)(void *user, int32_t fd);
@@ -307,6 +314,7 @@ typedef struct {
     void    *(*font_record_ptr)(void *user, uint32_t font);
     void    *(*text_record_ptr)(void *user, uint32_t index);
     void    *(*disabled_flags_ptr)(void *user);
+    void     (*parent_disable)(void *user, uint32_t disable);
 } PhotoMenuPlatOps;
 #endif
 
@@ -382,6 +390,8 @@ typedef struct {
     uint32_t rear_retiring;
     uint32_t rear_presented;
     uint32_t media_fault;
+    uintptr_t parent_gate_container;
+    uint32_t parent_gate_disabled;
     uint32_t lut_generation;
     FxResult save_result;
     char     drive;
@@ -391,9 +401,24 @@ typedef struct {
     int32_t  cube_fd;
     uint32_t cube_fd_open;
     uint8_t *cube_buf;
+    void    *cube_buf_raw;
     uint32_t cube_cap;
     uint32_t cube_bytes;
     void    *cube_stream;
+    int32_t  cache_fd;
+    uint32_t cache_fd_open;
+    int32_t  pass1_fd;
+    uint32_t pass1_fd_open;
+    uint32_t parse_pass;
+    uint32_t gen_pass;
+    uint32_t two_pass;
+    uint32_t cube_resume;
+    uint32_t large_next_page;
+    uint32_t large_crc;
+    uint32_t large_generation;
+    uint32_t large_reload;
+    uint32_t source_crc;
+    uint64_t source_size;
 
     /* Directory scan & folder cache state */
     int32_t  directory;
@@ -445,6 +470,7 @@ static inline PhotoMenuCtx *photo_menu_ctx(void) {
 
 /* --- photo_journal.c --- */
 uint32_t photo_crc32(const uint8_t *data, size_t bytes);
+uint32_t photo_crc32_update(uint32_t crc, const uint8_t *data, size_t bytes);
 void     photo_card_path(char drive, const char *relative, char *out);
 FxResult photo_choice_read(const uint8_t *data, size_t bytes, PhotoChoice *out);
 FxResult photo_choice_write(const PhotoChoice *choice, uint8_t data[PHOTO_RECORD_BYTES]);
@@ -468,6 +494,8 @@ int  photo_catalog_scan_directory(const char *category, int32_t direction, const
 uint32_t photo_text_lookup(int32_t language, int32_t id, const uint16_t **text, uint32_t *bytes);
 int      v71r7_photo_menu_lookup_text(int32_t language, uint32_t text_id,
                                       const uint16_t **text_out, uint32_t *bytes_out);
+void     photo_ui_sync_parent_gate(void);
+void     photo_ui_parent_lut_row_disable(uint32_t disable);
 /* Declared in v71r7_lut_abi.h:
  *   int v71r7_photo_menu_resolve_text(uint32_t text_id, uint16_t *dst_utf16, uint32_t max_chars); */
 void     photo_ui_deactivate(void);
@@ -476,6 +504,7 @@ void     photo_lut_timer(void);
 int      photo_lut_entry(void *page);
 int      photo_lut_exit(void *page);
 int      photo_lut_refresh(void *page);
+int      photo_lut_parent_activate(void *action);
 int      photo_lut_activate(void *action);
 int      photo_lut_back_action(void *action);
 

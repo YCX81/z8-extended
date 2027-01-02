@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* V71.7 Deduplicated .cube 3D LUT Parser, Tetrahedral Interpolator & 1D Curve Compiler.
+/* V71.7 Deduplicated .cube 1D/3D LUT Parser & Tetrahedral Interpolator.
  * Adapted from PIPA's Fenestra-Z8-C311-source (GPL-3.0-only)/modules/jpeg_lut/cube.h.
  * Strictly scalar (-mgeneral-regs-only), zero FP, zero SIMD, zero .data/.bss.
  */
@@ -9,9 +9,12 @@
 #include <stdint.h>
 
 enum {
-    CUBE_MAX_GRID  = 33u,
-    CUBE_LINE      = 384u,
-    CUBE_MAX_BYTES = 2u * 1024u * 1024u
+    CUBE_MAX_GRID     = 33u,
+    CUBE_COMPACT_MAX_GRID = 256u,
+    CUBE_COMPACT_16BIT_MAX_GRID = 223u,
+    CUBE_MAX_1D_SIZE  = 65536u,
+    CUBE_LINE         = 384u,
+    CUBE_MAX_BYTES    = 2u * 1024u * 1024u
 };
 
 enum {
@@ -20,26 +23,53 @@ enum {
 
 typedef struct {
     uint32_t grid, count, flags;
+    uint32_t one_d_size;
+    uint32_t one_d_next[3];
+    uint32_t one_d_index[3];
+    uint32_t one_d_rem[3];
+    uint32_t one_d_prev[3];
     int32_t  low[3], high[3];
     uint16_t axis[3][256];
     uint16_t rgb[CUBE_MAX_GRID * CUBE_MAX_GRID * CUBE_MAX_GRID][3];
+    uint8_t  one_d_curve[3][256];
+    void    *alloc_base;
 } JpegCube;
 
-void jpeg_cube_init(JpegCube *cube);
-int  jpeg_cube_line(JpegCube *cube, char *line);
-int  jpeg_cube_finish(JpegCube *cube);
-
-/* Compile a finished CUBE to a channel permutation followed by Q15 curves
- * suitable for stock XM6 Core 0 Opcode 12 (RGBLUT).
- * source[c] identifies the input axis driving output channel c.
- * Returns 1 if 1D channel-separable within +/-1 LSB across all 256 levels; 0 otherwise. */
-int  jpeg_cube_compile_curves(const JpegCube *cube, uint16_t curves[3][256], uint8_t source[3]);
-
-void jpeg_cube_rgb(const JpegCube *cube, uint8_t r, uint8_t g, uint8_t b, uint8_t out[3]);
+/* Large .cube grids live in a compact interleaved RGB table instead of the
+ * fixed JpegCube payload. Nodes are uint16_t through grid 223 and uint8_t for
+ * the remaining grids up to 256 (where 8-bit RGB inputs land on the nodes). */
+typedef struct {
+    uint32_t grid, count, flags;
+    uint32_t node_bytes, table_bytes;
+    uint32_t window_begin, window_end;
+    int32_t  low[3], high[3];
+    uint16_t axis[3][256];
+    uint8_t *nodes;
+} JpegCubeCompact;
 
 typedef struct {
     int r, g, b;
 } JpegCubeChroma;
+
+void jpeg_cube_init(JpegCube *cube);
+int  jpeg_cube_line(JpegCube *cube, char *line);
+int  jpeg_cube_finish(JpegCube *cube);
+int  jpeg_cube_probe_grid(const char *line, uint32_t *grid_out);
+
+void jpeg_cube_compact_layout(uint32_t grid, uint32_t *node_bytes, uint32_t *table_bytes);
+void jpeg_cube_compact_init(JpegCubeCompact *cube, uint32_t grid, uint8_t *nodes,
+                            uint32_t node_bytes);
+void jpeg_cube_compact_set_window(JpegCubeCompact *cube, uint32_t begin, uint32_t end);
+int  jpeg_cube_compact_line(JpegCubeCompact *cube, char *line);
+int  jpeg_cube_compact_finish(JpegCubeCompact *cube);
+void jpeg_cube_compact_rgb(const JpegCubeCompact *cube, uint8_t r, uint8_t g, uint8_t b,
+                           uint8_t out[3]);
+int  jpeg_cube_compact_sample_partial(const JpegCubeCompact *cube, unsigned luma,
+                                      JpegCubeChroma offset, uint32_t *sample_out);
+uint32_t jpeg_cube_compact_sample(const JpegCubeCompact *cube, unsigned luma,
+                                  JpegCubeChroma offset);
+
+void jpeg_cube_rgb(const JpegCube *cube, uint8_t r, uint8_t g, uint8_t b, uint8_t out[3]);
 
 static inline JpegCubeChroma jpeg_cube_chroma(unsigned cb, unsigned cr)
 {

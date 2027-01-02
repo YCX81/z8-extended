@@ -1683,15 +1683,19 @@ SECTIONS {
                  '-o', str(o_hooks)], o_hooks)
 
     if 'lut-engine' in plan['core_services']:
+        lut_page_mib = os.environ.get('Z8_LUT_PAGE_MIB', '').strip()
+        lut_page_flags = ([f'-DV71R7_LUT_PAGE_MIB={lut_page_mib}']
+                          if lut_page_mib and lut_page_mib != '0' else [])
         for rel in ('cube.c', 'cube_frame.c', 'layer0_color.c', 'lut_runtime.c'):
             o = obj / f'v71r7_b1_{rel}.o'
             b1_objs.append(o)
-            cc_pool.add([live_clang, '-Oz', '-moutline', '-mgeneral-regs-only', *b1_common,
+            cc_pool.add([live_clang, '-Oz', '-moutline', '-mgeneral-regs-only', *b1_common, *lut_page_flags,
                          '-c', str(lut_core_dir / rel), '-o', str(o)], o)
         for rel, opt in (('cube_frame_neon.c', '-Os'), ('layer0_color_neon.c', '-Oz')):
             o = obj / f'v71r7_b1_{rel}.o'
             b1_objs.append(o)
-            cc_pool.add([live_clang, opt, '-moutline', *b1_common, '-c', str(lut_core_dir / rel), '-o', str(o)], o)
+            cc_pool.add([live_clang, opt, '-moutline', *b1_common, *lut_page_flags,
+                         '-c', str(lut_core_dir / rel), '-o', str(o)], o)
         b2_flags = [
             *selection_flags,
             '--target=aarch64-none-elf', '-mcpu=cortex-a53', '-Oz', '-moutline', '-std=c11', '-ffreestanding', '-fno-builtin',

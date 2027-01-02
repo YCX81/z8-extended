@@ -1349,7 +1349,7 @@ static __attribute__((noinline)) int hda_on_thumbnail_active(Z8HdfAsyncEngine *e
     int want_lut = tr_copy.want_lut ? 1 : 0;
 #if HDA_HAS_V71R7_LUT
     if (!want_lut) {
-        want_lut = v71r7_lut_is_active_for(V71R7_LUT_STAGE_STILL, 0, 0);
+        want_lut = v71r7_lut_is_active_for(V71R7_LUT_STAGE_STILL, 0);
     }
 #endif
     struct z8_nfsp_allocation slot_blk;
