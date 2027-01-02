@@ -26,7 +26,8 @@ static void overlay_worker(void *arg)
 #endif
             ++u->poll_count;
             int sq = z8_nf_mod_enabled(Z8_NF_MOD_SQ);
-            if (sq || z8_nf_mod_enabled(Z8_NF_MOD_FACEPRIO)) {
+            int ext_ovl = z8_mf_confirm_overlay_built() ? 1 : 0;
+            if (sq || z8_nf_mod_enabled(Z8_NF_MOD_FACEPRIO) || ext_ovl) {
                 if (sq) z8_sq_imenu_poll_redraw();
                 indicator(u, 0u);
             } else if (u->display.attached || u->display_status != UINT32_MAX) {
@@ -40,7 +41,9 @@ static void overlay_worker(void *arg)
 void live_runtime_boot(void)
 {
 #if defined(Z8_NO_SQ_VIDEO) && defined(Z8_NO_FACE_PRIORITY) && defined(Z8_NO_USB_DIAG) && !defined(Z8_PHOTO_PIPELINE)
-    return; /* No resident overlay or diagnostics consumer in this build. */
+    if (!z8_mf_confirm_overlay_built()) {
+        return; /* No resident overlay or diagnostics consumer in this build. */
+    }
 #endif
     enum { STACK_BYTES = 65536 };
     UiState *u = ui();

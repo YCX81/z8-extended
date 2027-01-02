@@ -162,7 +162,8 @@ def compile_command(clang: str, directory: Path, manifest: dict, unit: str, core
         flags = NEON_CFLAGS if unit in manifest.get('neon', ()) else CFLAGS
     else:
         flags = ['--target=aarch64-none-elf', '-mcpu=cortex-a53']
-    return [clang, *flags, '-I', str(core_include), *(a for i in manifest['include'] for a in ('-I', str(directory / i))),
+    return [clang, *flags, '-I', str(core_include), '-I', str(core_include.parent / 'display/include'),
+            *(a for i in manifest['include'] for a in ('-I', str(directory / i))),
             '-c', str(directory / unit), '-o', str(out)]
 
 
@@ -290,7 +291,8 @@ def entry_points(manifest: dict) -> set[str]:
 
 
 def check_references(owners: dict[Path, str], manifests: dict[str, dict], depends: dict[str, set[str]],
-                     nm: str = 'llvm-nm', tables: Path | None = None) -> list[str]:
+                     nm: str = 'llvm-nm', tables: Path | None = None,
+                     core_exports: set[str] | tuple[str, ...] = ()) -> list[str]:
     """Modules with a manifest are used through their exports and use only what they depend on.
 
     A name that no object defines comes from the linker script, such as the borders of the state of all
@@ -299,7 +301,7 @@ def check_references(owners: dict[Path, str], manifests: dict[str, dict], depend
     """
     chained = {f'{h["handler"]}_next' for m in manifests.values() for h in m['hooks'] if 'before' in h}
     by_path = {str(k): v for k, v in owners.items()}
-    defined: dict[str, set[str]] = {}
+    defined: dict[str, set[str]] = {name: {'core'} for name in core_exports}
     wanted: list[tuple[str, str]] = []
     for line in subprocess.check_output([nm, '-A', '-g', *by_path], text=True).splitlines():
         head, _, name = line.rpartition(' ')

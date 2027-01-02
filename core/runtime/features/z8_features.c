@@ -23,10 +23,21 @@ _Static_assert(offsetof(SettingsFile, value) == 16, "the layout is part of the f
 #define FILE_BYTES_SHORT 32u     /* accepted when reading */
 
 static uint32_t g_system;        /* Z8_SYSTEM_* */
+static uint32_t g_lv_face_badge; /* 1 while 60x60 Face Priority badge is shown on LiveView */
 
 uint32_t z8_system_state(void)
 {
     return __atomic_load_n(&g_system, __ATOMIC_ACQUIRE);
+}
+
+void z8_lv_face_badge_set(uint32_t active)
+{
+    __atomic_store_n(&g_lv_face_badge, active ? 1u : 0u, __ATOMIC_RELEASE);
+}
+
+uint32_t z8_lv_face_badge_active(void)
+{
+    return __atomic_load_n(&g_lv_face_badge, __ATOMIC_ACQUIRE);
 }
 
 static uint32_t file_crc(SettingsFile *f, uint32_t bytes)

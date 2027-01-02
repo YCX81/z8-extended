@@ -185,7 +185,7 @@ class GenerateTests(unittest.TestCase):
         events_only = {'events': {'tick': 'ev_tick', 'start': 'ev_start'}}
         extra = {'demo': GOOD, 'settings': settings_only, 'show': show_only, 'events': events_only, 'nothing': {}}
         shipped = [m for m in MANIFESTS if m != 'dx-fx-sim']      # verification builds only
-        cases = [([], MANIFESTS, (0, 0, 0)), (['burst-precapture'], MANIFESTS, (0, 0, 0)), (['dx-fx'], MANIFESTS, (1, 1, 0)), (shipped, MANIFESTS, (7, 6, 15)), (list(MANIFESTS), MANIFESTS, (8, 7, 15)),
+        cases = [([], MANIFESTS, (0, 0, 0)), (['burst-precapture'], MANIFESTS, (0, 0, 0)), (['dx-fx'], MANIFESTS, (1, 1, 0)), (shipped, MANIFESTS, (8, 7, 18)), (list(MANIFESTS), MANIFESTS, (9, 8, 18)),
                  (['demo'], extra, (1, 1, 2)), (['settings'], extra, (1, 0, 0)), (['events'], extra, (0, 0, 2)), (list(extra), extra, (3, 2, 4))]
         texts = [self.tables(modules, manifests) for modules, manifests, _ in cases]
         self.assertEqual([self.numbers(t) for t in texts], [n for _, _, n in cases])
@@ -405,7 +405,7 @@ class SelectionTests(unittest.TestCase):
         for nfp in (False, True):
             for chosen in itertools.chain.from_iterable(itertools.combinations(self.CHOICE, n) for n in range(len(self.CHOICE) + 1)):
                 with self.subTest(nfp=nfp, chosen=chosen):
-                    plan = build_plan(with_nfp=nfp, enable=list(chosen), disable=[m for m in self.CHOICE if m not in chosen])
+                    plan = build_plan(with_nfp=nfp, enable=list(chosen), disable=[m for m in MANIFESTS if m not in chosen])
                     modules = [m for m in chosen if m not in ('hs-rate', 'c-burst') or nfp]       # needs the pre-capture of NFP
                     self.assertEqual(plan['zone_modules'], modules)
                     areas = areas_for_plan(plan)

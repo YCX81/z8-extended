@@ -7,6 +7,7 @@
  * v71r7_anchor()->layer0_ctx (DRAM 0xA11640000).
  */
 #include "layer0_provider.h"
+#include "z8_layer0_tap.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -6119,3 +6120,67 @@ void v71r7_host_test_get_lcd_120_state(uint8_t *lcd_src_120hz_out, uint8_t *lcd_
     }
 }
 #endif
+
+int z8_layer0_latest_y_plane(Z8Layer0YPlane *out)
+{
+    if (!out) {
+        return 0;
+    }
+    const V71r7Pool0Tap *tap = v71r7_pool0_tap();
+    if (!tap || __atomic_load_n(&tap->magic, __ATOMIC_ACQUIRE) != V71R7_POOL0_TAP_MAGIC) {
+        return 0;
+    }
+    uint64_t head = __atomic_load_n(&tap->head_seq, __ATOMIC_ACQUIRE);
+    if (head == 0ULL) {
+        return 0;
+    }
+    const V71r7Pool0TapSlot *sl = &tap->slots[(head - 1ULL) & (V71R7_POOL0_TAP_SLOTS - 1U)];
+    uint64_t s1 = __atomic_load_n(&sl->seq, __ATOMIC_ACQUIRE);
+    if (s1 == 0ULL || s1 != head) {
+        return 0;
+    }
+    uint64_t y_va = __atomic_load_n(&sl->y_norm, __ATOMIC_RELAXED);
+    uint16_t fw   = __atomic_load_n(&sl->width, __ATOMIC_RELAXED);
+    uint16_t fh   = __atomic_load_n(&sl->height, __ATOMIC_RELAXED);
+    uint16_t ys   = __atomic_load_n(&sl->y_stride, __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    if (__atomic_load_n(&sl->seq, __ATOMIC_ACQUIRE) != s1) {
+        return 0;
+    }
+    if (fw < 64U || fh < 64U || fw > 4096U || fh > 4096U || ys < fw || ys > 8192U) {
+        return 0;
+    }
+    uint64_t span = (uint64_t)fh * (uint64_t)ys;
+#ifndef V71R7_HOST_TEST
+    int in_ram = (y_va >= RAM_START && y_va < RAM_END && span <= (RAM_END - y_va));
+    int in_ext = (y_va >= UINT64_C(0x840000000) && y_va < UINT64_C(0x8fff47400) &&
+                  span <= (UINT64_C(0x8fff47400) - y_va));
+    if (!in_ram && !in_ext) {
+        return 0;
+    }
+#else
+    (void)span;
+    if (!y_va) {
+        return 0;
+    }
+#endif
+    out->seq = s1;
+    out->y_va = y_va;
+    out->width = fw;
+    out->height = fh;
+    out->y_stride = ys;
+    return 1;
+}
+
+int z8_layer0_y_plane_still_valid(uint64_t seq)
+{
+    if (seq == 0ULL) {
+        return 0;
+    }
+    const V71r7Pool0Tap *tap = v71r7_pool0_tap();
+    if (!tap || __atomic_load_n(&tap->magic, __ATOMIC_ACQUIRE) != V71R7_POOL0_TAP_MAGIC) {
+        return 0;
+    }
+    const V71r7Pool0TapSlot *sl = &tap->slots[(seq - 1ULL) & (V71R7_POOL0_TAP_SLOTS - 1U)];
+    return __atomic_load_n(&sl->seq, __ATOMIC_ACQUIRE) == seq;
+}

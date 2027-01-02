@@ -255,6 +255,16 @@
       "banks": [],
       "summary": "Dual-model FACENP v3 + A1A P0 Re-ID state machine (sliding window, hysteresis, crossing recovery, P0A0 telemetry), native Photo f2 Custom Controls binding (short-press toggle / long-press 2x4 avatar grid), strict single-face center-box shoot enrollment with fast 1620x1080 zero-playback confirm, Plane 3 sky-blue VIP focus box, 5-point LAND5 alignment, voice/chime cues, and Sample Inspector Wall. Retires and zeroes .enroll_ux (0x40A06000..0x40A10000) to avoid the Legacy Movie Hook scratch alias."
     },
+    "mf-confirm": {
+      "name": "MF Assist (Non-CPU Confirm, Focus Guide & Sharpness Indicator)",
+      "path": "modules/mf-confirm",
+      "license": "GPL-3.0-only",
+      "optional": true,
+      "default_enabled": true,
+      "depends": ["core"],
+      "banks": [],
+      "summary": "Unlocks stock MF focus confirmation on non-CPU lenses, adds a Route B PDAF Focus Guide and monochrome Y-luma Sharpness Indicator for CPU and non-CPU lenses in MF mode, and exports Trap Focus state."
+    },
     "lut-dial": {
       "name": "LUT on the Front Dial with the Picture Control Button",
       "path": "modules/lut-dial",
@@ -414,11 +424,11 @@
     },
     "full": {
       "description": "All native z8-extended photography modules (Live Photo + FilmSim/HDF + 3D LUT + C64 + Portrait + Native S&Q + Bird AF + AI AF Policy/B1/CVT1/FaceNP + VIP Face Priority Re-ID + AirDrop playback sender; zero USB diagnostic hooks by default — opt in via --enable usb-diag)",
-      "modules": ["live-photo", "filmsim-hdf", "lut-3d", "c64-slots", "portrait-video", "sq-video", "dx-fx", "video-dual-card", "bird-af", "ai-af", "face-priority", "hs-rate", "lut-dial", "airdrop"]
+      "modules": ["live-photo", "filmsim-hdf", "lut-3d", "c64-slots", "portrait-video", "sq-video", "dx-fx", "video-dual-card", "bird-af", "ai-af", "face-priority", "hs-rate", "mf-confirm", "lut-dial", "airdrop"]
     },
     "core-no-lut": {
       "description": "High-framerate 60 fps profile without 3D LUT (keeps Live Photo + FilmSim/3-Style HDF + Zf Grain + C64 + Portrait + Native S&Q + Bird AF + AI AF + VIP Face Priority; links zero-overhead LUT & USB diag stubs)",
-      "modules": ["live-photo", "filmsim-hdf", "c64-slots", "portrait-video", "sq-video", "dx-fx", "video-dual-card", "bird-af", "ai-af", "face-priority", "hs-rate"]
+      "modules": ["live-photo", "filmsim-hdf", "c64-slots", "portrait-video", "sq-video", "dx-fx", "video-dual-card", "bird-af", "ai-af", "face-priority", "hs-rate", "mf-confirm"]
     },
     "bird-only": {
       "description": "Legacy 60 fps bird preset with its original selection. Use --profile core --enable bird-af for Bird AF alone.",

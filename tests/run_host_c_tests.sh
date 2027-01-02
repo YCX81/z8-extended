@@ -1124,5 +1124,59 @@ echo "Host ASan+UBSan: modules/card-wav adapter, burst types A-E, Live Photo hoo
   -o "$TMPDIR_TESTS/test_card_wav_host"
 "$TMPDIR_TESTS/test_card_wav_host"
 
+echo "Host ASan+UBSan+TSan: modules/mf-confirm gate, Route B/A signal, meter, HUD and runtime (test_mf_*_host.c)"
+"$CC" "${ASAN_FLAGS[@]}" -DV71R7_HOST_TEST=1 -pthread \
+  -I"$ROOT/core/include" -I"$ROOT/modules/mf-confirm/include" \
+  "$ROOT/tests/test_mf_confirm_gate_host.c" \
+  "$ROOT/modules/mf-confirm/src/mf_confirm_gate.c" \
+  -o "$TMPDIR_TESTS/test_mf_confirm_gate_host"
+"$TMPDIR_TESTS/test_mf_confirm_gate_host"
+
+"$CC" "${TSAN_FLAGS[@]}" -DV71R7_HOST_TEST=1 -pthread \
+  -I"$ROOT/core/include" -I"$ROOT/modules/mf-confirm/include" \
+  "$ROOT/tests/test_mf_confirm_gate_host.c" \
+  "$ROOT/modules/mf-confirm/src/mf_confirm_gate.c" \
+  -o "$TMPDIR_TESTS/test_mf_confirm_gate_host_tsan"
+"$TMPDIR_TESTS/test_mf_confirm_gate_host_tsan"
+
+"$CC" "${ASAN_FLAGS[@]}" -DV71R7_HOST_TEST=1 \
+  -I"$ROOT/modules/mf-confirm/include" \
+  "$ROOT/tests/test_mf_signal_host.c" \
+  "$ROOT/modules/mf-confirm/src/mf_signal.c" \
+  -o "$TMPDIR_TESTS/test_mf_signal_host"
+"$TMPDIR_TESTS/test_mf_signal_host"
+
+"$CC" "${ASAN_FLAGS[@]}" -DV71R7_HOST_TEST=1 \
+  -I"$ROOT/modules/mf-confirm/include" \
+  "$ROOT/tests/test_mf_meter_host.c" \
+  "$ROOT/modules/mf-confirm/src/mf_meter.c" \
+  -o "$TMPDIR_TESTS/test_mf_meter_host"
+"$TMPDIR_TESTS/test_mf_meter_host"
+
+"$CC" "${ASAN_FLAGS[@]}" -DV71R7_HOST_TEST=1 \
+  -I"$ROOT/core/include" -I"$ROOT/modules/mf-confirm/include" -I"$ROOT/core/display/include" \
+  "$ROOT/tests/test_mf_hud_host.c" \
+  "$ROOT/modules/mf-confirm/src/mf_confirm_gate.c" \
+  "$ROOT/modules/mf-confirm/src/mf_signal.c" \
+  "$ROOT/modules/mf-confirm/src/mf_meter.c" \
+  "$ROOT/modules/mf-confirm/src/mf_hud.c" \
+  "$ROOT/modules/mf-confirm/src/mf_runtime.c" \
+  "$ROOT/core/display/scene.c" "$ROOT/core/display/memory.c" "$ROOT/core/display/fx_glyph_export.c" \
+  -o "$TMPDIR_TESTS/test_mf_hud_host"
+"$TMPDIR_TESTS/test_mf_hud_host"
+
+echo "Host ASan+UBSan+TSan: core Layer 0 Y-plane tap accessor (test_layer0_tap_host.c)"
+"$CC" "${ASAN_FLAGS[@]}" -DV71R7_HOST_TEST=1 -pthread \
+  -I"$ROOT/core/include" -I"$ROOT/core/layer0" \
+  "$ROOT/tests/test_layer0_tap_host.c" \
+  -o "$TMPDIR_TESTS/test_layer0_tap_host"
+"$TMPDIR_TESTS/test_layer0_tap_host"
+
+"$CC" "${TSAN_FLAGS[@]}" -DV71R7_HOST_TEST=1 -pthread \
+  -I"$ROOT/core/include" -I"$ROOT/core/layer0" \
+  "$ROOT/tests/test_layer0_tap_host.c" \
+  -o "$TMPDIR_TESTS/test_layer0_tap_host_tsan"
+"$TMPDIR_TESTS/test_layer0_tap_host_tsan"
+
 SUITES="$(grep -oE 'test_[a-z0-9_]+\.c"' "${BASH_SOURCE[0]}" | sort -u | wc -l | tr -d ' ')"
 echo "ALL $SUITES HOST C11 ASAN+UBSAN+TSAN TEST SUITES AND THE XM6 BRIDGE TESTS PASSED!"

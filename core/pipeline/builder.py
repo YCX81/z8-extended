@@ -2241,7 +2241,8 @@ SECTIONS {{
         'live_closed_entry', 'z8_dcf_finalize', 'z8_dcf_event', 'live_writer_wrap',
         'z8_dcf_open', 'live_w5_bringup_entry', 'live_pb_dec_res_wrap', 'live_shutter_entry', 'live_dcf_dir_filter',
         'live_shutter_prepare_entry', 'live_shutter_fire_entry', 'live_shutter_dispatch',
-        'live_ui_evf_submit', 'live_review_pop',
+        'live_ui_evf_submit', 'live_ui_gui_wait_hook', 'live_ui_gui_poll_mask_hook',
+        'live_review_pop',
         'live_shutter_open', 'live_shutter_buffer', 'live_shutter_go', 'live_shutter_stop',
         'live_shutter_failure', 'live_shutter_cleanup', 'live_shutter_request_stop',
         'live_shutter_event_wait', 'live_shutter_status', 'live_shutter_volume',
@@ -2534,8 +2535,13 @@ SECTIONS {
         src = cc_pool.sources.get(o, filmsim_dir)
         object_source[o] = src.relative_to(REPO_ROOT).as_posix() if src.is_relative_to(REPO_ROOT) else ''
     depends = {mid: set(m.get('depends', ())) for mid, m in load_registry()['modules'].items()}
+    zone_core_exports = {
+        'fx_glyph', 'fx_memset', 'fx_memcpy', 'fx_memmove', 'fx_memcmp',
+        'memcpy', 'memmove', 'memset', 'memcmp',
+    }
     if bad := check_references({o: object_owner[o] for o in all_s1_objs}, selected, depends,
-                               tables=feature_objs[feature_sources.index(feature_tables)]):
+                               tables=feature_objs[feature_sources.index(feature_tables)],
+                               core_exports=zone_core_exports):
         raise ValueError('; '.join(bad))
     link_map = (s1 / 'payload.map').read_text(encoding='utf-8')
     placed = read_link_map(link_map, object_owner)
@@ -2739,10 +2745,25 @@ SECTIONS {
             s1_img[at:at + hook.size] = hook.encode(old)
             installed.append(hook)
 
-    # The compositor submit guard also protects the S&Q and Face overlays.
-    if live_enabled or sq_enabled or face_enabled:
+    # The compositor submit guard and GuiTask wait hooks protect LIVE, S&Q, Face and MF Confirm overlays.
+    if live_enabled or sq_enabled or face_enabled or 'mf-confirm' in zone_modules:
         evf_ptr_at = s0_syms['fx_native_display_profile'] + 0x100
         s1_img[evf_ptr_at - BASE:evf_ptr_at - BASE + 8] = struct.pack('<Q', symbols['live_ui_evf_submit'])
+        gui_wait_target = symbols['live_ui_gui_wait_hook']
+        for at, exp_hex in (
+            (0x403FE294, 'f775ff97'),  # GuiTask Menu/Idle loop: bl #0x403dba70
+            (0x40401274, 'ff69ff97'),  # GuiTask Shooting/LiveView main loop: bl #0x403dba70
+            (0x40507284, 'fb51fb97'),  # GuiTask Shooting/LiveView alt loop: bl #0x403dba70
+            (0x40616898, '7614f797'),  # GuiTask Movie Playback loop: bl #0x403dba70
+            (0x40618B94, 'b70bf797'),  # GuiTask Still Playback loop: bl #0x403dba70
+        ):
+            assert s1_img[at - BASE:at - BASE + 4].hex() == exp_hex, hex(at)
+            installed.append(Hook(at, 'live_ui_gui_wait_hook', gui_wait_target, 'BL'))
+            s1_img[at - BASE:at - BASE + 4] = enc_branch(at, gui_wait_target, link=True)
+        gui_poll_mask_target = symbols['live_ui_gui_poll_mask_hook']
+        assert s1_img[0x403FF520 - BASE:0x403FF520 - BASE + 4].hex() == '5471ff97', '0x403ff520'
+        installed.append(Hook(0x403FF520, 'live_ui_gui_poll_mask_hook', gui_poll_mask_target, 'BL'))
+        s1_img[0x403FF520 - BASE:0x403FF520 - BASE + 4] = enc_branch(0x403FF520, gui_poll_mask_target, link=True)
     ledger.hook_step(s1_img, installed, symbol_owner, beside='core')
     # Later composition may reuse this mutable image if an optional module is off.
     alias_linked = bytes(s1_img)

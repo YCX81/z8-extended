@@ -1,0 +1,211 @@
+{
+  "schema": "z8-extended.module/v1",
+  "id": "mf-confirm",
+  "units": [
+    "src/mf_confirm_gate.c",
+    "src/mf_signal.c",
+    "src/mf_meter.c",
+    "src/mf_hud.c",
+    "src/mf_runtime.c",
+    "src/mf_confirm_hooks.S"
+  ],
+  "include": [
+    "include"
+  ],
+  "exports": [
+    "z8_mf_confirm_get_state",
+    "z8_mf_confirm_overlay_built",
+    "z8_mf_confirm_overlay_poll",
+    "z8_mf_confirm_overlay_compose_guide",
+    "z8_mf_confirm_overlay_compose_sharp"
+  ],
+  "absent": {
+    "z8_mf_confirm_get_state": 0,
+    "z8_mf_confirm_overlay_built": 0,
+    "z8_mf_confirm_overlay_poll": 0,
+    "z8_mf_confirm_overlay_compose_guide": 0,
+    "z8_mf_confirm_overlay_compose_sharp": 0
+  },
+  "config": {
+    "magic": "ZMF1",
+    "apply": "mf_confirm_apply",
+    "values": [
+      {
+        "key": "master_enable",
+        "max": 1
+      },
+      {
+        "key": "focus_guide_3arrow",
+        "max": 2
+      },
+      {
+        "key": "sharpness_bar",
+        "max": 1
+      },
+      {
+        "key": "ring_dir",
+        "max": 1
+      }
+    ]
+  },
+  "events": {
+    "start": "mf_confirm_resume",
+    "resume": "mf_confirm_resume",
+    "shutdown": "mf_confirm_shutdown"
+  },
+  "menu": {
+    "title": {
+      "en": "MF Assist",
+      "sc": "手动对焦辅助",
+      "tc": "手動對焦輔助",
+      "ja": "MFアシスト"
+    },
+    "help": {
+      "en": "Manual focus aids: non-CPU focus\nconfirm unlock, 3-arrow Focus Guide\nand sharpness indicator in MF mode\nfor both CPU and non-CPU lenses.",
+      "sc": "手动对焦辅助：支持非 CPU 镜头合焦\n确认，以及适用于 CPU 与非 CPU 镜头\n的对焦向导和合焦锐度指示器。",
+      "tc": "手動對焦輔助：支援非 CPU 鏡頭合焦\n確認，以及適用於 CPU 與非 CPU 鏡頭\n的對焦嚮導與合焦銳度指示器。",
+      "ja": "MF補助：非CPUレンズ合焦確認、\nおよびCPU・非CPUレンズ両対応の\nフォーカスガイドと鮮鋭度表示。"
+    },
+    "rows": [
+      {
+        "key": "master_enable",
+        "title": {
+          "en": "Non-CPU Focus Confirm",
+          "sc": "非 CPU 镜头合焦确认",
+          "tc": "非 CPU 鏡頭合焦確認",
+          "ja": "非CPUレンズ合焦確認"
+        },
+        "help": {
+          "en": "Off: stock behavior.\nOn: enable green focus box and\nrangefinder arrows on contactless\nlenses. CPU lenses pass through.",
+          "sc": "关闭：保持原厂行为。\n开启：为无触点镜头开启绿框与左下角\n合焦提示。CPU 镜头不受影响。",
+          "tc": "關閉：保持原廠行為。\n開啟：為無觸點鏡頭開啟綠框與左下角\n合焦提示。CPU 鏡頭不受影響。",
+          "ja": "OFF：純正動作。\nON：非CPUレンズで緑枠と合焦表示\nを有効化。CPUレンズには影響なし。"
+        }
+      },
+      {
+        "key": "focus_guide_3arrow",
+        "title": {
+          "en": "Focus Guide",
+          "sc": "对焦向导",
+          "tc": "對焦嚮導",
+          "ja": "フォーカスガイド"
+        },
+        "help": {
+          "en": "Canon radial pointers or focus ring\nturn hint around the MF focus box.",
+          "sc": "在手动对焦框周围显示佳能径向对焦向导\n或对焦环旋转方向指示。",
+          "tc": "在手動對焦框周圍顯示佳能徑向對焦嚮導\n或對焦環旋轉方向指示。",
+          "ja": "MF枠の周囲にキヤノン式または回転方向\nのフォーカスガイドを表示します。"
+        },
+        "choices": [
+          {
+            "en": "Off",
+            "sc": "关",
+            "tc": "關",
+            "ja": "しない"
+          },
+          {
+            "en": "Canon Style",
+            "sc": "佳能风格",
+            "tc": "佳能風格",
+            "ja": "キヤノン風"
+          },
+          {
+            "en": "Focus Ring Turn Hint",
+            "sc": "对焦环旋转指示",
+            "tc": "對焦環旋轉指示",
+            "ja": "フォーカスリング回転方向"
+          }
+        ]
+      },
+      {
+        "key": "sharpness_bar",
+        "title": {
+          "en": "Sharpness Indicator",
+          "sc": "合焦锐度指示器",
+          "tc": "合焦銳度指示器",
+          "ja": "合焦鮮鋭度インジケーター"
+        },
+        "help": {
+          "en": "Show live contrast sharpness meter in\nthe upper safe area in MF mode.",
+          "sc": "手动对焦时在取景界面上方安全区实时显示\n当前区域的反差锐度与峰值刻度。",
+          "tc": "手動對焦時在取景介面上方安全區即時顯示\n目前區域的反差銳度與峰值刻度。",
+          "ja": "MF時にライブビュー上部安全域へ現在の\nコントラスト鮮鋭度とピークを表示。"
+        }
+      },
+      {
+        "key": "ring_dir",
+        "title": {
+          "en": "Non-CPU / Mech. Ring Dir.",
+          "sc": "非 CPU / 纯机械镜头对焦环方向",
+          "tc": "非 CPU / 純機械鏡頭對焦環方向",
+          "ja": "非CPU・機械レンズ環方向"
+        },
+        "help": {
+          "en": "For lenses not using f8 (non-CPU, F,\nmechanical Z). Z AF lenses follow f8.\nAlso flips non-CPU rangefinder arrows.",
+          "sc": "仅对不受 f8 控制的镜头生效（无触点、F口、\n纯机械Z口）；Z自动镜头始终跟随 f8。\n非 CPU 镜头下同步反转左下角合焦箭头。",
+          "tc": "僅對不受 f8 控制的鏡頭生效（無觸點、F接環、\n純機械Z接環）；Z自動鏡頭始終跟隨 f8。\n非 CPU 鏡頭下同步反轉左下角合焦箭頭。",
+          "ja": "f8非対応レンズ(非CPU/F/機械Z)に適用。\nZ AFレンズは常にf8に従います。\n非CPUレンズは左下合焦矢印も反転。"
+        },
+        "choices": [
+          {
+            "en": "Standard (N)",
+            "sc": "标准 (N)",
+            "tc": "標準 (N)",
+            "ja": "標準 (N)"
+          },
+          {
+            "en": "Reversed (R)",
+            "sc": "反向 (R)",
+            "tc": "反向 (R)",
+            "ja": "反転 (R)"
+          }
+        ]
+      }
+    ]
+  },
+  "hooks": [
+    {
+      "va": "0x40E107BC",
+      "stock": "2a030035",
+      "kind": "B",
+      "handler": "mf_confirm_thresh_entry",
+      "why": "MF threshold gate: cbnz w10, 0x40E10820. Replays stock when off, non-MF, or CPU lens"
+    },
+    {
+      "va": "0x40DAC0C8",
+      "stock": "da0e0194",
+      "kind": "BL",
+      "handler": "mf_confirm_admit_entry",
+      "why": "Rangefinder admission call 1 (bl 0x40DEFC30 before cbz wipe of [x20+8/0xC/0x10])"
+    },
+    {
+      "va": "0x40DAC0D0",
+      "stock": "d80e0194",
+      "kind": "BL",
+      "handler": "mf_confirm_admit_entry",
+      "why": "Rangefinder admission call 2 (bl 0x40DEFC30 before cmp w0, #2 wipe)"
+    },
+    {
+      "va": "0x40DAC6A4",
+      "stock": "630d0194",
+      "kind": "BL",
+      "handler": "mf_confirm_admit_entry",
+      "why": "Rangefinder admission call 3 (bl 0x40DEFC30 before non-CPU rangefinder gate)"
+    },
+    {
+      "va": "0x40380A9C",
+      "stock": "20030014",
+      "kind": "B",
+      "handler": "mf_confirm_plane3_box_entry",
+      "before": "z8_fp_plane3_box_entry",
+      "why": "Read-only observer of live Plane-3 focus box pixel rect before stock 0x4038171C / face-priority"
+    },
+    {
+      "va": "0x40E11464",
+      "stock": "c3020094",
+      "kind": "BL",
+      "handler": "mf_confirm_pdaf_entry",
+      "why": "Synchronous MF PDAF snapshot after 0x40E11F70 and non-CPU N/R rangefinder arrow linkage"
+    }
+  ]
+}

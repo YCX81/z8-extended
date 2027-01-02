@@ -32,6 +32,7 @@ extern uint32_t z8_sq_effective_orient(void);
 extern uint32_t z8_sq_osd_pose_rot(uint32_t vw, uint32_t vh);
 extern void z8_sq_osd_compose_rotated_rgba(uint32_t sq_status, uint32_t rot_mode, uint8_t *rgba_out);
 extern uint32_t z8_ai_hud_status(void);
+extern void z8_lv_face_badge_set(uint32_t active);
 extern void z8_ai_hud_compose_rgba(uint32_t hud_status, uint32_t rot_mode, uint8_t *rgba_out);
 #if defined(Z8_UI_LVGL) && Z8_UI_LVGL
 extern int z8_face_lvgl_prepare(uint32_t status, uint32_t vw, uint32_t vh, uint16_t rot_deg, uint8_t *out_clear_transp);
@@ -55,8 +56,28 @@ extern void z8_sq_imenu_poll_redraw(void);
 extern uint32_t z8_pose18_stick_status(void);
 extern int z8_pose18_stick_compose_scene(uint32_t vw, uint32_t vh, uint8_t *buf, uint32_t cap,
                                          uint16_t out_rect[4], uint32_t *out_bytes);
+extern uint32_t z8_mf_confirm_overlay_built(void);
+extern uint32_t z8_mf_confirm_overlay_poll(uint32_t vw, uint32_t vh, uint32_t *out_sharp_status);
+extern int z8_mf_confirm_overlay_compose_guide(uint32_t vw, uint32_t vh, uint8_t *buf, uint32_t cap,
+                                               uint16_t out_rect[4], uint32_t *out_bytes);
+extern int z8_mf_confirm_overlay_compose_sharp(uint32_t vw, uint32_t vh, uint8_t *buf, uint32_t cap,
+                                               uint16_t out_rect[4], uint32_t *out_bytes);
 #define SKEL_ONLY_STATUS UINT32_C(0x28000000)
 #define SKEL_BUF_CAP     (uint32_t)(sizeof(FxSceneImage) + 320u * 480u * 4u)
+#define EXT_LAYER_COUNT  2u
+#define EXT_GUIDE_CAP    (uint32_t)(sizeof(FxSceneImage) + 204u * 172u * 4u)
+#define EXT_SHARP_CAP    (uint32_t)(sizeof(FxSceneImage) + 256u * 24u * 4u)
+typedef struct {
+    FxDemoScene scene;
+    FxSceneCommand commands[4];
+    FxDemoScene erase_scene;
+    FxSceneCommand erase_commands[2];
+    uint8_t *buf;
+    uint32_t buf_cap;
+    uint32_t active,need_erase,has_prev,status;
+    uint16_t prev_rect[4];
+    uintptr_t backing;
+} UiOverlayLayer;
 #define FN(a,t) ((t)(uintptr_t)(a))
 #define UI_MAGIC 0x4c50554bu /* icon32 layout; cold boot required */
 /* Original core State prefix from its actual pinned build, not newer source. */
@@ -128,6 +149,12 @@ typedef struct {
     uint32_t skel_active,skel_need_erase,skel_has_prev,skel_status;
     uint16_t skel_prev_rect[4];
     uintptr_t skel_backing;
+    /* Bounded-sprite layers for mf-confirm (guide, sharpness peak) (appended: 0 ABI change). */
+    UiOverlayLayer ext_layers[EXT_LAYER_COUNT];
+    _Atomic uint32_t gui_submit_req;  /* 1 when overlay worker wants GuiTask to run 0x403efed8 */
+    _Atomic uint32_t gui_in_wait;     /* 1 while GuiTask is inside live_ui_gui_wait_hook */
+    _Atomic uint32_t ext_erased_mask; /* Bit li set when icon32_paint_scene_pair erased re but rd was blocked */
+    _Atomic uint64_t gui_wait_last_us;/* cntpct_el0 us timestamp of last GuiTask wait loop visit */
 } UiState;
 _Static_assert(sizeof(FxSceneImage)==24u,"image ABI");
 _Static_assert(offsetof(UiState,badge_data)%4u==0u,"pixel alignment");
@@ -244,10 +271,20 @@ static __attribute__((noinline,minsize)) void hide(UiState *u) {
             FN(0x40d2c448,void (*)(void *))(u->skel_buf);
             u->skel_buf=0;u->skel_buf_cap=0u;
         }
+        for(uint32_t li=0u;li<EXT_LAYER_COUNT;++li) {
+            if(u->ext_layers[li].buf) {
+                FN(0x40d2c448,void (*)(void *))(u->ext_layers[li].buf);
+                u->ext_layers[li].buf=0;u->ext_layers[li].buf_cap=0u;
+            }
+        }
     }
     u->display_status=UINT32_MAX;u->icon_retry=0u;u->icon_fallback_until=0u;
     u->aux_active=0u;u->aux_status=0u;
     u->skel_active=0u;u->skel_need_erase=0u;u->skel_has_prev=0u;u->skel_status=0u;
+    for(uint32_t li=0u;li<EXT_LAYER_COUNT;++li) {
+        u->ext_layers[li].active=0u;u->ext_layers[li].need_erase=0u;
+        u->ext_layers[li].has_prev=0u;u->ext_layers[li].status=0u;u->ext_layers[li].backing=0u;
+    }
 }
 #ifdef __clang__
 #pragma clang attribute push (__attribute__((minsize)), apply_to = function)
@@ -315,7 +352,33 @@ static __attribute__((section(".reserve_slot_a"),noinline,minsize)) uint32_t ico
             if(r2==2u)blocked=1u;
             else if(r2==0u)result=0u;
         }
+        uint32_t erased_only=0u;
+        for(uint32_t li=0u;result!=0u && li<EXT_LAYER_COUNT;++li) {
+            UiOverlayLayer *L=&u->ext_layers[li];
+            if(L->need_erase && L->active) {
+                uint32_t cb_save=d->callbacks;
+                uint32_t rp=icon32_paint_scene_pair(d,&fx_native_display_profile,&L->backing,&L->erase_scene,&L->scene);
+                d->callbacks=cb_save;
+                if(rp==2u)blocked=1u;
+                else if(rp==3u){blocked=1u;erased_only|=(1u<<li);}
+                else if(rp==0u){result=0u;break;}
+            } else if(L->need_erase) {
+                uintptr_t eb=0;
+                uint32_t cb_save=d->callbacks;
+                uint32_t re=icon32_paint_scene(d,&fx_native_display_profile,0,&eb,&L->erase_scene);
+                d->callbacks=cb_save;
+                if(re==2u)blocked=1u;
+                else if(re==0u){result=0u;break;}
+            } else if(L->active) {
+                uint32_t cb_save=d->callbacks;
+                uint32_t rp=icon32_paint_scene(d,&fx_native_display_profile,0,&L->backing,&L->scene);
+                d->callbacks=cb_save;
+                if(rp==2u)blocked=1u;
+                else if(rp==0u){result=0u;break;}
+            }
+        }
         atomic_store_explicit(&u->evf_diag.result,result,memory_order_relaxed);
+        atomic_store_explicit(&u->ext_erased_mask,erased_only,memory_order_release);
         atomic_store_explicit(&u->icon_blocked,blocked,memory_order_release);
         if(result==2u){d->callbacks++;result=1;}
     }
@@ -523,6 +586,57 @@ static __attribute__((noinline,minsize)) void icon32_compose_skel(UiState *u,uin
     u->skel_scene.count=3u;
     u->skel_active=1u;
 }
+typedef int (*ExtLayerComposeFn)(uint32_t vw, uint32_t vh, uint8_t *buf, uint32_t cap,
+                                 uint16_t out_rect[4], uint32_t *out_bytes);
+static __attribute__((noinline,minsize)) void icon32_compose_ext_layer(
+    UiState *u, UiOverlayLayer *L, uint32_t st, uint32_t cap, ExtLayerComposeFn compose_fn) {
+    uint32_t vw=u->display.viewport[2]-u->display.viewport[0];
+    uint32_t vh=u->display.viewport[3]-u->display.viewport[1];
+    L->need_erase=0u;
+    L->active=0u;
+    uint16_t r[4]={0u,0u,0u,0u};
+    uint32_t bytes=0u;
+    int drew=0;
+    if(st) {
+        if(!L->buf) {
+            L->buf=FN(0x40d2c408,void *(*)(uint32_t,uint32_t))(cap,0u);
+            L->buf_cap=L->buf?cap:0u;
+            if(L->buf) {
+                for(uint32_t zi=0u;zi<sizeof(FxSceneImage);++zi) L->buf[zi]=0u;
+            }
+        }
+        if(L->buf && compose_fn(vw,vh,L->buf,L->buf_cap,r,&bytes) &&
+           r[2]>0u && r[3]>0u &&
+           (uint32_t)r[0]+r[2]<=vw && (uint32_t)r[1]+r[3]<=vh &&
+           bytes>sizeof(FxSceneImage) && bytes<=L->buf_cap) {
+            L->scene.width=vw;L->scene.height=vh;
+            L->scene.capacity=4u;L->scene.commands=L->commands;
+            L->scene.data=L->buf;L->scene.data_capacity=L->buf_cap;
+            L->scene.data_bytes=bytes;
+            L->commands[0]=(FxSceneCommand){FX_SCENE_CLEAR,FX_SCENE_KEEP,0u,0u,0u,0u};
+            L->commands[1]=(FxSceneCommand){FX_SCENE_RECT,r[0],r[1],r[2],r[3],0u};
+            L->commands[2]=(FxSceneCommand){FX_SCENE_IMAGE,r[0],r[1],r[2],r[3],0u};
+            L->scene.count=3u;
+            L->active=1u;
+            drew=1;
+        }
+    }
+    if(!drew) L->backing=0u;
+    int same_rect=drew && L->has_prev &&
+                  L->prev_rect[0]==r[0] && L->prev_rect[1]==r[1] &&
+                  L->prev_rect[2]==r[2] && L->prev_rect[3]==r[3];
+    if(L->has_prev && !same_rect &&
+       L->prev_rect[2]>0u && L->prev_rect[3]>0u &&
+       (uint32_t)L->prev_rect[0]+L->prev_rect[2]<=vw &&
+       (uint32_t)L->prev_rect[1]+L->prev_rect[3]<=vh) {
+        L->erase_scene.width=vw;L->erase_scene.height=vh;
+        L->erase_scene.capacity=2u;L->erase_scene.count=2u;
+        L->erase_scene.commands=L->erase_commands;
+        L->erase_commands[0]=(FxSceneCommand){FX_SCENE_CLEAR,FX_SCENE_KEEP,0u,0u,0u,0u};
+        L->erase_commands[1]=(FxSceneCommand){FX_SCENE_RECT,L->prev_rect[0],L->prev_rect[1],L->prev_rect[2],L->prev_rect[3],0u};
+        L->need_erase=1u;
+    }
+}
 /* Pure LiveView page gate: hide corner badges on i-Menu (0x5D8/0x61F), Info Display
  * (0x665/0x666), Picture Control / WB / ISO / AF shortcut overlays, and menus.
  * Fail-closed when the page pointer is NULL or out of RAM (mid-transition / early boot). */
@@ -558,6 +672,8 @@ static __attribute__((section(".reserve_slot_a"),noinline,minsize)) void icon32_
 #endif
             if(valid) {
                 uint32_t previously_painted=(u->icon_backing!=0)||(u->aux_backing!=0)||(u->skel_backing!=0);
+                for(uint32_t li=0u;li<EXT_LAYER_COUNT;++li)
+                    if(u->ext_layers[li].backing!=0) previously_painted=1u;
 #if defined(Z8_UI_LVGL) && Z8_UI_LVGL
                 if(!u->z8ui_face_mode && u->z8ui_release_pending) {
                     z8ui_flushed=icon32_flush_z8ui_release(d,p)?1u:0u;
@@ -583,7 +699,23 @@ static __attribute__((section(".reserve_slot_a"),noinline,minsize)) void icon32_
                     u->skel_erase_commands[1]=(FxSceneCommand){FX_SCENE_RECT,u->skel_prev_rect[0],u->skel_prev_rect[1],u->skel_prev_rect[2],u->skel_prev_rect[3],0u};
                     pub_skel=icon32_paint_scene(d,p,1,&u->skel_backing,&u->skel_erase_scene)==1u;
                 }
-                published=pub_main||pub_aux||pub_skel;
+                uint32_t pub_ext=0u;
+                for(uint32_t li=0u;li<EXT_LAYER_COUNT;++li) {
+                    UiOverlayLayer *L=&u->ext_layers[li];
+                    if(L->backing!=0 && L->has_prev &&
+                       L->prev_rect[2]>0u && L->prev_rect[3]>0u &&
+                       (uint32_t)L->prev_rect[0]+L->prev_rect[2]<=d->viewport[2]-d->viewport[0] &&
+                       (uint32_t)L->prev_rect[1]+L->prev_rect[3]<=d->viewport[3]-d->viewport[1]) {
+                        L->erase_scene.width=d->viewport[2]-d->viewport[0];
+                        L->erase_scene.height=d->viewport[3]-d->viewport[1];
+                        L->erase_scene.capacity=2u;L->erase_scene.count=2u;
+                        L->erase_scene.commands=L->erase_commands;
+                        L->erase_commands[0]=(FxSceneCommand){FX_SCENE_CLEAR,FX_SCENE_KEEP,0u,0u,0u,0u};
+                        L->erase_commands[1]=(FxSceneCommand){FX_SCENE_RECT,L->prev_rect[0],L->prev_rect[1],L->prev_rect[2],L->prev_rect[3],0u};
+                        if(icon32_paint_scene(d,p,1,&L->backing,&L->erase_scene)==1u) pub_ext=1u;
+                    }
+                }
+                published=pub_main||pub_aux||pub_skel||pub_ext;
                 if((published || (!previously_painted && fx_native_display_is_current_locked(d))) &&
                    !ICON32_VG(p,native_list_count,uint32_t (*)(void *))((uint8_t *)d->surface+0xc8u)) {
                     ICON32_VG(p,gui_set_visible,void (*)(void *,uint32_t))(d->surface,d->original_visible);
@@ -597,6 +729,10 @@ static __attribute__((section(".reserve_slot_a"),noinline,minsize)) void icon32_
             icon32_z8ui_finish_hide(&u->z8ui_face_mode,&u->z8ui_release_pending,valid,z8ui_erased,z8ui_flushed);
 #endif
             u->skel_has_prev=0u;u->skel_need_erase=0u;
+            for(uint32_t li=0u;li<EXT_LAYER_COUNT;++li) {
+                u->ext_layers[li].backing=0;u->ext_layers[li].has_prev=0u;u->ext_layers[li].need_erase=0u;
+            }
+            atomic_store_explicit(&u->ext_erased_mask,0u,memory_order_release);
             atomic_store_explicit(&d->attached,0u,memory_order_release);
         }
     }
@@ -610,6 +746,10 @@ static __attribute__((noinline,minsize)) void icon32_unlink_stale(UiState *u) {
     u->display_status=UINT32_MAX;u->icon_retry=0u;u->icon_fallback_until=0u;u->icon_fail_streak=0u;
     u->aux_active=0u;u->aux_status=0u;
     u->skel_active=0u;u->skel_need_erase=0u;u->skel_has_prev=0u;u->skel_status=0u;
+    for(uint32_t li=0u;li<EXT_LAYER_COUNT;++li) {
+        u->ext_layers[li].active=0u;u->ext_layers[li].need_erase=0u;
+        u->ext_layers[li].has_prev=0u;u->ext_layers[li].status=0u;u->ext_layers[li].backing=0u;
+    }
 }
 /* v37: an attachment the native GUI silently dropped (menu, playback, monitor
  * rotation, mode switch) keeps failing to present. After this many consecutive
@@ -631,25 +771,33 @@ static __attribute__((noinline,minsize)) void indicator(UiState *u,uint32_t stat
     uint32_t photo=*(volatile uint32_t *)(uintptr_t)UINT64_C(0xa03bd062c)==0u;
     if(atomic_load(&u->shutdown)||atomic_load(&u->standby_pause)){u->lv_settle_us=0u;hide(u);return;}
     uint32_t is_sq=0u, is_ai=0u, aux_st=0u, skel_st=0u;
+    uint32_t ext_st[EXT_LAYER_COUNT]={0u,0u};
     uint32_t ai_st=z8_ai_hud_status();
     int ai_panel=(ai_st!=0u)&&(((ai_st&UINT32_C(0x30000000))!=0u)||
                                ((ai_st&~UINT32_C(0xFF))==UINT32_C(0x48000000))||
                                ((ai_st&~UINT32_C(0x00FFFFFF))==UINT32_C(0x4C000000)));
+    z8_lv_face_badge_set((ai_st!=0u && !ai_panel)?1u:0u);
     if(ai_panel) {
         /* Large AI panels (Inspector/Grid/Enroll Card/Guide/Direct Confirm) take priority. */
         status=ai_st;
         is_ai=1u;
     } else {
-        /* Corner badges (LIVE / S&Q / 60x60 Face Priority) and stick-figure show ONLY on pure LiveView! */
+        /* Corner badges (LIVE / S&Q / 60x60 Face Priority), stick-figure, and MF Assist
+         * show ONLY on pure LiveView (Page 0x5D7). */
         if(!live_ui_pure_lv_page()){u->lv_settle_us=0u;hide(u);return;}
         skel_st=z8_pose18_stick_status();
+        uint32_t probe_vw=u->display.attached?(u->display.viewport[2]-u->display.viewport[0]):720u;
+        uint32_t probe_vh=u->display.attached?(u->display.viewport[3]-u->display.viewport[1]):480u;
+        if(!probe_vw || !probe_vh){probe_vw=720u;probe_vh=480u;}
+        ext_st[0]=z8_mf_confirm_overlay_poll(probe_vw,probe_vh,&ext_st[1]);
+        int any_ext=(ext_st[0]|ext_st[1])!=0u;
         if(photo) {
             if(status&LIVE_REQUESTED) {
                 aux_st=ai_st; /* Coexist: LIVE (top-left) + 60x60 Face Priority (top-right). */
             } else if(ai_st) {
                 status=ai_st;
                 is_ai=1u;
-            } else if(skel_st) {
+            } else if(skel_st || any_ext) {
                 status=SKEL_ONLY_STATUS;
             } else {
                 hide(u);return;
@@ -663,7 +811,7 @@ static __attribute__((noinline,minsize)) void indicator(UiState *u,uint32_t stat
             } else if(ai_st) {
                 status=ai_st;
                 is_ai=1u;
-            } else if(skel_st) {
+            } else if(skel_st || any_ext) {
                 status=SKEL_ONLY_STATUS;
             } else {
                 hide(u);return;
@@ -709,7 +857,12 @@ static __attribute__((noinline,minsize)) void indicator(UiState *u,uint32_t stat
     }
     uint32_t saved=(is_sq||is_ai||status==SKEL_ONLY_STATUS)?0u:atomic_load(&u->save_error);
     int skel_changed=(skel_st!=u->skel_status)||(!skel_st&&u->skel_has_prev);
-    int changed=status!=u->display_status||saved!=u->icon_save_error||pose!=u->icon_pose||aux_st!=u->aux_status||skel_changed;
+    int ext_changed=0;
+    for(uint32_t li=0u;li<EXT_LAYER_COUNT;++li) {
+        if(ext_st[li]!=u->ext_layers[li].status || (!ext_st[li] && u->ext_layers[li].has_prev))
+            ext_changed=1;
+    }
+    int changed=status!=u->display_status||saved!=u->icon_save_error||pose!=u->icon_pose||aux_st!=u->aux_status||skel_changed||ext_changed;
     int probe=u->icon_fallback_until&&t>=u->icon_fallback_until;
     int animate=busy&&!saved&&!(status&LIVE_ERROR)&&!u->icon_fallback_until&&phase!=u->icon_phase;
     int refresh=every&&t-u->last_present_us>=(uint64_t)every*1000u;
@@ -729,6 +882,7 @@ static __attribute__((noinline,minsize)) void indicator(UiState *u,uint32_t stat
     /* Capture the new target before laying out or enabling a draw. A gated
      * first attach cannot publish a frame with the preceding viewport. */
     FxResult r=FX_OK;
+    int freshly_attached=0;
     if(!u->display.attached) {
         if(!is_ai_panel) {
             if(!u->lv_settle_us){u->lv_settle_us=t;return;}
@@ -745,6 +899,14 @@ static __attribute__((noinline,minsize)) void indicator(UiState *u,uint32_t stat
             if(rt&&(u->present_fail<=8u||(u->present_fail&255u)==0u))
                 live_log(&rt->stream,t,EV_ICON,status,((uint64_t)(uint32_t)r<<32)|u->display.error);
             return;
+        }
+        freshly_attached=1;
+    }
+    if(freshly_attached && !ai_panel) {
+        uint32_t avw=u->display.viewport[2]-u->display.viewport[0];
+        uint32_t avh=u->display.viewport[3]-u->display.viewport[1];
+        if(avw && avh) {
+            ext_st[0]=z8_mf_confirm_overlay_poll(avw,avh,&ext_st[1]);
         }
     }
     icon32_lock();
@@ -765,6 +927,8 @@ static __attribute__((noinline,minsize)) void indicator(UiState *u,uint32_t stat
         u->aux_backing=0u;
     }
     icon32_compose_skel(u,skel_st);
+    icon32_compose_ext_layer(u,&u->ext_layers[0],ext_st[0],EXT_GUIDE_CAP,z8_mf_confirm_overlay_compose_guide);
+    icon32_compose_ext_layer(u,&u->ext_layers[1],ext_st[1],EXT_SHARP_CAP,z8_mf_confirm_overlay_compose_sharp);
     icon32_compose(u,status,phase);u->display.error=0u;
     atomic_store_explicit(&u->gate,epoch|1u,memory_order_release);
     icon32_unlock(); /* present/attach acquire GUI exclusion themselves. */
@@ -777,6 +941,13 @@ static __attribute__((noinline,minsize)) void indicator(UiState *u,uint32_t stat
     }
     u->last_present_us=t;
     if(r==FX_OK&&!u->display.error) {
+        uint32_t ext_erased=atomic_exchange_explicit(&u->ext_erased_mask,0u,memory_order_acq_rel);
+        for(uint32_t li=0u;li<EXT_LAYER_COUNT;++li) {
+            if(ext_erased & (1u<<li)) {
+                u->ext_layers[li].has_prev=0u;
+                u->ext_layers[li].need_erase=0u;
+            }
+        }
         if(atomic_exchange_explicit(&u->submit_deferred,0u,memory_order_acq_rel)) {
             /* Compositor blit was momentarily busy; retry cleanly without advancing
              * display_status or tripping the stale-attachment heal counter. */
@@ -798,6 +969,22 @@ static __attribute__((noinline,minsize)) void indicator(UiState *u,uint32_t stat
                     u->skel_need_erase=0u;
                     u->skel_status=0u;
                 }
+                for(uint32_t li=0u;li<EXT_LAYER_COUNT;++li) {
+                    UiOverlayLayer *L=&u->ext_layers[li];
+                    if(L->active) {
+                        L->prev_rect[0]=L->commands[1].x;
+                        L->prev_rect[1]=L->commands[1].y;
+                        L->prev_rect[2]=L->commands[1].glyph;
+                        L->prev_rect[3]=L->commands[1].scale;
+                        L->has_prev=1u;
+                        L->need_erase=0u;
+                        L->status=ext_st[li];
+                    } else {
+                        L->has_prev=0u;
+                        L->need_erase=0u;
+                        L->status=0u;
+                    }
+                }
                 u->icon_retry=0u;
             } else {
                 u->icon_retry=1u;
@@ -812,8 +999,134 @@ static __attribute__((noinline,minsize)) void indicator(UiState *u,uint32_t stat
         if(++u->icon_fail_streak>=ICON32_HEAL_AFTER){u->icon_heals++;icon32_unlink_stale(u);}
     }
 }
-/* The shared core profile points here only in the diagnostic candidate.
- * Count the actual native submit call, preserving all arguments and return. */
+#define LIVE_GUI_WAKE_BIT UINT32_C(0x10000000) /* Bit 28: unused in GuiWcEv1 (in w19=0xFFBBFFFF) */
+static inline uint64_t live_ui_now_us(void) {
+    uint64_t t=0,f=0;
+    __asm__ volatile("mrs %0,cntpct_el0; mrs %1,cntfrq_el0":"=r"(t),"=r"(f));
+    return f?t/f*1000000u+(t%f)*1000000u/f:0u;
+}
+
+/* Non-blocking GuiWcEv1 poll that strips and clears LIVE_GUI_WAKE_BIT (Bit 28).
+ * Stock 0x403dba70 (twai_flg -> 0x4017b1ec) stores the full unmasked flgptn word,
+ * so Bit 28 would otherwise leak whenever it coincides with a real Nikon event. */
+static inline uint32_t live_ui_poll_real(void *ev1,uint32_t real_mask) {
+    uint32_t v=FN(0x403dba70,uint32_t (*)(void *,uint32_t,uint32_t))(ev1,real_mask,0u);
+    if(v & LIVE_GUI_WAKE_BIT) {
+        FN(0x403dba60,void (*)(void *,uint32_t))(ev1,LIVE_GUI_WAKE_BIT);
+    }
+    return v & ~LIVE_GUI_WAKE_BIT;
+}
+/* Hook on Nikon's Menu/Idle GuiWcEv1 non-blocking poll at 0x403ff520 (w25=0xFFBBFFFF):
+ * mask Bit 28 out of both wait pattern and return value so our wakeup bit never
+ * causes 0x403ff524 (tst w0, w25) to skip setting Bit 30 during view-6 exit. */
+__attribute__((noinline,minsize))
+uint32_t live_ui_gui_poll_mask_hook(void *ev1,uint32_t mask,uint32_t timeout_ms) {
+    uint32_t v=FN(0x403dba70,uint32_t (*)(void *,uint32_t,uint32_t))(ev1,mask & ~LIVE_GUI_WAKE_BIT,timeout_ms);
+    return v & ~LIVE_GUI_WAKE_BIT;
+}
+
+/* Hook on GuiTask's 5 top-of-loop GuiWcEv1 waits (bl 0x403dba70).
+ * Runs deferred overlay compositor submits (0x403efed8) strictly ON GuiTask itself
+ * when ZERO real Nikon GUI events are pending — never mid-row_draw, never between
+ * Surface 0/1, never after an aborted clear, and never stalling gui_mutex. */
+__attribute__((noinline,minsize))
+uint32_t live_ui_gui_wait_hook(void *ev1,uint32_t mask,uint32_t timeout_ms) {
+    UiState *u=ui();
+    if(!u) return FN(0x403dba70,uint32_t (*)(void *,uint32_t,uint32_t))(ev1,mask,timeout_ms);
+    uint32_t real_mask=mask & ~LIVE_GUI_WAKE_BIT;
+    uint32_t cur_timeout=timeout_ms;
+    uint64_t start_us=live_ui_now_us();
+    atomic_store_explicit(&u->gui_wait_last_us,start_us,memory_order_release);
+    atomic_store_explicit(&u->gui_in_wait,1u,memory_order_release);
+    uint32_t ret=0u;
+    uint32_t did_work=0u;
+    for(uint32_t spins=0u;;++spins) {
+        /* 1. Peek real Nikon events first (non-blocking, strips+clears Bit 28). If any
+         *    real event is queued (including an aborted row_draw retry on 0x800011),
+         *    return it immediately without compositing half-drawn Targets 0/1/2. */
+        uint32_t real_now=live_ui_poll_real(ev1,real_mask);
+        if(real_now!=0u) {
+            ret=real_now;
+            break;
+        }
+        /* 2. Zero pending Nikon events and GuiTask is at top of its main loop:
+         *    Targets 0/1/2 are guaranteed complete. Flush any pending overlay submit
+         *    directly on GuiTask with zero gui_mutex held (identical to stock). */
+        if(atomic_exchange_explicit(&u->gui_submit_req,0u,memory_order_acq_rel)) {
+            FN(0x403dba60,void (*)(void *,uint32_t))(ev1,LIVE_GUI_WAKE_BIT);
+            if(live_ui_blit_idle()) {
+                atomic_store_explicit(&u->submit_deferred,0u,memory_order_release);
+                (void)FN(0x403efed8,uint64_t (*)(void *,uint32_t,uint32_t))(
+                    (void *)(uintptr_t)UINT64_C(0x403efe74),3u,7u);
+                if(FN(0x403efe74,uint32_t (*)(void))()!=0u) {
+                    atomic_store_explicit(&u->gui_submit_req,1u,memory_order_release);
+                    atomic_store_explicit(&u->submit_deferred,1u,memory_order_release);
+                }
+            } else {
+                /* Re-arm without asserting Bit 28 so GuiTask sleeps cleanly; the worker
+                 * drains submit_deferred once live_ui_blit_idle() clears. */
+                atomic_store_explicit(&u->gui_submit_req,1u,memory_order_release);
+                atomic_store_explicit(&u->submit_deferred,1u,memory_order_release);
+            }
+            did_work=1u;
+            /* Immediately yield back to Nikon if a real event arrived during composite. */
+            real_now=live_ui_poll_real(ev1,real_mask);
+            if(real_now!=0u) {
+                ret=real_now;
+                break;
+            }
+        }
+        /* 3. Always recompute remaining timeout from start_us + 0x403d7350() whenever
+         *    we performed work or looped on a wake (prevents stale wakes from extending
+         *    caller timeout caps such as pb_ui_wait_wrap's 16 ms playback tick). */
+        if(spins>0u || did_work) {
+            uint64_t now_us=live_ui_now_us();
+            atomic_store_explicit(&u->gui_wait_last_us,now_us,memory_order_release);
+            if(timeout_ms!=UINT32_MAX) {
+                uint64_t elapsed_ms=(now_us>=start_us)?(now_us-start_us)/1000u:0u;
+                if(elapsed_ms>=timeout_ms) {
+                    ret=live_ui_poll_real(ev1,real_mask);
+                    break;
+                }
+                uint32_t rem=timeout_ms-(uint32_t)elapsed_ms;
+                uint32_t tbl_rem=FN(0x403d7350,uint32_t (*)(void))();
+                cur_timeout=(tbl_rem<rem)?tbl_rem:rem;
+            } else {
+                cur_timeout=FN(0x403d7350,uint32_t (*)(void))();
+            }
+            if(cur_timeout==0u) {
+                ret=live_ui_poll_real(ev1,real_mask);
+                break;
+            }
+        }
+        /* 4. Sleep in stock 0x403dba70 waiting on real_mask | LIVE_GUI_WAKE_BIT. */
+        uint32_t got=FN(0x403dba70,uint32_t (*)(void *,uint32_t,uint32_t))(ev1,real_mask|LIVE_GUI_WAKE_BIT,cur_timeout);
+        atomic_store_explicit(&u->gui_wait_last_us,live_ui_now_us(),memory_order_release);
+        if(got & LIVE_GUI_WAKE_BIT) {
+            FN(0x403dba60,void (*)(void *,uint32_t))(ev1,LIVE_GUI_WAKE_BIT);
+        }
+        /* Test strictly against real_mask (Bits 18/22 outside w19=0xFFBBFFFF can be
+         * set in the full unmasked flgptn returned on a Bit 28 wakeup). */
+        if((got & real_mask)!=0u) {
+            ret=got & ~LIVE_GUI_WAKE_BIT;
+            break;
+        }
+        if((got & LIVE_GUI_WAKE_BIT) && spins<8u) {
+            continue;
+        }
+        ret=0u;
+        break;
+    }
+    atomic_store_explicit(&u->gui_in_wait,0u,memory_order_release);
+    atomic_store_explicit(&u->gui_wait_last_us,live_ui_now_us(),memory_order_release);
+    return ret;
+}
+
+/* Delegate overlay compositor submits (0x403efed8) to GuiTask via GuiWcEv1 bit 28
+ * whenever GuiTask is active in its top-level loop (always on pure LiveView 0x5D7
+ * once hooked, and for 2 s after the last wait elsewhere), eliminating asynchronous
+ * races with Targets 0/1/2 (clear-then-redraw & row_draw aborts) without ever holding
+ * gui_mutex across 0x403efed8. */
 __attribute__((noinline,minsize))
 uint64_t live_ui_evf_submit(void *progress,uint32_t groups,uint32_t outputs) {
     UiState *u=ui();if(u)atomic_fetch_add_explicit(&u->evf_diag.submits,1u,memory_order_relaxed);
@@ -821,12 +1134,27 @@ uint64_t live_ui_evf_submit(void *progress,uint32_t groups,uint32_t outputs) {
         if(u)atomic_store_explicit(&u->submit_deferred,1u,memory_order_release);
         return 0u;
     }
-    if(u)atomic_store_explicit(&u->submit_deferred,0u,memory_order_release);
+    if(u) {
+        atomic_store_explicit(&u->submit_deferred,0u,memory_order_release);
+        if(groups==3u && outputs==7u) {
+            uint64_t now_us=live_ui_now_us();
+            uint64_t last_us=atomic_load_explicit(&u->gui_wait_last_us,memory_order_acquire);
+            int gui_active=atomic_load_explicit(&u->gui_in_wait,memory_order_acquire)!=0u ||
+                           (last_us!=0u && (live_ui_pure_lv_page() ||
+                            (now_us>=last_us && (now_us-last_us)<UINT64_C(2000000))));
+            if(gui_active) {
+                atomic_store_explicit(&u->gui_submit_req,1u,memory_order_release);
+                void *ev1=FN(0x403db984,void *(*)(void))();
+                if(ev1) FN(0x403dba50,void (*)(void *,uint32_t))(ev1,LIVE_GUI_WAKE_BIT);
+                return 0u;
+            }
+        }
+    }
     return FN(0x403efed8,uint64_t (*)(void *,uint32_t,uint32_t))(progress,groups,outputs);
 }
 
 static void overlay_poll_services(UiState *u) {
-    if(!u->display.attached&&atomic_load_explicit(&u->submit_deferred,memory_order_acquire)&&live_ui_blit_idle()) {
+    if(atomic_load_explicit(&u->submit_deferred,memory_order_acquire)&&live_ui_blit_idle()) {
         const FxNativeDisplayProfile *p=&fx_native_display_profile;
         atomic_store_explicit(&u->submit_deferred,0u,memory_order_release);
         ICON32_VG(p,native_menu_compositor_submit,void (*)(void *,uint32_t,uint32_t))

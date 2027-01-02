@@ -148,3 +148,11 @@ z8_input_button_stock:
     mov  w1, w22
     b    fp_f2_focus_text_resume
 #endif
+
+    .section .text.z8_plane3_box_stock, "ax", %progbits
+    .align 2
+    .global z8_plane3_box_stock
+z8_plane3_box_stock:
+    movz x16, #0x171C
+    movk x16, #0x4038, lsl #16
+    br   x16

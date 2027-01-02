@@ -276,7 +276,7 @@ void live_ui_poll(void) {
         if(live_shutter_mute_get())live_shutter_mute_set(0u);
         if(live_status()&LIVE_REQUESTED)live_requested_set(0u);
     }
-    if(!lp_en&&!sq_en&&!fp_en) {
+    if(!lp_en&&!sq_en&&!fp_en&&!z8_mf_confirm_overlay_built()) {
         if(u->display.attached||u->display_status!=UINT32_MAX)hide(u);
         return;
     }

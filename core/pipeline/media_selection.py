@@ -25,6 +25,7 @@ def hook_targets(plan: dict, links: dict[str, str]) -> dict[str, str]:
         replay.update(_TILE_REPLAY)
     if 'face-priority' not in enabled:
         replay['fp_f2_focus_text_entry'] = 'z8_input_button_stock'
+        replay['z8_fp_plane3_box_entry'] = 'z8_plane3_box_stock'
     if not any(mid in enabled for mid in _KEY_CONSUMERS):
         # Both key wrappers have stored the modified words at [x21] already.
         replay['sq_key_hook_entry'] = 'sq_key_hook_resume'

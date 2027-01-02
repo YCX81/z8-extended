@@ -87,6 +87,8 @@ enum {
     Z8_SYSTEM_READY,
 };
 uint32_t z8_system_state(void);
+void z8_lv_face_badge_set(uint32_t active);
+uint32_t z8_lv_face_badge_active(void);
 /* Internal settings worker. Recheck before mutating storage. */
 uint32_t z8_body_epoch(void);
 int z8_body_permitted(uint32_t epoch);

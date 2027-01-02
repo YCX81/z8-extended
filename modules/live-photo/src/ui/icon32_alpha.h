@@ -231,6 +231,127 @@ restore:
     if(!erase)d->callbacks++;
     return 1;
 }
+/* Atomic single-lock erase(prev) + draw(next) for moving ext_layers (prevents a
+ * concurrent Nikon compositor submit from capturing a half-erased overlay frame). */
+static uint32_t icon32_paint_scene_pair(FxNativeDisplay *d,const FxNativeDisplayProfile *p,
+                                        uintptr_t *last_backing,
+                                        const FxDemoScene *erase_scene,
+                                        const FxDemoScene *draw_scene) {
+    if(!erase_scene||!draw_scene||erase_scene->count<2u||draw_scene->count<3u||
+       !erase_scene->commands||!draw_scene->commands||
+       erase_scene->commands[1].kind!=FX_SCENE_RECT||
+       draw_scene->commands[1].kind!=FX_SCENE_RECT||
+       draw_scene->commands[2].kind!=FX_SCENE_IMAGE||
+       d->viewport[0]>=d->viewport[2]||d->viewport[1]>=d->viewport[3]||
+       d->viewport[2]>d->width||d->viewport[3]>d->height||d->width>4096u||d->height>4096u)return 0;
+    const FxSceneCommand *be=&erase_scene->commands[1];
+    const FxSceneCommand *bd=&draw_scene->commands[1];
+    uint32_t vw=(uint32_t)d->viewport[2]-d->viewport[0];
+    uint32_t vh=(uint32_t)d->viewport[3]-d->viewport[1];
+    if(!be->glyph||!be->scale||(uint32_t)be->x+be->glyph>vw||(uint32_t)be->y+be->scale>vh||
+       !bd->glyph||!bd->scale||(uint32_t)bd->x+bd->glyph>vw||(uint32_t)bd->y+bd->scale>vh)return 0;
+    const uint16_t re[4]={d->viewport[0]+be->x,d->viewport[1]+be->y,
+                          d->viewport[0]+be->x+be->glyph,d->viewport[1]+be->y+be->scale};
+    const uint16_t rd[4]={d->viewport[0]+bd->x,d->viewport[1]+bd->y,
+                          d->viewport[0]+bd->x+bd->glyph,d->viewport[1]+bd->y+bd->scale};
+    int ok_e=icon32_unobstructed(d,p,re,1);
+    int ok_d=icon32_unobstructed(d,p,rd,1);
+    if(!ok_e)return 2;
+    FxSceneImage im={0};
+    if(ok_d) {
+        uint32_t offset=draw_scene->commands[2].rgb;
+        if(!draw_scene->data||offset>draw_scene->data_bytes||sizeof(im)>draw_scene->data_bytes-offset)return 0;
+        const uint8_t *descriptor=draw_scene->data+offset;
+        for(uint32_t j=0;j<sizeof(im);j++)((uint8_t *)&im)[j]=descriptor[j];
+        if(!im.width||!im.height||im.width>4096u||im.height>4096u||
+           im.format!=FX_SCENE_RGBA8||im.stride<im.width*4u||im.stride>INT32_MAX||
+           im.pixels>draw_scene->data_bytes||
+           (uint64_t)(im.height-1u)*im.stride+im.width*4u>draw_scene->data_bytes-im.pixels)return 0;
+    }
+    ICON32_VG(p,gui_bind_target,void (*)(void *))(d->object);
+    ICON32_VG(p,native_graphics_acquire,void (*)(void))();
+    uintptr_t backing=0;
+    for(uint32_t attempt=0u;attempt<2u;++attempt) {
+        backing=ICON32_SELECT(d);
+        if(!backing){ICON32_VG(p,native_graphics_release,void (*)(void))();return 0;}
+        ICON32_VG_RPC_LOCK();
+        uintptr_t active=ICON32_ACTIVE_BACKING();
+        if(!active||active==backing)break;
+        ICON32_VG_RPC_UNLOCK();
+        backing=0;
+    }
+    if(!backing){ICON32_VG(p,native_graphics_release,void (*)(void))();return 0;}
+    int do_erase=(*last_backing==0u || backing==*last_backing);
+    if(!ok_d && !do_erase) {
+        ICON32_VG_RPC_UNLOCK();
+        ICON32_VG(p,native_graphics_release,void (*)(void))();
+        *last_backing=0;
+        return 3;
+    }
+    (void)ICON32_VG(p,vgGetError,uint32_t (*)(void))();
+    uint32_t keys[]={0x1131u,0x1130u,0x1170u,0x1102u,0x1104u,0x1105u,0x1100u};
+    const int32_t values[]={0,0,0,1,0x2000,0x1f00,0x1401};
+    int32_t old[7];uint32_t changed=0;
+    for(uint32_t i=0;i<7u;i++)old[i]=(int32_t)ICON32_VG(p,vgGeti,uint32_t (*)(uint32_t))(keys[i]);
+    uint32_t error=ICON32_VG(p,vgGetError,uint32_t (*)(void))();
+    if(error)goto restore;
+    for(;changed<7u;changed++)ICON32_VG(p,vgSeti,void (*)(uint32_t,int32_t))(keys[changed],values[changed]);
+    error=ICON32_VG(p,vgGetError,uint32_t (*)(void))();
+    if(error)goto restore;
+    uint32_t saved_clear[4],transparent[4]={0};
+    ICON32_VG(p,vgGetfv,void (*)(uint32_t,int32_t,void *))(0x1121u,4,saved_clear);
+    error=ICON32_VG(p,vgGetError,uint32_t (*)(void))();
+    if(error)goto restore;
+    ICON32_VG(p,vgSetfv,void (*)(uint32_t,int32_t,const void *))(0x1121u,4,transparent);
+    error=ICON32_VG(p,vgGetError,uint32_t (*)(void))();
+    if(!error) {
+        if(do_erase) {
+            ICON32_VG(p,vgClear,void (*)(int32_t,int32_t,int32_t,int32_t))
+                (re[0],d->height-re[3],be->glyph,be->scale);
+        }
+        if(!ok_d) {
+            ICON32_VG_FINISH();
+        } else {
+            uint32_t handle=ICON32_VG(p,vgCreateImage,uint32_t (*)(uint32_t,int32_t,int32_t,uint32_t))(193,im.width,im.height,1);
+            if(handle) {
+                ICON32_VG(p,vgImageSubData,void (*)(uint32_t,const void *,int32_t,uint32_t,int32_t,int32_t,int32_t,int32_t))
+                    (handle,draw_scene->data+im.pixels+(im.height-1u)*im.stride,-(int32_t)im.stride,193,0,0,im.width,im.height);
+                error=ICON32_VG(p,vgGetError,uint32_t (*)(void))();
+                if(!error) {
+                    uint32_t saved[9],matrix[9]={icon32_float(bd->glyph,im.width),0,0,0,icon32_float(bd->scale,im.height),0,
+                                               icon32_float(rd[0],1),icon32_float(d->height-rd[3],1),0x3f800000u};
+                    ICON32_VG(p,vgGetMatrix,void (*)(void *))(saved);
+                    error=ICON32_VG(p,vgGetError,uint32_t (*)(void))();
+                    if(!error) {
+                        ICON32_VG(p,vgLoadMatrix,void (*)(const void *))(matrix);
+                        error=ICON32_VG(p,vgGetError,uint32_t (*)(void))();
+                        if(!error) {
+                            ICON32_VG(p,vgDrawImage,void (*)(uint32_t))(handle);
+                            ICON32_VG_FINISH();
+                        }
+                        ICON32_VG(p,vgLoadMatrix,void (*)(const void *))(saved);
+                    }
+                }
+                ICON32_VG(p,vgDestroyImage,void (*)(uint32_t))(handle);
+            } else error=0x1002u;
+        }
+    }
+    ICON32_VG(p,vgSetfv,void (*)(uint32_t,int32_t,const void *))(0x1121u,4,saved_clear);
+restore:
+    for(uint32_t i=changed;i-->0;)ICON32_VG(p,vgSeti,void (*)(uint32_t,int32_t))(keys[i],old[i]);
+    uint32_t last=ICON32_VG(p,vgGetError,uint32_t (*)(void))();
+    ICON32_VG_RPC_UNLOCK();
+    ICON32_VG(p,native_graphics_release,void (*)(void))();
+    d->error=error?error:last;
+    if(d->error)return 0;
+    if(!ok_d) {
+        *last_backing=0;
+        return 3;
+    }
+    *last_backing=backing;
+    d->callbacks++;
+    return 1;
+}
 static inline uint32_t icon32_paint(FxNativeDisplay *d,const FxNativeDisplayProfile *p,int erase,uintptr_t *last_backing) {
     return icon32_paint_scene(d,p,erase,last_backing,d->scene);
 }
