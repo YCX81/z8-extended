@@ -982,6 +982,13 @@ static inline int en_epoch(volatile const z8_faceprio_state_t *st,
     return fid && seq && !(seq&1u) && enq==fid && live==fid && st->l0_tap.seq==seq;
 }
 
+/* A check of an enrolled face runs. The block holds nothing before its magic is set. */
+static inline int en_checking(void) {
+    const volatile Z8EnrollSharedBlock *sh = z8_enroll_shared_state();
+    return __atomic_load_n(&sh->magic, __ATOMIC_ACQUIRE) == Z8_ENROLL_SHARED_MAGIC &&
+           __atomic_load_n(&sh->check_result, __ATOMIC_ACQUIRE) == 1u;
+}
+
 static inline void en_verify(uint64_t now, uint32_t frame, uint32_t seq,
         uint32_t generation, int usable, int person) {
     volatile Z8EnrollSharedBlock *sh=z8_enroll_shared_state();
@@ -7645,9 +7652,7 @@ static int fp_cpu1_worker_tick_body(
                                                   : (gal ? gal->person_count : 0u);
         ctx->last_seen_frame_id = db_frame_id;
 
-        volatile Z8EnrollSharedBlock *esh = z8_enroll_shared_state();
-        if (ui && __atomic_load_n(&esh->magic, __ATOMIC_ACQUIRE) == Z8_ENROLL_SHARED_MAGIC &&
-            __atomic_load_n(&esh->check_result, __ATOMIC_ACQUIRE) == 1u) {
+        if (ui && en_checking()) {
             int fresh=cand_count==1u && roi_ok_count==1u && single_fn_valid &&
                 single_gid>=0 && !ctx->rois[0].tear_flag &&
                 en_epoch(st,db,tap.seq,db_frame_id);
@@ -7662,7 +7667,7 @@ static int fp_cpu1_worker_tick_body(
                                  (t0 - ctx->learn_last_120hz_us) >= UINT64_C(400000)));
         /* r131 Anti-Poisoning Gate #1: Strict single-face frame gate (cand_count == 1u).
          * Never auto-learn when 2+ faces are present in frame! */
-        if (cand_count == 1u && z8_enroll_shared_state()->check_result!=1u &&
+        if (cand_count == 1u && !en_checking() &&
             best_gid >= 0 && best_person >= 0 && best_person < (int32_t)Z8_ENROLL_MAX_UI_PERSONS &&
             !is_video_mode && roi_geom_idx[0] < cand_count && single_fn_valid != 0u && single_gid == best_gid &&
             allow_al_cadence && a1a_mdl != (const z8_a1a_model_t *)0 &&

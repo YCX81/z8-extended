@@ -2134,14 +2134,23 @@ void z8_enroll_hud_render_rgba(const Z8EnrollHudView *view, uint32_t rot_mode, u
 Z8EnrollSharedBlock z8_enroll_shared_host_block;
 #endif
 
+/* The other CPU trusts the block only while magic is set, so magic goes first. */
+static Z8EnrollSharedBlock *enroll_shared_clear(void) {
+    _Static_assert(offsetof(Z8EnrollSharedBlock, magic) == 0u, "magic leads the block");
+    Z8EnrollSharedBlock *p = (Z8EnrollSharedBlock *)(uintptr_t)z8_enroll_shared_state();
+    __atomic_store_n(&p->magic, 0u, __ATOMIC_RELEASE);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    memset((uint8_t *)p + sizeof(p->magic), 0, sizeof(*p) - sizeof(p->magic));
+    return p;
+}
+
 Z8EnrollSharedBlock *z8_enroll_shared_ensure_init(void) {
     volatile Z8EnrollSharedBlock *sh = z8_enroll_shared_state();
     if (__atomic_load_n(&sh->magic, __ATOMIC_ACQUIRE) == Z8_ENROLL_SHARED_MAGIC &&
         sh->version == Z8_ENROLL_SHARED_VERSION) {
         return (Z8EnrollSharedBlock *)(uintptr_t)sh;
     }
-    Z8EnrollSharedBlock *p = (Z8EnrollSharedBlock *)(uintptr_t)sh;
-    memset(p, 0, sizeof(*p));
+    Z8EnrollSharedBlock *p = enroll_shared_clear();
     p->version = Z8_ENROLL_SHARED_VERSION;
     p->voice_mode = Z8_VOICE_MODE_VOICE;
     p->voice_req_clip = Z8_VOICE_CLIP_NONE;
@@ -2159,8 +2168,7 @@ void z8_enroll_shared_reset_dormant(void) {
         z8_enroll_hud_release_heap_buf();
 #endif
     }
-    Z8EnrollSharedBlock *p = (Z8EnrollSharedBlock *)(uintptr_t)sh;
-    memset(p, 0, sizeof(*p));
+    (void)enroll_shared_clear();
 }
 
 void z8_enroll_shared_post_voice(uint32_t clip_id) {
