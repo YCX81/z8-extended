@@ -148,6 +148,10 @@ static int cfg_mount(CfgStore *s, char drive) {
     s->ready = 1;
     return 1;
 }
+/* False while a bank that cannot be read might hold a newer snapshot. */
+static int cfg_store_complete(const CfgStore *s) {
+    return s->ready && !s->read_only && s->epoch == cfg_epoch();
+}
 static int cfg_store_get(CfgStore *s, const char *path, void *dst, uint32_t cap, uint32_t *got) {
     if (got)
         *got = 0;

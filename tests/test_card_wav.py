@@ -11,7 +11,7 @@ from pathlib import Path
 
 from core.pipeline.builder import required_paths_for_plan
 from core.pipeline.registry import build_plan, load_registry
-from core.pipeline.zone import check_manifest, load_manifests
+from core.pipeline.zone import absent_source, check_manifest, load_manifests
 
 ROOT = Path(__file__).resolve().parents[1]
 MOD = ROOT / 'modules' / 'card-wav'
@@ -68,15 +68,24 @@ class CardWavModuleTests(unittest.TestCase):
         self.assertEqual(hook_vas['0X4032E130']['before'], 'live_ui_menu_text')
         self.assertIn('card_wav_live_buffer_hook', manifest['exports'])
         self.assertEqual(manifest['absent']['card_wav_live_buffer_hook'], 0)
+        self.assertIn('card_wav_cburst_notify', manifest['exports'])
+        self.assertEqual(manifest['absent']['card_wav_cburst_notify'], 0)
 
     def test_build_plan_default_off_and_opt_in_with_nfp_spaf(self):
-        plain = build_plan(profile='full')
-        self.assertNotIn('card-wav', plain['enabled_modules'])
-        self.assertNotIn('card-wav', plain['zone_modules'])
+        for prof in ('core', 'full'):
+            plain = build_plan(profile=prof)
+            self.assertNotIn('card-wav', plain['enabled_modules'])
+            self.assertNotIn('card-wav', plain['zone_modules'])
+            self.assertNotIn('c-burst', plain['zone_modules'])
+        self.assertIn('card_wav_cburst_notify:', absent_source([], self.manifests))
 
         enabled = build_plan(profile='full', enable=['card-wav'], with_nfp=True, with_spaf=True)
         self.assertIn('card-wav', enabled['enabled_modules'])
         self.assertIn('card-wav', enabled['zone_modules'])
+
+        both = build_plan(profile='core', enable=['c-burst', 'card-wav'], with_nfp=True)
+        self.assertIn('c-burst', both['zone_modules'])
+        self.assertIn('card-wav', both['zone_modules'])
         req_on = required_paths_for_plan(enabled)
         self.assertIn(MOD / 'gen_tables.py', req_on)
         self.assertIn(MOD / 'NOTICE.md', req_on)
@@ -85,8 +94,8 @@ class CardWavModuleTests(unittest.TestCase):
         adapter = (MOD / 'src' / 'adapter.c').read_text(encoding='utf-8')
         for needle in (
             'CXX_REPEAT(k)', 'void m2_seq_end(void)', 'live_shutter_is_wanted',
-            'm2_live_done_check', 'card_wav_live_buffer_hook', 'LIVE_PCM_LIMIT',
-            'g_card_wav_state',
+            'm2_live_done_check', 'card_wav_live_buffer_hook', 'card_wav_cburst_notify',
+            'cburst_full', '0x40f80c00u', 'LIVE_PCM_LIMIT', 'g_card_wav_state',
         ):
             self.assertIn(needle, adapter)
         self.assertNotIn('0xa04b89000', adapter)

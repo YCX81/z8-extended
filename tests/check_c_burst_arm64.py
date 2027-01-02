@@ -310,6 +310,10 @@ def fast(new):
             for late in (0, 1, 3):
                 r = new.burst(mode, units, history, drain, 7, submit=submit, late=late, flag_late=late)
                 assert r['stopped'] is None and r['no_place'] == 0, (mode, rate, submit, late, r['no_place'])
+                what = [s[1] for s in r['sounds']]
+                single = [s[0] for s in r['sounds'] if s[1] == 'single']
+                assert what[:2] == ['endless', 'stop'] and set(what[2:-1]) <= {'single'} and what.count('endless') == 1 and len(single) > 3, (mode, rate, what)
+                assert set(single) <= set(r['shots']), (mode, rate, 'a sound without a photo')
         SENSOR[mode] = old
         new.poke(at, old)
     print('full buffer: the same at 40 and 140 frames per second')

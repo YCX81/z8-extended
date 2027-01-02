@@ -223,6 +223,13 @@ static void *t1_2_stress_worker(void *arg) {
     return NULL;
 }
 
+/* The owned-frame thread has announced itself but drawn no ticket yet: the Face tick must give up, not wait for ever. */
+static int g_bk_face_rc;
+static void bk_face_during_owned_entry(uint32_t pt, uint32_t a0, uint32_t a1) {
+    if (pt == Z8_CONC_PT_WS_AFTER_ENTERING && a0 == 1u && a1 == (uint32_t)Z8_AI_WS_PART_OWNED)
+        g_bk_face_rc = z8_faceprio_cpu1_worker_tick();
+}
+
 static void test_t1_2_bakery_forced_and_multithread(void) {
     /* Part A: All 4 forced Bakery cut-point pairs between real owned-frame & Face threads */
     uint32_t pts[4][2] = {
@@ -250,6 +257,7 @@ static void test_t1_2_bakery_forced_and_multithread(void) {
         g_bk_cut_pt[1] = pts[c][1];
         g_bk_hit[0] = 0u; g_bk_hit[1] = 0u;
         conc_set_inject_hook(bk_inject_hook);
+        z8_conc_entering_spins = UINT32_MAX; /* the gate wakes one thread late: wait for it */
 
         bk_pair_arg_t a0 = { .which = 0 }, a1a = { .which = 1 };
         pthread_t t0, t1;
@@ -258,17 +266,37 @@ static void test_t1_2_bakery_forced_and_multithread(void) {
         pthread_join(t0, NULL);
         pthread_join(t1, NULL);
         conc_set_inject_hook(NULL);
+        z8_conc_entering_spins = Z8_AI_BAKERY_ENTERING_SPIN_MAX;
         gate_destroy(&g_bk_gate);
 
         assert(g_bk_hit[0] == 1u && g_bk_hit[1] == 1u);
         assert(g_conc.ws_overlap_violations == 0u);
         assert(g_conc.ws_max_overlap <= 1u);
-        /* Exactly one thread won the Bakery trylock while the other returned -6 (contention) */
-        assert((a0.rc == -6) ^ (a1a.rc == -6) || (a0.rc != -6 && a1a.rc != -6 && g_conc.ws_max_overlap <= 1u));
+        /* Nobody gave up waiting, so the lower ticket gets in. The other is refused (-6), or comes after it. */
+        assert(a0.rc != -6 || a1a.rc != -6);
         assert(z8_ai_rg_count_active_readers(&g_conc.hub, Z8_AI_RFLAG_ALL) == 0u);
     }
 
-    /* Part B: 4-thread concurrent production stress (Face + Owned + C2 Dispatch + Enroll) */
+    /* Part B: a waiter that gives up leaves no ticket behind, so the peer gets in, and so does the next tick */
+    conc_env_reset();
+    conc_vfs_put("A:\\FWEXT\\FACEMDL_A1A.BIN", a1, asz, 0u);
+    conc_vfs_put("A:\\FWEXT\\LAND5MDL.BIN", l5, lsz, 0u);
+    conc_commit_slot_sync(Z8_AI_SLOT_FACE_A1A, 0u);
+    conc_commit_slot_sync(Z8_AI_SLOT_FACE_LAND5, 0u);
+    conc_setup_live_face_scene(1);
+    g_bk_face_rc = 0;
+    conc_set_inject_hook(bk_face_during_owned_entry);
+    bk_pair_arg_t own = { .which = 0 }, face = { .which = 1 };
+    bk_pair_thread(&own);
+    conc_set_inject_hook(NULL);
+    assert(g_bk_face_rc == -6);
+    assert(own.rc != -6);
+    for (uint32_t i = 0u; i < (uint32_t)Z8_AI_WS_PART_COUNT; ++i)
+        assert(g_conc.rg.ws_ticket[i] == 0u && g_conc.rg.ws_entering[i] == 0u);
+    bk_pair_thread(&face);
+    assert(face.rc != -6);
+
+    /* Part C: 4-thread concurrent production stress (Face + Owned + C2 Dispatch + Enroll) */
     conc_env_reset();
     conc_vfs_put("A:\\FWEXT\\FACENP.BIN", fn, fsz, 0u);
     conc_vfs_put("A:\\FWEXT\\FACEMDL_A1A.BIN", a1, asz, 0u);

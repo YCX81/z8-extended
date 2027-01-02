@@ -22,3 +22,9 @@ int z8_media_live_shutter_is_wanted(void) {
     return live_shutter_is_wanted();
 #endif
 }
+
+/* C-burst notifies Card WAV through core so both stay independent optional modules. */
+void z8_media_cburst_sound_notify(uint32_t state) {
+    extern void card_wav_cburst_notify(uint32_t state);
+    card_wav_cburst_notify(state);
+}

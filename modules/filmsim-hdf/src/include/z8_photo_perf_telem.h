@@ -7,7 +7,7 @@
  * Hardware safety:
  *   - Accessed EXCLUSIVELY via plain aligned 32-bit loads/stores (ZERO LL/SC,
  *     ZERO CAS, ZERO fetch_add on uncached 0x0A... DRAM).
- *   - Zero ABI impact on filmsim_runtime_context (9544 B) or Z8HdfAsyncTelem ('HDA1', 256 B).
+ *   - Zero ABI impact on the frozen filmsim_runtime_context prefix or Z8HdfAsyncTelem ('HDA1', 256 B).
  */
 #ifndef Z8_PHOTO_PERF_TELEM_H
 #define Z8_PHOTO_PERF_TELEM_H

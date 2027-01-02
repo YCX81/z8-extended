@@ -69,11 +69,13 @@ Hooks in the middle of a function have their own rules for registers and flags, 
 
 ### Settings
 
-`magic` identifies the file, four characters from `A-Z0-9`. `values` lists up to 16 settings of one byte each, with a permanent `key` and the highest value `max`. **0 is always the behaviour of the stock camera**, and it is what the module gets after a start, without a card and in safe mode. There is no other default. `apply` runs on any task whenever a setting may have changed, so it should only store the values.
+`magic` identifies the file, four characters from `A-Z0-9`. `values` lists up to 16 settings of one byte each, with a permanent `key` and the highest value `max`. **0 is always the behaviour of the stock camera**, and it is what the module gets after a start, without a card and in safe mode. `apply` runs on any task whenever a setting may have changed, so it should only store the values.
 
-Persistent module settings share the [Z8SET snapshots](settings-store.md). The old 8.3 names identify logical records and legacy inputs. Add new values at the end: a value that an old file does not have is 0.
+A value may have a `default` from 0 to `max`, for a feature that is on until the user turns it off. Without one it is 0. The module gets its defaults once the card is ready and holds no settings of the module, and when the user resets all settings. Settings that are damaged or that the camera cannot read give 0, since they may have said off.
 
-For controls requiring a fresh choice, mark the entire config with `"session_only": true` and put `mode` first. The generated table leaves the file stem empty. This prevents reading and writing both slots, including files left by older releases. All controls in the group require an explicit menu choice. A worker cannot update them, even with an unchanged mode. The UI drops obsolete option pages at the next refresh or confirmation. All settings in that group return to zero on load, start, card change, shutdown and resume. Insertion and removal clear the session before forwarding the GUI message. Only the later card-change message sends the shared card event. The module still has to stop its own workers and release its resources.
+Persistent module settings share the [Z8SET snapshots](settings-store.md). The old 8.3 names identify logical records and legacy inputs. Add new values at the end: a value that an old file does not have is 0, whatever its default.
+
+For controls requiring a fresh choice, mark the entire config with `"session_only": true` and put `mode` first. Such a config has no defaults. The generated table leaves the file stem empty. This prevents reading and writing both slots, including files left by older releases. All controls in the group require an explicit menu choice. A worker cannot update them, even with an unchanged mode. The UI drops obsolete option pages at the next refresh or confirmation. All settings in that group return to zero on load, start, card change, shutdown and resume. Insertion and removal clear the session before forwarding the GUI message. Only the later card-change message sends the shared card event. The module still has to stop its own workers and release its resources.
 
 ### Menu
 

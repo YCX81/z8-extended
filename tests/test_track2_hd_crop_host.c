@@ -664,8 +664,18 @@ static int stress_copy_strip_nv12(
 static void stress_yield_retry(void *user, uint32_t attempt_idx, int was_odd_seq) {
     stress_l0_ring_t *r = (stress_l0_ring_t *)user;
     (void)attempt_idx;
-    /* Bounded cooperative yield past the transient odd-seqlock window */
-    host_sleep_us(was_odd_seq ? (r->odd_hold_us + 25u) : (r->odd_hold_us + 15u));
+    if (!was_odd_seq) {
+        host_sleep_us(r->odd_hold_us + 15u);
+        return;
+    }
+    /* Cooperative yield past the transient odd-seqlock window. A busy host can
+     * stretch that window far beyond odd_hold_us, so wait until it has closed.
+     * Time out a stalled producer instead of hanging the test. */
+    uint64_t start = host_now_us(NULL);
+    do {
+        assert(host_now_us(NULL) - start < 5000000u);
+        host_sleep_us(r->odd_hold_us + 25u);
+    } while (__atomic_load_n(&r->seq, __ATOMIC_ACQUIRE) & 1u);
 }
 
 typedef struct stress_report {

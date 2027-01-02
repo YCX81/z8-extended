@@ -101,6 +101,10 @@ class CompatNfpTests(unittest.TestCase):
         self.assertEqual(man['upstream']['distribution_policy'], 'external-only (not forked or vendored in z8-extended)')
         self.assertEqual(man['upstream']['tag'], 'v0.5.2')
         self.assertEqual(man['upstream']['commit'], 'b01d1a6')
+        self.assertEqual(
+            man['upstream']['compiled_json_sha256'],
+            '81f7c082bd4914a61b91a754b0cf5f96514268cf78eed228dcba18adc646c3f7',
+        )
         self.assertTrue(man['upstream'].get('about_nfp_omitted', False))
         self.assertEqual(len(man['relocations']), 17)
         self.assertEqual(len(man['special_sites']), 6)

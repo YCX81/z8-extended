@@ -21,6 +21,7 @@ typedef struct {
 static CardFile card[8];
 static uint32_t card_reads, card_writes;
 static uint32_t card_fail;               /* 1: a write does nothing. 2: it stops half way */
+static uint32_t card_unreadable;         /* part of the store cannot be read */
 static void (*card_during_write)(void);
 static char card_last[13];               /* the file of the last write */
 
@@ -48,7 +49,7 @@ static inline void card_format(void)
 {
     memset(card, 0, sizeof card);
     memset(card_last, 0, sizeof card_last);
-    card_reads = card_writes = card_fail = 0;
+    card_reads = card_writes = card_fail = card_unreadable = 0;
     card_during_write = NULL;
 }
 
@@ -65,6 +66,8 @@ uint32_t z8_file_read(const char *name, void *to, uint32_t capacity)
         memcpy(to, f->data, bytes);
     return bytes;
 }
+
+int z8_files_complete(void) { return !card_unreadable; }
 
 int z8_file_write(const char *name, const void *from, uint32_t bytes)
 {

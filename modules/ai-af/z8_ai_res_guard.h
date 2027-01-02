@@ -366,7 +366,15 @@ Z8_AI_RG_API void z8_ai_rg_reset_all(volatile Z8AiResGuardState *rg) {
  * either ticket[j] == 0 or (ticket[me], me) < (ticket[j], j).
  * ============================================================================ */
 
+/* How long a waiter lets a peer finish drawing its ticket before it gives up. The peer may still have seen the
+ * ticket of a waiter that gives up, and then both are refused: every caller tries again on its next tick. */
 #define Z8_AI_BAKERY_ENTERING_SPIN_MAX 8192u
+#ifdef Z8_CONC_HOST_TEST
+extern uint32_t z8_conc_entering_spins; /* the test decides when a waiter gives up, not the scheduler */
+#define Z8_AI_BAKERY_ENTERING_SPINS z8_conc_entering_spins
+#else
+#define Z8_AI_BAKERY_ENTERING_SPINS Z8_AI_BAKERY_ENTERING_SPIN_MAX
+#endif
 
 static inline int z8_ai_bakery_trylock(
     volatile uint32_t *entering,
@@ -403,7 +411,7 @@ static inline int z8_ai_bakery_trylock(
         if (j == me) continue;
         uint32_t spins = 0u;
         while (__atomic_load_n(&entering[j], __ATOMIC_SEQ_CST) != 0u) {
-            if (++spins >= Z8_AI_BAKERY_ENTERING_SPIN_MAX) {
+            if (++spins >= Z8_AI_BAKERY_ENTERING_SPINS) {
                 __atomic_store_n(&ticket[me], 0u, __ATOMIC_SEQ_CST);
                 z8_rg_dmb_ish();
                 return 0;

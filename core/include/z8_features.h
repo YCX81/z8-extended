@@ -40,6 +40,7 @@ typedef struct Z8Feature {
     char file[8];                           /* stem without slot digit, empty for volatile settings */
     uint8_t values;
     uint8_t max[Z8_FEATURE_VALUES];
+    uint8_t defaults[Z8_FEATURE_VALUES];    /* until the settings are saved for the first time */
 } Z8Feature;
 
 typedef struct Z8FeatureState {
@@ -111,14 +112,16 @@ int z8_features_store(void (*apply)(const uint8_t *values), const uint8_t *value
  * number of bytes, 0 if there is no such file. A write takes up to 128 bytes and returns 1 if it is done. */
 uint32_t z8_file_read(const char *name, void *to, uint32_t capacity);
 int z8_file_write(const char *name, const void *from, uint32_t bytes);
+/* 1 if the store could be read in full, so that a missing settings record was never saved. Background worker. */
+int z8_files_complete(void);
 
 /* ---- for the core ---- */
 
-/* Background worker: read all settings records and apply them. */
+/* Background worker: read all settings records and apply them. A module without one gets its defaults. */
 void z8_features_load(void);
 /* Background worker: write what changed. Files written, plus failures << 16. */
 uint32_t z8_features_save(void);
-/* Back to stock, and save that. */
+/* Back to the defaults, and save them. */
 void z8_features_reset(void);
 /* No card or safe mode: stock behaviour. The settings return with z8_features_load(). */
 void z8_features_off(void);

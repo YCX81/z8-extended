@@ -893,6 +893,11 @@ int z8_file_write(const char *name, const void *from, uint32_t bytes) {
     return write_small_file(ctx, p, from, bytes);
 }
 
+int z8_files_complete(void) {
+    const ExtCfgCtx *ctx = cfg_ctx_get(0);
+    return ctx && cfg_store_complete(&ctx->settings);
+}
+
 /* ============================================================================
  * 2b. Voice-Guided Enrollment Engine Integration (.enroll_ux.wire bank!)
  * ============================================================================ */

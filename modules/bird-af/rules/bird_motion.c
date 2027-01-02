@@ -500,7 +500,7 @@ PIXELS static int32x4_t across(const int *v)
     return vaddq_s32(four, more);
 }
 
-PIXELS static inline int32x4_t both_of(const int8x8_t *m, const signed char *in, int row)
+PIXELS static int32x4_t both_of(const int8x8_t *m, const signed char *in, int row)
 {
     int32x4_t is[4] = { vdupq_n_s32(0), vdupq_n_s32(0), vdupq_n_s32(0), vdupq_n_s32(0) };
 

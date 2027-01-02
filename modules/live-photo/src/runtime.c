@@ -258,7 +258,7 @@ static __attribute__((noinline,minsize)) void crumb(struct live_runtime *r,uint6
 static __attribute__((noinline,minsize)) int live_playback_view(void) {
  uintptr_t p=*(volatile uintptr_t *)(uintptr_t)UINT64_C(0xa032280c8);
  if((p&7u) || p<UINT64_C(0xa00000000) || p>UINT64_C(0xa40000000)-0x110u)return 0;
- return *(volatile uint32_t *)(p+0x54u)==2u;
+ return (*(volatile uint32_t *)(p+0x54u)&0xFFFFu)==2u;
 }
 /* Real Photo Playback carves PBPRCMXM subpools 0x5a..0x5f (0xa03f31a6c != 0);
  * transient post-shutter Auto Image Review sets view==2 with 0xa03f31a6c==0. */
@@ -270,7 +270,11 @@ static __attribute__((section(".r463_ext.hdf"),noinline,minsize)) int live_real_
 #define filmsim_runtime_pool_suspend()    (0u)
 #define filmsim_runtime_pool_resume()     ((void)0)
 #define filmsim_runtime_playback_enter()  ((void)0)
+#define filmsim_runtime_playback_mark()   ((void)0)
+#define filmsim_runtime_playback_sync()   ((void)0)
 #define filmsim_runtime_playback_exit()   ((void)0)
+#define filmsim_runtime_release_idle_arenas() ((void)0)
+#define filmsim_play_sequence()           0u
 #define filmsim_runtime_async_is_busy()   (0)
 #define filmsim_hda_path_pending(p)       (0)
 #define filmsim_async_notify_dcf_closed(p, s, e, g) ((void)(p), (void)(s), (void)(e), (void)(g))
@@ -430,13 +434,17 @@ static __attribute__((noinline,minsize)) int live_stock_buffers_quiet(const stru
 static __attribute__((minsize)) uint32_t live_stock_hold(struct live_runtime *r,int photo,uint64_t tn) {
  uint32_t hold=LOAD(&r->crumb_pad);
  int playback=live_playback_view();
+ int real_playback=live_real_playback_active();
+ int play_seq=filmsim_play_sequence();
+ if(playback || play_seq != 0u)
+  filmsim_runtime_playback_sync();
+ if(playback && (real_playback || play_seq != 0u))
+  filmsim_runtime_playback_mark();
  if(playback && !hold){
   uint32_t expected=0u;
   STORE(&r->vpad,(uint32_t)(tn/1000u));
   if(__atomic_compare_exchange_n(&r->crumb_pad,&expected,1u,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)){
    hold=1u;crumb(r,tn,EV_MODE,5u,0);
-   if(live_real_playback_active())
-    filmsim_play_pressed();
   }else hold=expected;
  }
  if(hold==1u){
