@@ -63,7 +63,7 @@ All 21 features can be selected independently at build time. Use `--profile core
 | **`modules/filmsim-hdf`** | **Optional** | Three optical HDF styles, 18 grain levels, asynchronous HDA1 grading, 10-bit HEIF and image review. Grading applies globally, NEF preview grading stays off and XM6 runs in Auto. |
 | **`modules/lut-3d`** | **Optional** | Streaming `.cube` parser, Photo Shooting Menu Row 47 (`Page 0x5D6`), 528 KiB L2-resident live preview, still JPEG grading (`0-diff` `.NEF`). Use `--disable lut-3d` to omit the browser and its settings. The dial can still select LUTs. |
 | **`modules/lut-dial`** | **Optional** | **LUT on the Front Dial**: while a button with Set Picture Control is held, the front dial selects any LUT of the card in the stock dial display, and `Select LUT` can be placed on a tile of the photo `i`-Menu (`f1`). The 20 Creative Picture Controls keep their effect level on the front dial. When `lut-3d` is present the dial respects its master switch. Disable via `--disable lut-dial`. |
-| **`modules/hs-rate`** | **Optional** | **High-Speed Burst Rate (C30 at 40 fps, C120 at 140 fps)**: raises C30 from 30 fps to 40 fps (FX and DX) and C120 from 120 fps to 140 fps (FX, slowest shutter 1/160 s), with separate speed lists under `Setup → Z8 Extensions → Burst speed`. Both default to stock speeds. Output goes through the RAW pre-capture pipeline of `compat/nfp` (`v0.5.2`), so the module exists only in builds with `--with-nfp` (or `--with-nfp-bundle`). Every other build links a zero-overhead stub. Disable via `--disable hs-rate`. |
+| **`modules/hs-rate`** | **Optional** | **High-Speed Burst Rate (C30 at 40 fps, C120 at 140 fps)**: raises C30 from 30 fps to 40 fps (FX and DX) and C120 from 120 fps to 140 fps (FX, slowest shutter 1/160 s), with separate speed lists under `Setup → Z8 Extensions → Burst speed`. Both default to stock speeds. Output goes through the RAW pre-capture pipeline of `compat/nfp` (`v0.5.2`), so the module exists only in builds with `--with-nfp` (or `--with-nfp-bundle` / `--with-nfp-toolkit`). Every other build links a zero-overhead stub. Disable via `--disable hs-rate`. |
 | **`modules/c-burst`** | **Optional (Default OFF, beta)** | **C-Mode Bursts That Do Not Stop**: with RAW in `C15`, `C30`, `C60` and `C120` a burst goes on slower when the buffer is full, and the shutter sound changes from an even one to single sounds, so you hear it. The remaining-shots number counts one by one. Bursts with JPEG only still stop. Exists only in builds with `--with-nfp`. Opt in via `--enable c-burst`; see [Usage](docs/features-and-usage.md#c-mode-bursts-when-the-buffer-is-full---enable-c-burst). |
 | **`modules/bird-af`** | **Optional** | **Bird AF (beta)**: enabled by default for `Birds` in photo mode. Custom settings a1 to a3 and the limiter act on it as on the stock focus. A finder looks for birds in the whole picture (`BIRDFIND.BIN`), an examiner looks closer at each (`BIRDEXAM.BIN` on Core 2), one set of rules holds the bird through branches, other birds and gaps, and its distance is taken from the phase cells layer by layer. Disable via `--disable bird-af`; without the module or its two files birds are left to the stock firmware. |
 | **`modules/imenu-rows`** | Optional, off by default | **Four-row shooting `i` menu** lets you assign 24 landscape tiles in f1 and g1. Enable with `--enable imenu-rows`. See [shooting shortcuts](docs/features-and-usage.md#33-four-row-shooting-i-menu). |
@@ -118,7 +118,10 @@ With `Birds` selected in photo mode and `Bird AF boost` enabled, AF Strategy sho
 ```bash
 git clone https://github.com/YCX81/z8-extended.git && cd z8-extended
 
-# Probe local toolchain (Python, Clang 21, LLVM binutils, bundled font, container fallbacks)
+# Create virtual environment, probe local toolchain (Python, Clang 21, LLVM binutils, bundled font, container fallbacks)
+python3 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install -r requirements.txt
 python3 -B compat/nfp/packager.py --probe-toolchain
 
 # List modules, profiles, and conflict-free ROM bank plans
@@ -166,7 +169,16 @@ python3 -B compat/nfp/packager.py --patch \
   --groups video-recording,log-colour,still-photo-tools,raw-precapture \
   --version 04.71 --tag p3
 
-# D. Optional: add external single-point AF subject detection adapter (South-Bridge v36-lite, no vendored data)
+# D. (Recommended for Linux / WSL2) Compose z8-extended C 4.71 + NikonFirmwarePatch v0.5.2 precompiled toolkit (non-fork, download NikonFirmwarePatch-v0.5.2-toolkit.zip from upstream NikonFirmwarePatch releases and unzip the file)
+python3 -B compat/nfp/packager.py --patch \
+  --stock /path/to/Z_8_0311.bin \
+  --output build/z8-extended-plus-nfp/Z_8_0471.bin \
+  --profile full \
+  --with-nfp-toolkit /path/to/nfp-toolkit \
+  --groups video-recording,log-colour,still-photo-tools,raw-precapture \
+  --version 04.71 --tag p3
+
+# E. Optional: add external single-point AF subject detection adapter (South-Bridge v36-lite, no vendored data)
 git clone https://github.com/South-Bridge/z8-single-point-subject-detection.git /tmp/z8-single-point
 # Works with build.py directly OR combined with --with-nfp via compat/nfp/packager.py:
 python3 -B compat/nfp/packager.py --patch \
@@ -181,14 +193,14 @@ python3 -B compat/nfp/packager.py --patch \
 # Verify built container (CRC-16, outer SHA-1, stock non-MAIN integrity, identity, build_id)
 python3 -B compat/nfp/packager.py --verify build/z8-extended-plus-nfp/Z_8_0471.bin
 
-# E. Optional built-in card CUSTOM_SOUND WAV shutter sound (fixed-size package)
+# F. Optional built-in card CUSTOM_SOUND WAV shutter sound (fixed-size package)
 python3 -B build.py \
   --stock /path/to/Z_8_0311.bin \
   --output-dir build/z8-extended-wav \
   --profile full --enable card-wav \
   --version 04.71 --tag p3
 
-# F. Build both external adapters from the same stock image
+# G. Build both external adapters from the same stock image
 git clone https://github.com/PIPA12344/z8-card-wav.git /tmp/z8-card-wav
 python3 -B build.py \
   --stock /path/to/Z_8_0311.bin \

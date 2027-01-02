@@ -6,6 +6,7 @@
     "repository": "https://github.com/XinmiaoZhao/NikonFirmwarePatch",
     "tag": "v0.5.2",
     "commit": "b01d1a6",
+    "compiled_json_sha256": "81f7c082bd4914a61b91a754b0cf5f96514268cf78eed228dcba18adc646c3f7",
     "license": "GPL-3.0-only",
     "distribution_policy": "external-only (not forked or vendored in z8-extended)",
     "about_nfp_omitted": true
