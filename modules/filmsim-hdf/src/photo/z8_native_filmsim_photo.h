@@ -67,6 +67,19 @@ struct z8_nfsp_allocation {
     uint32_t used;
 };
 
+/* Fixed reusable 45MP arenas. Each slot is allocated once from Class 0x24
+ * on first demand and then borrowed/released as a whole; no per-frame
+ * allocator churn or fragmentation. Playback drains all idle arenas before
+ * the stock 0x5a..0x5f carve. */
+#define Z8_NFSP_ARENA_POOL_COUNT 4u
+struct z8_nfsp_arena_pool {
+    struct z8_nfsp_allocation blk[Z8_NFSP_ARENA_POOL_COUNT];
+    uint32_t busy;      /* bitmask: borrowed by a shot */
+    uint32_t ready;     /* bitmask: backing Class 0x24 allocation exists */
+    uint32_t draining;  /* bit 0: playback/layout drain; bit 1: playback seen */
+    uint32_t lock;      /* serializes backing allocation/release */
+};
+
 struct z8_nfsp_plane {
     uint8_t descriptor[Z8_PHOTO_DESCRIPTOR_BYTES];
     struct z8_photo_descriptor source;
@@ -157,6 +170,15 @@ void     z8_nfsp_cancel(struct z8_native_filmsim_photo *p);
 void     z8_nfsp_cancel_pool(struct z8_native_filmsim_photo *p);
 void     z8_nfsp_reclaim_cancelled(struct z8_native_filmsim_photo *p, int can_free_quar);
 int      z8_nfsp_class24_busy(struct z8_native_filmsim_photo *p);
+/* OR the slot results before deciding whether Playback needs a drain. */
+enum z8_nfsp_playback_state {
+    Z8_NFSP_PB_DRAINED = 0,
+    Z8_NFSP_PB_WAIT = 1,
+    Z8_NFSP_PB_QUARANTINED = 2,
+    Z8_NFSP_PB_LUT_READY = 4,
+    Z8_NFSP_PB_IN_FLIGHT = 8
+};
+unsigned z8_nfsp_playback_state(struct z8_native_filmsim_photo *p);
 void     z8_nfsp_cancel_generation(struct z8_native_filmsim_photo *p, uint64_t g);
 void     z8_nfsp_timeout_generation(struct z8_native_filmsim_photo *p, uint64_t g);
 int      z8_nfsp_yield_pending_hdf(struct z8_native_filmsim_photo *, uint64_t, uint32_t, int);

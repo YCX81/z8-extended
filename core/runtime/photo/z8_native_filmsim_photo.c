@@ -193,6 +193,13 @@ static void lock_shot(struct z8_native_filmsim_photo *p)
     }
 }
 
+static int lock_shot_try(struct z8_native_filmsim_photo *p)
+{
+    uint32_t expected = 0u;
+    return __atomic_compare_exchange_n(&p->lock, &expected, 1u, 0,
+                                       __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
+}
+
 static void unlock_shot(struct z8_native_filmsim_photo *p)
 {
     __atomic_store_n(&p->lock, 0u, __ATOMIC_RELEASE);
@@ -945,6 +952,11 @@ void z8_nfsp_worker(struct z8_native_filmsim_photo *p)
     }
     z8_nfsp_reclaim_cancelled(p, 0);
     reap(p);
+    if (__atomic_load_n(&p->phase, __ATOMIC_ACQUIRE) == Z8_NFSP_PENDING &&
+        !__atomic_load_n(&p->cancel, __ATOMIC_ACQUIRE) && !p->retire &&
+        p->ops.pool_valid && !p->ops.pool_valid(p->ops.context)) {
+        return;
+    }
     /* V71 Post-Roll Starvation Fix: defer starting photo_worker (CPU2 prio 30)
      * BEFORE CAS(PENDING->COPY) & BEFORE ~100MB class24 alloc while Live post-roll
      * (job==1) is active, bounded by 2.0s hard cap and bypassed on cancel/retire. */
@@ -2134,6 +2146,15 @@ abort_shot:
         nfsp_hb_idle();
     }
     nfsp_frame_drop(&frame_held);
+    if (p->block_count == 0u &&
+        !__atomic_load_n(&p->cancel, __ATOMIC_ACQUIRE) && !p->retire &&
+        p->ops.pool_valid && !p->ops.pool_valid(p->ops.context)) {
+        /* Transient layout switch. No private block was ever borrowed and
+         * the slot still owns its collected source, so resume as PENDING
+         * once Class 0x24 is back in photo layout. */
+        __atomic_store_n(&p->phase, Z8_NFSP_PENDING, __ATOMIC_RELEASE);
+        return;
+    }
     if (abort_count_bypass) {
         __atomic_fetch_add(&p->photos_bypassed, 1u, __ATOMIC_RELAXED);
     } else if (abort_count_fail) {
@@ -2258,6 +2279,45 @@ int z8_nfsp_class24_busy(struct z8_native_filmsim_photo *p)
     }
     unlock_shot(p);
     return busy;
+}
+
+/* OR the two slot results before deciding whether Playback needs a drain.
+ * A clean, completed pure-LUT block can stay pinned for the stock playback
+ * plane handoff; it does not need a hard cancel or a long drain wait. */
+unsigned z8_nfsp_playback_state(struct z8_native_filmsim_photo *p)
+{
+    unsigned state = Z8_NFSP_PB_WAIT;
+    if (!p) {
+        return Z8_NFSP_PB_DRAINED;
+    }
+    if (!lock_shot_try(p)) {
+        return Z8_NFSP_PB_IN_FLIGHT;
+    }
+    uint32_t ph = phase_load(p);
+    if (ph == Z8_NFSP_IDLE || ph == Z8_NFSP_BYPASS || ph == Z8_NFSP_QUARANTINE) {
+        if (p->active_engines) {
+            state = Z8_NFSP_PB_IN_FLIGHT;
+        } else if (!p->block_count) {
+            state = Z8_NFSP_PB_DRAINED;
+        } else if (ph == Z8_NFSP_QUARANTINE) {
+            state = Z8_NFSP_PB_QUARANTINED;
+        }
+    } else if (ph == Z8_NFSP_READY &&
+               (p->last_stages_applied & (Z8_FS_STAGE_LUT | Z8_FS_STAGE_HDF |
+                                          Z8_FS_STAGE_GRAIN)) != 0u &&
+               (p->last_stages_applied == Z8_FS_STAGE_LUT ||
+                (p->committed && p->kernel_result == Z8_FS_OK)) &&
+               p->snapshot.quality == 0u && p->snapshot.container == 0u &&
+               p->count >= 1u && p->count <= Z8_PHOTO_SOURCE_COUNT &&
+               p->block_count == 1u &&
+               (p->blocks[0].used & Z8_NFSP_USED_CLEANED_BIT) &&
+               !nfsp_cancel_blocks_engine(p)) {
+        state = Z8_NFSP_PB_LUT_READY;
+    } else if (ph != Z8_NFSP_READY) {
+        state = Z8_NFSP_PB_IN_FLIGHT;
+    }
+    unlock_shot(p);
+    return state;
 }
 
 static void cancel_generation(struct z8_native_filmsim_photo *p, uint64_t g, uint32_t why)

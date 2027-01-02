@@ -12,12 +12,16 @@ void filmsim_runtime_ui_poll(void) {}
 void filmsim_runtime_on_stop(void) { v71r7_layer0_lifecycle_stop(); }
 void filmsim_runtime_on_card_change(void) { v71r7_photo_menu_on_card_change(); }
 void filmsim_play_pressed(void) {}
+uint32_t filmsim_play_sequence(void) { return 0u; }
 uint32_t filmsim_runtime_pool_suspend(void)
 {
     return ((uint32_t)v71r7_layer0_pool_suspend() & 3u) << 4;
 }
 void filmsim_runtime_pool_resume(void) { v71r7_layer0_pool_resume(); }
+void filmsim_runtime_release_idle_arenas(void) {}
 void filmsim_runtime_playback_enter(void) { (void)v71r7_layer0_pool_suspend(); }
+void filmsim_runtime_playback_mark(void) {}
+void filmsim_runtime_playback_sync(void) {}
 void filmsim_runtime_playback_exit(void) { v71r7_layer0_pool_resume(); }
 int filmsim_runtime_async_is_busy(void) { return 0; }
 int filmsim_hda_path_pending(const char *path) { (void)path; return 0; }
