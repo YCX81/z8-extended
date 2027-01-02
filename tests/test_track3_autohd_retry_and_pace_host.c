@@ -49,6 +49,7 @@
 /* Required globals for Z8_CONC_HOST_TEST in z8_ai_res_guard.h */
 Z8AiResGuardState *z8_ai_rg_host_ptr = NULL;
 void (*z8_conc_inject_hook_fn)(uint32_t point_id, uint32_t arg0, uint32_t arg1) = NULL;
+uint32_t z8_conc_entering_spins = Z8_AI_BAKERY_ENTERING_SPIN_MAX;
 
 /* ============================================================================
  * 1. IEEE-802.3 CRC32 + Exact 4-Byte Forging Helper for Authentic Stock QDATA
