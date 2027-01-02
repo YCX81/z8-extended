@@ -30,7 +30,6 @@ Follow https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.md us
   - **Photo Shooting Menu Row 47** *(optional `lut-3d`)*: `Select LUT` (`Page 0x5D6`)
 - **Public Release Hygiene (Zero USB Hooks by Default)**: All lab HIL, USB Bulk write (`0x95E4` / `0x95E5`), `AFY1` telemetry, Core 2 timing, and `usb_unblock` hooks have been completely stripped. `modules/usb-diag` (strictly read-only `0x95E0..0x95E3`) is **optional and default OFF** (links a zero-overhead stub with **0 USB PTP ROM hooks**); opt in explicitly with `--enable usb-diag`.
 - **Non-Fork External `NikonFirmwarePatch v0.5.2` Compatibility (`compat/nfp/`)**: Zero upstream `NikonFirmwarePatch` files are vendored or forked here. Pass `--with-nfp /path/to/NikonFirmwarePatch` to dynamically relocate unmodified upstream [`XinmiaoZhao/NikonFirmwarePatch`](https://github.com/XinmiaoZhao/NikonFirmwarePatch) **`v0.5.2`** (`b01d1a6`) strictly below `0x40B50000` (keeping `.fp_f2_menu` at `0x40B6B000..0x40B70000` so NFP `precapture` + `FAIL_PAGE` remain untouched, cleanly omitting `About NFP` so Setup Menu Row 0 stays intact, and chaining all 6 shared hook sites cleanly).
-- **Optional Single-Point AF Compatibility (`compat/spaf/`)**: An external adapter for South-Bridge `z8-single-point-subject-detection` `v36-lite` (GPL-3.0). Pass `--with-spaf /path/to/checkout` to read the unmodified external `data/` at build time and relocate the 1,552 B core + 7,600 B arena into the registered alias-free `spaf_core` bank (`0x40948000..0x4094B000`), chain the selected menu text handler and relocate the optional NFP Q3 hook, and gate the runtime entries on safe bypass. No prebuilt binary diff is stored. See [`compat/spaf/README.md`](compat/spaf/README.md). Experimental; not real-camera validated on z8-extended yet.
 - **Optional Card WAV Shutter Sound** — Pass `--with-wav /path/to/checkout` for [PIPA12344/z8-card-wav](https://github.com/PIPA12344/z8-card-wav) (GPL-3.0). The adapter stages a temporary copy and keeps the native menu and shutter handling during a card probe or under `SAFE.FLAG`. With Live Photo enabled the builder resolves the current audio callbacks and caps the Live descriptor at about 1.365 s. Regular photos use the full WAV. This optional build changes the package size. Full machine and camera validation remain pending. See [`compat/wav/README.md`](compat/wav/README.md).
 - **Zero Cross-Repo Build Dependencies**: Includes a pure Python-stdlib `.bin` container codec (`core/package/z8_package.py`), native macOS SwiftUI packager (`compat/nfp/macos/`), and self-contained C64/Portrait tooling — builds completely standalone from this repository.
 
@@ -53,7 +52,7 @@ Follow https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.md us
 
 For full step-by-step operating instructions, menu row maps, hotkeys, and troubleshooting, read the **[Complete Features & Usage Manual](docs/features-and-usage.md)**.
 
-All 21 features can be selected independently at build time. Use `--profile core --enable bird-af` for Bird AF alone or `--profile full --disable live-photo` to omit only Live Photo. Existing presets retain their defaults. Use `--plan` to inspect the selected modules and shared core services. The build reports final ranges and free space in `zone.json`. See [automatic placement](docs/architecture.md#automatic-placement).
+All 25 features can be selected independently at build time. Use `--profile core --enable bird-af` for Bird AF alone or `--profile full --disable live-photo` to omit only Live Photo. Existing presets retain their defaults. Use `--plan` to inspect the selected modules and shared core services. The build reports final ranges and free space in `zone.json`. See [automatic placement](docs/architecture.md#automatic-placement).
 
 | Module | Toggleable | Highlights |
 | :--- | :---: | :--- |
@@ -80,10 +79,9 @@ All 21 features can be selected independently at build time. Use `--profile core
 | **`modules/gyroflow`** | **Optional (Default OFF, beta)** | **Gyroflow Data**: adds gyro, accelerometer, rolling shutter and lens data to movies after the recording, for stabilization in Gyroflow. With in-body stabilization the movement of the sensor is subtracted. N-RAW gets a `.gcsv` file. Off by default in `Z8 Extensions`. Opt in via `--enable gyroflow`; see [Usage](docs/features-and-usage.md#112-gyroflow-data---enable-gyroflow). |
 | **`modules/usb-diag`** | **Optional (Default OFF)** | Strictly read-only USB PTP telemetry (`0x95E0..0x95E3` only; zero write/HIL opcodes) + host probe [`z8_nf_probe.py`](modules/usb-diag/host/z8_nf_probe.py). Default builds install **0 USB PTP ROM hooks**; opt in via `--enable usb-diag`. |
 | **`compat/nfp`** | **Optional (External)** | Non-fork external relocator for upstream [`XinmiaoZhao/NikonFirmwarePatch`](https://github.com/XinmiaoZhao/NikonFirmwarePatch) **`v0.5.2`** (`b01d1a6`): Open-Gate 8.3K/4.1K 3:2 N-RAW, S-Log3/Log3G10, SDR HEIF (+ in-camera HEIF retouch & movie badges), 4:3/2.39:1/65:24 crops (+ Uncropped RAW FX, HLG develop, live overlay, shoot marks, retouch trim, C120 trim), Pixel Shift merge, C15/C30 RAW Pre-Capture. |
-| **`compat/spaf`** | **Optional (External adapter)** | `--with-spaf` external adapter for South-Bridge single-point AF subject detection (`v36-lite`): dynamically relocates core/arena into the registered alias-free `spaf_core` bank, chains the current menu text handler and NFP Q3 hook, migrates the title id to `0xFAD`, gates runtime entries on safe bypass, and adds photo Single-point detection box + AF point coexistence, the native `Active subject detection options` menu and persistent masks. See [`compat/spaf/README.md`](compat/spaf/README.md). |
 | **`compat/wav`** | **Optional (External adapter)** | `--with-wav` external adapter for PIPA12344/z8-card-wav: `Load WAV from card` in Camera sounds → Type, up to 20 WAVs from `CUSTOM_SOUND/`, CUS display/M2SND persistence, original A–E retained; re-chains menu text and packs the expanded EG. See [`compat/wav/README.md`](compat/wav/README.md). |
-| **`modules/card-wav`** | **Optional (Default OFF)** | Built-in custom WAV shutter sound (`--enable card-wav`): `Load WAV from card` in Camera sounds → Type, up to 20 WAVs from `CUSTOM_SOUND/`, CUS display/M2SND persistence, original A–E retained; includes burst fixes for types A–E, Live Photo custom WAV playback (1.365 s max), and NFP/SPAF-safe string IDs (`0x0FAE..0x0FC2`) inside the fixed-size feature zone. |
-| **`compat/d9`** | **Optional (External composition)** | `--with-spaf` composition for the D9 Unified Diag package: relocates SPAF to `0x409aa000..0x409ad000` (usb-diag blocks `0x40ADD000`), chains the D9 text handler, migrates title id `0x0C41` -> `0x0FAD`, supports precomputed patch JSON. See [`compat/d9/README.md`](compat/d9/README.md). |
+| **`modules/subject-af`** | **Optional (Default ON)** | Per-AF-area subject detection control for Photo (10 modes, including Single-point and Dynamic S/M/L with focus-lock green box) and Video (7 modes); supports enabling stock-blocked modes and disabling stock-enabled modes with clean Safe Bypass. |
+| **`modules/card-wav`** | **Optional (Default OFF)** | Built-in custom WAV shutter sound (`--enable card-wav`): `Load WAV from card` in Camera sounds → Type, up to 20 WAVs from `CUSTOM_SOUND/`, CUS display/M2SND persistence, original A–E retained; includes burst fixes for types A–E, Live Photo custom WAV playback (1.365 s max), and NFP-safe string IDs (`0x0FAE..0x0FC2`) inside the fixed-size feature zone. |
 
 ---
 
@@ -91,7 +89,7 @@ All 21 features can be selected independently at build time. Use `--profile core
 
 Open [Setup Menu → Z8 Extensions](docs/features-and-usage.md#3-z8-extensions). Press `J` (OK), press right or tap a switch to toggle it in place. An arrow opens a submenu or a list of choices. Browse with up/down, then press `J`, press right or tap to confirm. Press left or tap the return arrow to cancel a pending choice and go back one level.
 
-With `Birds` selected in photo mode and `Bird AF boost` enabled, AF Strategy shows that switch and `Bird AF settings >` (11 rows, including Single-point AF, Dynamic-area AF, 3D-tracking, FTZ limiter and 120/s screen and AF switches, assignable with `C120 on/off` in `f2`). Turn it off or choose another subject to see Subject tracking and HD detection.
+With `Birds` selected in photo mode and `Bird AF boost` enabled, AF Strategy shows that switch and `Bird AF settings >` (9 rows, including 3D-tracking, FTZ limiter and 120/s screen and AF switches, assignable with `C120 on/off` in `f2`; Single-point and Dynamic-area subject detection live under `Subject AF`). Turn it off or choose another subject to see Subject tracking and HD detection.
 
 ## Visual Overview
 
@@ -166,35 +164,22 @@ python3 -B compat/nfp/packager.py --patch \
   --groups video-recording,log-colour,still-photo-tools,raw-precapture \
   --version 04.71 --tag p3
 
-# D. Optional: add external single-point AF subject detection adapter (South-Bridge v36-lite, no vendored data)
-git clone https://github.com/South-Bridge/z8-single-point-subject-detection.git /tmp/z8-single-point
-# Works with build.py directly OR combined with --with-nfp via compat/nfp/packager.py:
-python3 -B compat/nfp/packager.py --patch \
-  --stock /path/to/Z_8_0311.bin \
-  --output build/z8-extended-plus-nfp-spaf/Z_8_0471.bin \
-  --profile full \
-  --with-nfp /tmp/NikonFirmwarePatch \
-  --with-spaf /tmp/z8-single-point \
-  --groups video-recording,log-colour,still-photo-tools,raw-precapture \
-  --version 04.71 --tag p3
-
 # Verify built container (CRC-16, outer SHA-1, stock non-MAIN integrity, identity, build_id)
 python3 -B compat/nfp/packager.py --verify build/z8-extended-plus-nfp/Z_8_0471.bin
 
-# E. Optional built-in card CUSTOM_SOUND WAV shutter sound (fixed-size package)
+# D. Optional built-in card CUSTOM_SOUND WAV shutter sound (fixed-size package)
 python3 -B build.py \
   --stock /path/to/Z_8_0311.bin \
   --output-dir build/z8-extended-wav \
   --profile full --enable card-wav \
   --version 04.71 --tag p3
 
-# F. Build both external adapters from the same stock image
+# E. Optional external card CUSTOM_SOUND WAV adapter
 git clone https://github.com/PIPA12344/z8-card-wav.git /tmp/z8-card-wav
 python3 -B build.py \
   --stock /path/to/Z_8_0311.bin \
-  --output-dir build/z8-extended-spaf-wav \
+  --output-dir build/z8-extended-wav \
   --profile full \
-  --with-spaf /tmp/z8-single-point \
   --with-wav /tmp/z8-card-wav \
   --version 04.71 --tag p3
 ```
@@ -272,8 +257,6 @@ The project code is licensed under **`GPL-3.0-only`** (see [LICENSE](LICENSE) an
 
 - Noto Sans SC is distributed under the [SIL Open Font License 1.1](third_party/noto-sans-sc/OFL.txt).
 - `core/layer0/`, `core/runtime/lut/` and `modules/lut-3d/` adapt PIPA's `GPL-3.0-only` LUT preview & `.cube` grading modules (`Fenestra-Z8-C311-source`) for static Pure-EL1 integration.
-- `compat/spaf/` provides a GPL-3.0 compatibility overlay for South-Bridge [`z8-single-point-subject-detection`](https://github.com/South-Bridge/z8-single-point-subject-detection) `v36-lite`; the original data/feature is GPL-3.0 and is not part of the default module profile.
 - `compat/wav/` provides an external adapter for [PIPA12344/z8-card-wav](https://github.com/PIPA12344/z8-card-wav) (`GPL-3.0-only`, derived from `s3lemming/z9-firmware-patch`); no upstream source or binary is included.
 - `modules/card-wav/` integrates [PIPA12344/z8-card-wav](https://github.com/PIPA12344/z8-card-wav) (`GPL-3.0-only`, derived from `s3lemming/z9-firmware-patch`) as an optional built-in module (`--enable card-wav`); attribution is in [`modules/card-wav/NOTICE.md`](modules/card-wav/NOTICE.md).
-- `compat/d9/` contains the D9 SPAF composition recipe (no firmware or upstream data); addresses and hashes are in [`compat/d9/profile.py`](compat/d9/profile.py).
 - `compat/nfp/` provides an external non-fork compatibility layer for upstream [`XinmiaoZhao/NikonFirmwarePatch`](https://github.com/XinmiaoZhao/NikonFirmwarePatch) (`v0.5.2`, `GPL-3.0-only`) without vendoring any upstream files.

@@ -270,11 +270,6 @@ class AliasOwnership(unittest.TestCase):
         self.assertEqual(len(audit['movz_movk_hits']), 1)
 
     def test_overlay_and_extension_cannot_inherit(self):
-        self.materialize(FIXED, WORK + UNCACHED, LIVE)
-        self.bank('spaf_core', FIXED, FIXED + 4096, 'compat:spaf', mandatory=True)
-        with self.assertRaisesRegex(ValueError, 'changed alias'):
-            self.audit()
-        self.mov.clear()
         start = BASE + len(self.linked)
         self.bank('wav_adapter', start, start + 4096, 'compat:wav', mandatory=True)
         with self.assertRaisesRegex(ValueError, 'executable'):

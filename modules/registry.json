@@ -180,6 +180,16 @@
       "banks": [],
       "summary": "Optional C30 at 40 fps and C120 at 140 fps (with 1/160 s slowest shutter floor), switched independently in Z8 Extensions and off by default. The output goes through the RAW pre-capture pipeline of NikonFirmwarePatch v0.5.2, so the module exists only in a build with the NFP adapter (requires_compat); every other build keeps the stock rates."
     },
+    "subject-af": {
+      "name": "Subject Detection AF-Area Control",
+      "path": "modules/subject-af",
+      "license": "GPL-3.0-only",
+      "optional": true,
+      "default_enabled": true,
+      "depends": ["core"],
+      "banks": [],
+      "summary": "Per-AF-area subject detection control for photo and video (unlock Single-point and Dynamic-area S/M/L; optionally disable stock AF areas). Off by default in Z8 Extensions."
+    },
     "burst-precapture": {
       "name": "CL / CH RAW Pre-Capture (Endless Half-Press, Default OFF)",
       "path": "modules/burst-precapture",
@@ -335,20 +345,10 @@
       "default_enabled": false,
       "depends": ["core"],
       "banks": [],
-      "summary": "Loads custom 48 kHz stereo 16-bit PCM WAV shutter sounds from CUSTOM_SOUND/*.WAV on the card via Setup -> Camera sounds -> Type -> Load WAV from card. Includes continuous-burst fixes for shutter sound types A-E (sequence teardown tail release at 0x40F9D06C), Live Photo custom WAV playback (capped at 1.365 s), and relocated picker string IDs (0x0FAE..0x0FC2) compatible with NFP and SPAF. Placed inside the fixed-size feature zone with no ROM growth. Off by default; opt in via --enable card-wav."
+      "summary": "Loads custom 48 kHz stereo 16-bit PCM WAV shutter sounds from CUSTOM_SOUND/*.WAV on the card via Setup -> Camera sounds -> Type -> Load WAV from card. Includes continuous-burst fixes for shutter sound types A-E (sequence teardown tail release at 0x40F9D06C), Live Photo custom WAV playback (capped at 1.365 s), and relocated picker string IDs (0x0FAE..0x0FC2) compatible with NFP. Placed inside the fixed-size feature zone with no ROM growth. Off by default; opt in via --enable card-wav."
     }
   },
   "compat_adapters": {
-    "d9": {
-      "path": "compat/d9",
-      "name": "D9 SPAF offline composition",
-      "upstream_license": "GPL-3.0-only",
-      "license": "GPL-3.0-only",
-      "optional": true,
-      "default_enabled": false,
-      "relocated_banks": [],
-      "summary": "Standalone recipe for existing D9 images. Never part of the modular build."
-    },
     "nfp": {
       "name": "Upstream NikonFirmwarePatch (v0.5.2) Non-Fork Compatibility Layer",
       "path": "compat/nfp",
@@ -373,25 +373,6 @@
       ],
       "summary": "External compatibility adapter (NOT a fork) that reads an unmodified local checkout of upstream XinmiaoZhao/NikonFirmwarePatch v0.5.2, relocates all 16 conflicting code/data units + 4 new RW-alias RAM pages strictly below 0x40B50000 (omitting shadowed About NFP), coordinates superset & chained hooks (0x404CC4C8, 0x404D3128, 0x40EA3638, 0x407138D0, 0x40CF4620, 0x41184D8C), and composes cleanly onto z8-extended."
     },
-    "spaf": {
-      "name": "Upstream single-point AF subject detection (v36-lite) External Compatibility Layer",
-      "path": "compat/spaf",
-      "upstream_repo": "https://github.com/South-Bridge/z8-single-point-subject-detection",
-      "upstream_tag": "v36-lite",
-      "input_sha256": {
-        "af0447-spans-lite.json": "3fceb7fc1a269e9db3600f9a32e6d40a6708c49e217b009e102854e9db6fe2ad",
-        "patches-lite.json": "8d2f4fc7f28b73adab0efa9810eb4ee204a51a6dd08ec3d78715505ef1997fe5",
-        "core_lite.bin": "bddb329f746446e61e3641ee7162b5a212a568dddd4689164915db937c4f247a",
-        "arena_v35.bin": "68f01f1cb9df467ce8a9a8d3dc25545c4d7c3fd85529c8fcf5ffb1fa07b0b86f"
-      },
-      "upstream_license": "GPL-3.0-only",
-      "optional": true,
-      "default_enabled": false,
-      "relocated_banks": [
-        { "name": "spaf_core", "lo": "0x40948000", "hi": "0x4094B000" }
-      ],
-      "summary": "External compatibility adapter (NOT a fork) that reads an unmodified local checkout of South-Bridge/z8-single-point-subject-detection v36-lite, relocates its 1,552-byte menu/UI core and 7,600-byte arena into the alias-audited spaf_core bank (0x40948000..0x4094B000, strictly disjoint from hil_lab/bird_af/NFP), dynamically chains the selected menu text handler and NFP Q3 hook, gates the SPAF menu/producer/dual-box entries on safe bypass, and applies cleanly on a completed build."
-    },
     "wav": {
       "name": "Upstream card WAV shutter sound (PIPA12344/z8-card-wav) External Compatibility Layer",
       "path": "compat/wav",
@@ -414,15 +395,15 @@
     },
     "full": {
       "description": "All native z8-extended photography modules (Live Photo + FilmSim/HDF + 3D LUT + C64 + Portrait + Native S&Q + Bird AF + AI AF Policy/B1/CVT1/FaceNP + VIP Face Priority Re-ID + AirDrop playback sender; zero USB diagnostic hooks by default — opt in via --enable usb-diag)",
-      "modules": ["live-photo", "filmsim-hdf", "lut-3d", "c64-slots", "portrait-video", "sq-video", "dx-fx", "video-dual-card", "bird-af", "ai-af", "face-priority", "hs-rate", "lut-dial", "airdrop"]
+      "modules": ["live-photo", "filmsim-hdf", "lut-3d", "c64-slots", "portrait-video", "sq-video", "dx-fx", "video-dual-card", "bird-af", "ai-af", "face-priority", "hs-rate", "subject-af", "lut-dial", "airdrop"]
     },
     "core-no-lut": {
       "description": "High-framerate 60 fps profile without 3D LUT (keeps Live Photo + FilmSim/3-Style HDF + Zf Grain + C64 + Portrait + Native S&Q + Bird AF + AI AF + VIP Face Priority; links zero-overhead LUT & USB diag stubs)",
-      "modules": ["live-photo", "filmsim-hdf", "c64-slots", "portrait-video", "sq-video", "dx-fx", "video-dual-card", "bird-af", "ai-af", "face-priority", "hs-rate"]
+      "modules": ["live-photo", "filmsim-hdf", "c64-slots", "portrait-video", "sq-video", "dx-fx", "video-dual-card", "bird-af", "ai-af", "face-priority", "hs-rate", "subject-af"]
     },
     "bird-only": {
       "description": "Legacy 60 fps bird preset with its original selection. Use --profile core --enable bird-af for Bird AF alone.",
-      "modules": ["live-photo", "filmsim-hdf", "c64-slots", "portrait-video", "sq-video", "dx-fx", "bird-af", "ai-af", "face-priority", "hs-rate"]
+      "modules": ["live-photo", "filmsim-hdf", "c64-slots", "portrait-video", "sq-video", "dx-fx", "bird-af", "ai-af", "face-priority", "hs-rate", "subject-af"]
     }
   }
 }

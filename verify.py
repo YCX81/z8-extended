@@ -174,28 +174,28 @@ def audit_source_tree(root: Path = REPO_ROOT) -> dict:
     nfp_man = load_nfp_manifest(root / 'compat/nfp/manifest.json')
     for profile in reg['profiles']:
         for with_nfp in (False, True):
-            for with_spaf in (False, True):
-                for with_wav in (False, True):
-                    for extra_en, extra_dis in (
-                        ([], []),
-                        (['usb-diag'], []),
-                        (['card-wav'], []),
-                        (['fwext-internal'], []),
-                        (['imenu-rows'], []),
-                        (['imenu-nand'], []),
-                        (['pose18'], []),
-                        ([], ['bird-af']),
-                        ([], ['lut-3d']),
-                    ):
-                        if with_wav and 'card-wav' in extra_en:
-                            continue
-                        plan = build_plan(profile=profile, enable=extra_en, disable=extra_dis,
-                                          with_nfp=with_nfp, with_spaf=with_spaf, with_wav=with_wav)
-                        missing = check_paths_for_plan(plan)
-                        for m in missing:
-                            violations.append(
-                                f'Missing path for profile={profile} en={extra_en} dis={extra_dis} '
-                                f'nfp={with_nfp} spaf={with_spaf} wav={with_wav}: {m}')
+            for with_wav in (False, True):
+                for extra_en, extra_dis in (
+                    ([], []),
+                    (['usb-diag'], []),
+                    (['card-wav'], []),
+                    (['fwext-internal'], []),
+                    (['imenu-rows'], []),
+                    (['imenu-nand'], []),
+                    (['pose18'], []),
+                    ([], ['bird-af']),
+                    ([], ['lut-3d']),
+                    ([], ['subject-af']),
+                ):
+                    if with_wav and 'card-wav' in extra_en:
+                        continue
+                    plan = build_plan(profile=profile, enable=extra_en, disable=extra_dis,
+                                      with_nfp=with_nfp, with_wav=with_wav)
+                    missing = check_paths_for_plan(plan)
+                    for m in missing:
+                        violations.append(
+                            f'Missing path for profile={profile} en={extra_en} dis={extra_dis} '
+                            f'nfp={with_nfp} wav={with_wav}: {m}')
 
     # Double-check NFP relocated ranges never overlap declared forbidden banks
     nfp_reloc_spans = []
@@ -208,8 +208,8 @@ def audit_source_tree(root: Path = REPO_ROOT) -> dict:
             if rlo < fhi and flo < rhi:
                 violations.append(f'NFP relocation {rid} ({rlo:#x}..{rhi:#x}) overlaps forbidden bank {fb["name"]}')
 
-    # Full-set bank check (all modules + NFP v0.5.2 + SPAF + WAV simultaneously!)
-    all_spans = collect_banks(reg, list(reg['modules']), include_nfp=True, include_spaf=True, include_wav=True)
+    # Full-set bank check (all modules + NFP v0.5.2 + WAV simultaneously!)
+    all_spans = collect_banks(reg, list(reg['modules']), include_nfp=True, include_wav=True)
     for a, b in audit_bank_overlaps(all_spans):
         violations.append(f'Bank overlap: {a.owner}/{a.name} vs {b.owner}/{b.name}')
     for s in all_spans:

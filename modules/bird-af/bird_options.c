@@ -45,10 +45,6 @@ int bird_allowed(void)
 
 int bird_switch(uint32_t which)
 {
-#ifdef Z8_SPAF
-    if (which == Z8_BIRD_SINGLE_ON)
-        return 0;
-#endif
     return z8_bird_switch((const struct z8_bird_options *)(uintptr_t)&bird_anchor()->options, which);
 }
 
@@ -67,7 +63,7 @@ static void obey_areas(void)
     volatile struct bird_anchor *a = bird_anchor();
     const struct bird_memory *m = bird_mem();
     const int leads = z8_bird_af_on() && m && *(const volatile uint32_t *)&m->work.on;
-    const uint32_t areas = leads ? BIRDS_LEAD | (uint32_t)bird_switch(Z8_BIRD_SINGLE_ON) << AREA_SINGLE | (uint32_t)bird_switch(Z8_BIRD_DYNAMIC_OFF) << AREA_DYNAMIC : 0;
+    const uint32_t areas = leads ? BIRDS_LEAD : 0u;
 
     if (areas == a->areas)
         return;
@@ -213,7 +209,7 @@ static void asks_for_c120(void)
 static void pressed(uint32_t key)
 {
     static const uint8_t switches[Z8_BIRD_KEYS] = {
-        [Z8_BIRD_KEY_DYNAMIC] = Z8_BIRD_DYNAMIC_OFF, [Z8_BIRD_KEY_LIMITER] = Z8_BIRD_LIMITER_ON, [Z8_BIRD_KEY_SINGLE] = Z8_BIRD_SINGLE_ON, [Z8_BIRD_KEY_3D] = Z8_BIRD_3D_OFF,
+        [Z8_BIRD_KEY_LIMITER] = Z8_BIRD_LIMITER_ON, [Z8_BIRD_KEY_3D] = Z8_BIRD_3D_OFF,
         [Z8_BIRD_KEY_FTZ_RATE] = Z8_BIRD_FTZ_RATE_OFF, [Z8_BIRD_KEY_FULL_RATE] = Z8_BIRD_FULL_RATE_ON, [Z8_BIRD_KEY_BURST] = Z8_BIRD_BURST_OFF,
     };
     const int on = !bird_anchor()->off_flag;

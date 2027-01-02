@@ -50,7 +50,7 @@ class UiBackendSwitchTests(unittest.TestCase):
         self.assertEqual(check_paths_for_plan(p_scene), [])
 
         for prof in ('full', 'core-no-lut', 'bird-only'):
-            p_lvgl = build_plan(profile=prof, ui_backend='lvgl', with_spaf=True)
+            p_lvgl = build_plan(profile=prof, ui_backend='lvgl')
             self.assertEqual(p_lvgl['ui_backend'], 'lvgl')
             self.assertTrue(p_lvgl['ui_direct_paint'])
             self.assertTrue(p_lvgl['ui_zone_placed'])
@@ -58,13 +58,12 @@ class UiBackendSwitchTests(unittest.TestCase):
             self.assertTrue(any(b['name'] == 'feature_zone' for b in p_lvgl['banks']))
             self.assertEqual(audit_areas(areas_for_plan(p_lvgl)), [])
 
-    def test_lvgl_coexists_with_nfp_spaf_and_wav(self):
+    def test_lvgl_coexists_with_nfp_and_wav(self):
         from core.pipeline.resources import areas_for_plan, audit_areas
         for prof in ('full', 'core-no-lut', 'bird-only'):
-            plan = build_plan(profile=prof, ui_backend='lvgl', enable=['card-wav'], with_nfp=True, with_spaf=True)
+            plan = build_plan(profile=prof, ui_backend='lvgl', enable=['card-wav'], with_nfp=True)
             self.assertEqual(plan['ui_backend'], 'lvgl')
             self.assertTrue(plan['compat_nfp_enabled'])
-            self.assertTrue(plan['compat_spaf_enabled'])
             self.assertIn('card-wav', plan['enabled_modules'])
             self.assertTrue(plan['ui_zone_placed'])
             self.assertEqual(audit_areas(areas_for_plan(plan)), [])

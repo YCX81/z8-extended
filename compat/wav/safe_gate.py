@@ -290,13 +290,4 @@ def verify_entries(image, *, live: bool, allow_legacy: bool = False) -> None:
             word(pc) == _encode_b(pc, prior) for pc in range(active['label'], min(start, active['label'] + 64), 4)):
         raise ValueError('Incorrect card-WAV text continuation')
     label = guards['label']
-    if word(TEXT_HEAD_VA) != _encode_b(TEXT_HEAD_VA, label):
-        # SPAF can wrap WAV only if both the miss and SAFE paths lead here.
-        from compat.spaf import relocate_spaf as spaf
-        expect(TEXT_HEAD_VA, _encode_b(TEXT_HEAD_VA, spaf.GATE_TEXT))
-        miss = spaf.CORE_VA + spaf.SPAF_TEXT_MISS_OFF
-        expect(miss, _encode_b(miss, spaf.CHAIN_SHIM))
-        for pc, data in ((spaf.GATE_TEXT, spaf._text_gate(spaf.CORE_VA + spaf.SPAF_TEXT_OFF, label)),
-                         (spaf.CHAIN_SHIM, spaf._chain_shim(label))):
-            if image[pc - BASE:pc - BASE + len(data)] != data:
-                raise ValueError('Incorrect SPAF to WAV continuation')
+    expect(TEXT_HEAD_VA, _encode_b(TEXT_HEAD_VA, label))

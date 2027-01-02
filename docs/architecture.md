@@ -6,7 +6,7 @@ The repository separates shared runtime code, selectable features and external a
 z8-extended/
 ├── core/               # Pure-EL1 runtime base, Layer 0 preview, display binding, CJK font, standalone .bin codec
 ├── modules/            # Selectable features and their build recipes
-└── compat/             # Registered external adapters for NFP, SPAF and card WAV
+└── compat/             # Registered external adapters for NFP and card WAV
 ```
 
 ## External compatibility
@@ -16,13 +16,11 @@ adapter flags in one build from stock. A firmware version or a set of flags
 does not need its own adapter. The source audit rejects unregistered adapter
 directories. Each plan reserves the banks for its active adapters.
 
-SPAF uses the registered `spaf_core` range in builds with and without USB
-diagnostics. Card WAV extends EG with separate table and code banks. Its Live
-helpers come from the current link map. The shared menu chain is SPAF → WAV →
+Card WAV extends EG with separate table and code banks. Its Live
+helpers come from the current link map. The shared menu chain is WAV →
 the linked text handler, omitting disabled adapters. The same write ledger
 checks the stock prefix, appended banks, and each continuation through the last
-identity stamp. See [SPAF](../compat/spaf/README.md) and
-[card WAV](../compat/wav/README.md) for coverage and deployment limits.
+identity stamp. See [card WAV](../compat/wav/README.md) for coverage and deployment limits.
 
 ## Automatic placement
 
@@ -85,7 +83,7 @@ The camera's own tracker can hand a number to somebody else when people come clo
 
 ## How `bird-af` Runs and How It Is Left Out
 
-`modules/bird-af/` runs in photo mode while the subject is `Birds`, in the automatic area, the wide areas, the custom ones, dynamic-area AF and 3D-tracking. Single-point AF belongs to the camera, and to the optional SPAF adapter, until its switch on the page is turned on; 3D-tracking and dynamic-area AF have a switch as well. What the module knows counts only for the AF area and the image area that the camera asks for at that moment.
+`modules/bird-af/` runs in photo mode while the subject is `Birds`, in the automatic area, the wide areas, the custom ones, dynamic-area AF and 3D-tracking. Single-point and Dynamic-area subject detection are managed by `modules/subject-af/`; 3D-tracking has a switch on the Bird AF page. What the module knows counts only for the AF area and the image area that the camera asks for at that moment.
 
 The subject is the one in effect, not only the setting: `z8_subject_in_effect` (`modules/face-priority/include/z8_faceprio_abi.h`) follows the order of the camera at `0x40F18554`, first what auto capture waits for, then what `Recall shooting functions` calls up while its button is held, then the setting of photo or video. The AF area is the one in effect as well, with `AF-area mode` of a button counted in. `bird-af`, `face-priority`, `ai-af` and the scene that follows the subject all ask for the same subject, so they change over together and never want the second accelerator for two subjects at once.
 
@@ -141,12 +139,10 @@ The shared AF runtime supplies live frames to the selected AF modules. Its live-
 **The settings of the module** (`struct z8_bird_options`, 70 bytes of `AFOPT0/1.CFG`, all zero as it comes) stand on a page of the menu, and ten functions can go on a button in `f2`. The first 64 bytes of the record are what older firmware reads and writes; the rest lies behind them with a check sum of its own, so a card goes back and forth between versions and only loses the buttons that the older one does not know.
 
 - **Dynamic-area AF** recognizes birds in the cells that its points on the display enclose: 3 × 3 at S, 5 × 5 at M, 11 × 9 at L. The module chooses the bird and focuses on it; without one it focuses on what lies under the points, the middle one first. The points stay on the display, and the frame of the bird is added to them in the size of what is recognized, eye, head or bird; the stock firmware takes one from a table for each of S, M and L. Each of the 20 places gives the stock result while the module does not lead.
-- **Single-point AF** is the same with one cell, and off as the module comes. A build with the SPAF adapter has its way instead.
 - **120 a second**: the camera reads the phase cells with every picture of the live view, so the rate of the one is that of the other. `Screen 120 times/s` asks for the rate of C120 in every photo mode, as soon as the shutter time fits into 1/120 s. In a burst the camera leaves out a picture whose predecessor is still at work; `AF 120 times/s` keeps its cells and hands them on before the next one. For a lens on the FTZ the camera drops an order within 14 ms of the last; `FTZ AF 120 times/s` lets each go out.
 - **The frame** is drawn for the picture that it lies on. The module keeps the way of the bird for the last pictures, and the display asks it by the time of its picture, so the frame neither runs ahead of the bird nor trails it.
 - **VR for each tier**: the camera works out the mode in effect from its setting; there the mode of the tier takes the place of the setting, and from then on all is stock, a lens with a VR switch of its own included. The setting stays untouched and holds again with another subject or with the module switched off. The mode changes only while no photo is taken.
 - **The focus limiter with a lens on the FTZ** is set on the stock page. The stock firmware cuts its orders for Z lenses alone, so `bird_lens.c` obeys the distances, and only while the module leads the lens. The page counts in steps of the lens, whose zero and ends an F lens does not tell; for such a lens it counts in parts of a dioptre instead, so every distance of the page can be set.
-- **Together with the SPAF adapter** its lists of areas take the place of 10 of the 15, which hold dynamic-area AF already. At two more, the gates of recognition, the hook adds to its list, and two calls that it moves are moved with it (`BIRD_AF_SITES` in `compat/spaf/relocate_spaf.py`).
 
 **In focus** is the answer of the module and not of the stock firmware, which asks only whether the lens stands where the reading is. The green frame, the dot in the finder and the release go by it. Yes: the part in the frame is in its box, and the lens, where it stands now, is off the place that the bird has reached by less than a sharp picture allows at this aperture, 13 um for each f-number, with what is not known about that place counted against it. No: while something else has the lens, while the focus tries a candidate, and while it waits for a bird that was just lost. Without a bird the answer is that of the stock firmware.
 

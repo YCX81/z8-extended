@@ -855,6 +855,12 @@ echo "Host ASan+UBSan: Display Layer 0 WYSIWYG Preview 28-suite provider (layer0
   -o "$TMPDIR_TESTS/test_layer0_host"
 "$TMPDIR_TESTS/test_layer0_host"
 
+echo "Host ASan+UBSan: modules/subject-af state pack, apply/tick, exports and Safe Bypass (test_subject_af_host.c)"
+"$CC" "${ASAN_FLAGS[@]}" -fno-sanitize-recover=all -Werror \
+  -I"$ROOT/core/include" -I"$ROOT/modules/subject-af/include" \
+  "$ROOT/tests/test_subject_af_host.c" -o "$TMPDIR_TESTS/test_subject_af_host"
+"$TMPDIR_TESTS/test_subject_af_host"
+
 echo "Host ASan+UBSan: Bird AF integer soft-float differential tests"
 "$CC" -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror \
   "$ROOT/tests/test_bird_soft_host.c" -lm -o "$TMPDIR_TESTS/test_bird_soft_host"

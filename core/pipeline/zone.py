@@ -24,6 +24,12 @@ TRIAL_ZONE = (0x412C2000, 0x412D0000)
 # Writable view of the DRAM behind the code addresses.
 RW_VIEW = 0x9CF600000
 PAGE = 0x1000
+# Flash image base and the RAM initialisation template copied at boot (Z_8_0311.bin).
+FLASH_BASE = 0x40160000
+RAM_INIT_FILE = 0x4B13000
+RAM_INIT_LO = 0xA02808000
+RAM_INIT_BYTES = 0x2AD000
+RAM_INIT_HI = RAM_INIT_LO + RAM_INIT_BYTES
 # Objects of core/runtime/features and the tables that features.py generates.
 CORE_PREFIX = 'zonecore'
 
@@ -58,6 +64,26 @@ NEON_CFLAGS = [
 
 # ── Manifests ──
 
+def is_ram_init_va(va: int) -> bool:
+    """True when va lies inside the boot-copied RAM initialisation image."""
+    return RAM_INIT_LO <= va < RAM_INIT_HI
+
+
+def ram_init_file_offset(va: int) -> int:
+    if not is_ram_init_va(va):
+        raise ValueError(f'{va:#x} is outside the RAM init range')
+    return RAM_INIT_FILE + (va - RAM_INIT_LO)
+
+
+def ram_init_flash_va(va: int) -> int:
+    """File-mapped Flash VA corresponding to a RAM init template address."""
+    return FLASH_BASE + ram_init_file_offset(va)
+
+
+def hook_image_va(va: int) -> int:
+    """Return the MAIN-image Flash VA for a hook VA (translating RAM init PTR64 VAs)."""
+    return ram_init_flash_va(va) if is_ram_init_va(va) else va
+
 def check_manifest(data: dict, directory: Path) -> list[str]:
     where = f'{directory.name}/module.json'
     if data.get('schema') != SCHEMA:
@@ -88,9 +114,15 @@ def check_manifest(data: dict, directory: Path) -> list[str]:
         if not isinstance(h, dict) or not {'va', 'stock', 'kind', 'handler'} <= set(h) <= HOOK_KEYS \
                 or not all(isinstance(v, str) for v in h.values()):
             problems.append(f'{where}: a hook needs va, stock, kind and handler, all as text')
-        elif not re.fullmatch(r'0x[0-9A-F]{8}', h['va']) or int(h['va'], 16) % 4 or h['kind'] not in ('B', 'BL', 'PTR64', 'ADDR') \
+            continue
+        is_flash = bool(re.fullmatch(r'0x[0-9A-F]{8}', h['va']))
+        is_ram = bool(re.fullmatch(r'0x[0-9A-F]{9}', h['va']))
+        if not (is_flash or is_ram) or int(h['va'], 16) % 4 or h['kind'] not in ('B', 'BL', 'PTR64', 'ADDR') \
                 or not re.fullmatch(r'([0-9a-f]{8})+', h['stock']) or not features.is_c_name(h['handler']):
             problems.append(f'{where}: invalid hook {h["va"]}')
+        elif is_ram and (h['kind'] != 'PTR64' or not is_ram_init_va(int(h['va'], 16))
+                         or int(h['va'], 16) + len(bytes.fromhex(h['stock'])) > RAM_INIT_HI):
+            problems.append(f'{where}: 9-digit hook {h["va"]} must be a PTR64 inside the RAM init image')
         elif h['kind'] == 'PTR64' and (int(h['va'], 16) % 8 or len(h['stock']) != 16):
             problems.append(f'{where}: {h["va"]} is not an aligned 8-byte pointer')
         elif h['kind'] == 'ADDR' and mov_pair(bytes.fromhex(h['stock'])) is None:
@@ -122,9 +154,16 @@ def manifest_hooks(manifests: dict[str, dict]) -> list[dict]:
     """The hooks as entries of modules/resources.json. A hook owns every instruction it displaces.
 
     A hook with `before` joins a site that another entry has already.
+    RAM init PTR64 hooks are registered under their file-mapped Flash VA so ownership checks match the image.
     """
-    return [{'va': h['va'], 'owner': f'module:{mid}', 'handler': h['handler'], 'bytes': len(h['stock']) // 2}
-            for mid, m in manifests.items() for h in m['hooks'] if 'before' not in h]
+    out = []
+    for mid, m in manifests.items():
+        for h in m['hooks']:
+            if 'before' in h:
+                continue
+            va = hook_image_va(int(h['va'], 16))
+            out.append({'va': f'0x{va:08X}', 'owner': f'module:{mid}', 'handler': h['handler'], 'bytes': len(h['stock']) // 2})
+    return out
 
 
 def shared_hooks(modules: list[str], manifests: dict[str, dict]) -> dict[int, list[tuple[str, dict]]]:
@@ -133,7 +172,7 @@ def shared_hooks(modules: list[str], manifests: dict[str, dict]) -> dict[int, li
     for mid in modules:
         for h in manifests[mid]['hooks']:
             if 'before' in h:
-                out.setdefault(int(h['va'], 16), []).append((mid, h))
+                out.setdefault(hook_image_va(int(h['va'], 16)), []).append((mid, h))
     return out
 
 

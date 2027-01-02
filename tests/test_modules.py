@@ -92,7 +92,7 @@ class ModuleRegistryTests(unittest.TestCase):
                     s.lo < ghi and s.hi > glo,
                     f'Bank {s.owner}/{s.name} ({s.lo:#x}..{s.hi:#x}) overlaps {gname} ({glo:#x}..{ghi:#x})',
                 )
-        # The retired bird_af range ends at SPAF. Workspaces live on the heap.
+        # The retired bird_af range is reserved. Workspaces live on the heap.
         self.assertNotIn('bird_memory', names)
         self.assertNotIn('bird_pictures', names)
         by_name = {s.name: s for s in spans}
@@ -163,17 +163,16 @@ class ModuleRegistryTests(unittest.TestCase):
     def test_bird_hooks_survive_later_overlays(self):
         names = {'z8_bird_hits', 'z8_bird_window', 'z8_bird_lens',
                  'z8_bird_lens_kind', 'z8_bird_lens_place', 'z8_bird_cells_wanted'}
-        from core.pipeline.builder import BIRD_AF_SINGLE
         from core.pipeline.resources import load_resources
         declared = {h['handler'] for h in load_resources()['hooks'] if h['owner'] == 'module:bird-af'}
         self.assertLessEqual(names, declared)
         sites = [(int(h['va'], 16), h['handler']) for h in load_resources()['hooks']
                  if h['owner'] == 'module:bird-af']
-        self.assertCountEqual([(va, name) for va, _, name, _ in (*BIRD_AF_HOOKS, *BIRD_AF_SINGLE)], sites)
+        self.assertCountEqual([(va, name) for va, _, name, _ in BIRD_AF_HOOKS], sites)
         hooks = tuple((BASE + 4 * i, *entry[1:]) for i, entry in enumerate(BIRD_AF_HOOKS))
         linked = bytes(range(4 * (len(hooks) + 1)))
         final = bytearray(linked)
-        final[-4:] = b'SPAF'
+        final[-4:] = b'TAIL'
         with patch('core.pipeline.builder.BIRD_AF_HOOKS', hooks):
             _verify_bird_hooks(linked, bytes(final))
             for start, _, name, _ in hooks:

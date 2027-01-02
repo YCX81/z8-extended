@@ -59,7 +59,7 @@ class RegistryTests(unittest.TestCase):
 
     def test_every_selection_has_disjoint_areas(self):
         for kwargs in ({}, {'profile': 'core-no-lut'}, {'disable': ['bird-af']}, {'enable': ['usb-diag']},
-                       {'with_nfp': True, 'with_spaf': True}):
+                       {'with_nfp': True}, {'disable': ['subject-af']}):
             self.assertEqual(audit_areas(areas_for_plan(build_plan(**kwargs))), [])
 
     def test_disabled_module_owns_nothing(self):

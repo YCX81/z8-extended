@@ -26,7 +26,7 @@ bytes, keys, models, or audio files.
   growth, no MMU RX map rewrite, no startup BSS patch).
 - String ID relocation: menu labels use `0x0FAE..0x0FC2` (moved from
   `0x0C54..0x0C68`) so they never collide with `compat/nfp` (`0x0C41..0x0CBE`)
-  or `compat/spaf` (`0x0FAD`).
+  or reserved ID `0x0FAD`.
 
 ## License
 

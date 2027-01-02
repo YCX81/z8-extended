@@ -20,6 +20,19 @@ static const ExtLabel4 help_labels[H_COUNT] __attribute__((section(".menu_help.i
 #undef HELP
 };
 
+static const ExtLabel4 *help_for_feature_row(uint32_t feature, uint32_t sub, uint32_t row) {
+    if (!row) return &help_labels[H_back];
+    if (feature >= z8_feature_menus) return &k_help;
+    const Z8Feature *f = &z8_features[feature];
+    const Z8FeatureRow *rows = f->rows;
+    uint32_t count = f->row_count;
+    if (sub && sub <= f->row_count && f->rows[sub - 1u].row_count) {
+        rows = f->rows[sub - 1u].rows;
+        count = f->rows[sub - 1u].row_count;
+    }
+    return row <= count ? &rows[row - 1u].help : &k_help;
+}
+
 static const ExtLabel4 *help_for_row(uint32_t view, uint32_t feature, uint32_t row, uint32_t safe, uint32_t empty) {
     static const uint8_t ids[][EXT_CHILD_ROWS] __attribute__((section(".menu_help.index"))) = {
         [VIEW_C64] = {H_back,H_limit,H_hide_c20,H_c64_del,H_drive,H_sync,H_usage,H_card},
@@ -35,7 +48,7 @@ static const ExtLabel4 *help_for_row(uint32_t view, uint32_t feature, uint32_t r
         [VIEW_BIRD] = {H_back}
     };
     if (view == VIEW_FEATURE)
-        return !row ? &help_labels[H_back] : (feature < z8_feature_menus && row <= z8_features[feature].row_count) ? &z8_features[feature].rows[row - 1u].help : &k_help;
+        return help_for_feature_row(feature, 0u, row);
 #ifdef Z8_BIRD_AF
     if (view == VIEW_BIRD && row) return z8_bird_menu_help(row);
     if (view == VIEW_AF_OPT && af_row(view, row) == 14u) return z8_bird_menu_help(0u);

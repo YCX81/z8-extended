@@ -69,7 +69,7 @@ Hooks in the middle of a function have their own rules for registers and flags, 
 
 ### Settings
 
-`magic` identifies the file, four characters from `A-Z0-9`. `values` lists up to 16 settings of one byte each, with a permanent `key` and the highest value `max`. **0 is always the behaviour of the stock camera**, and it is what the module gets after a start, without a card and in safe mode. There is no other default. `apply` runs on any task whenever a setting may have changed, so it should only store the values.
+`magic` identifies the file, four characters from `A-Z0-9`. `values` lists up to 20 settings of one byte each, with a permanent `key` and the highest value `max`. **0 is always the behaviour of the stock camera**, and it is what the module gets after a start, without a card and in safe mode. There is no other default. `apply` runs on any task whenever a setting may have changed, so it should only store the values.
 
 Persistent module settings share the [Z8SET snapshots](settings-store.md). The old 8.3 names identify logical records and legacy inputs. Add new values at the end: a value that an old file does not have is 0.
 
@@ -77,10 +77,10 @@ For controls requiring a fresh choice, mark the entire config with `"session_onl
 
 ### Menu
 
-Without `rows`, the main list shows the setting named by `key`. With `rows`, the entry opens a page of up to 13 rows. Use left or tap the return arrow to go up one level. The menu supplies this navigation, so omit a Back row.
+Without `rows`, the main list shows the setting named by `key`. With `rows`, the entry opens a page of up to 13 rows. A row of that page may have `rows` of its own in place of `key`, which opens one more page. Use left or tap the return arrow to go up one level. The menu supplies this navigation, so omit a Back row.
 
 - `title` and `help` are one text for all languages, or one each for `en`, `sc`, `tc` and `ja`.
-- For a binary switch (`max` 1), omit `choices` to use the standard Off/On labels. OK, right or a tap toggles it in place.
+- For a binary switch (`max` 1), omit `choices` to use the standard Off/On labels. A switch whose 0 means on lists `On` and `Off` in all four languages. OK, right or a tap toggles it in place.
 - For other values, supply `choices` from 0 to `max`. A custom list opens with the current choice highlighted, even for two choices. OK, right or a tap confirms. Left or the return arrow cancels.
 - `show` names a function `void f(const uint8_t *values, char out[Z8_FEATURE_TEXT])` that writes the text instead. It runs on the GUI task and must not wait. A row with `show` and without `key` is read only.
 

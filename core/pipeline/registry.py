@@ -90,7 +90,7 @@ def resolve_selection(
 
 
 def collect_banks(registry: dict, enabled_modules: list[str], *, include_nfp: bool = False,
-                  include_spaf: bool = False, include_wav: bool = False) -> list[BankSpan]:
+                  include_wav: bool = False) -> list[BankSpan]:
     """Collect all ROM bank spans for core + enabled modules and enabled external adapters."""
     spans: list[BankSpan] = []
     for b in registry['core']['banks']:
@@ -101,7 +101,7 @@ def collect_banks(registry: dict, enabled_modules: list[str], *, include_nfp: bo
         for b in mod.get('banks', []):
             spans.append(BankSpan(f'module:{mod_id}', b['name'], int(b['lo'], 16), int(b['hi'], 16)))
 
-    for name, active in (('nfp', include_nfp), ('spaf', include_spaf), ('wav', include_wav)):
+    for name, active in (('nfp', include_nfp), ('wav', include_wav)):
         if active:
             for b in registry['compat_adapters'][name].get('relocated_banks', []):
                 spans.append(BankSpan(f'compat:{name}', b['name'], int(b['lo'], 16), int(b['hi'], 16)))
@@ -131,9 +131,7 @@ def build_plan(
     enable: list[str] | None = None,
     disable: list[str] | None = None,
     with_nfp: bool = False,
-    with_spaf: bool = False,
     with_wav: bool = False,
-    bird_spaf_gates: bool = False,
     no_xm6: bool = False,
     skip_fontzh: bool = False,
     zone_start: int | None = None,
@@ -146,7 +144,7 @@ def build_plan(
     enabled = resolve_selection(registry, profile=profile, enable=enable, disable=disable)
     # A module with requires_compat exists only when each adapter it names is
     # active in this build. It moves from enabled to disabled.
-    active_compat = ({'nfp'} if with_nfp else set()) | ({'spaf'} if with_spaf else set()) | ({'wav'} if with_wav else set())
+    active_compat = ({'nfp'} if with_nfp else set()) | ({'wav'} if with_wav else set())
     enabled = [m for m in enabled
                if set(registry['modules'][m].get('requires_compat', ())) <= active_compat]
     if no_xm6 and 'pose18' in enabled:
@@ -168,7 +166,7 @@ def build_plan(
             native[mid] = placement
     if with_wav and 'card-wav' in enabled:
         raise ValueError('Choose either --enable card-wav or --with-wav, not both')
-    spans = collect_banks(registry, enabled, include_nfp=with_nfp, include_spaf=with_spaf, include_wav=with_wav)
+    spans = collect_banks(registry, enabled, include_nfp=with_nfp, include_wav=with_wav)
     overlaps = audit_bank_overlaps(spans)
     if overlaps:
         a, b = overlaps[0]
@@ -199,9 +197,7 @@ def build_plan(
         'placement': {m: native.get(m, 'manifest') for m in enabled},
         'zone_start': start,
         'compat_nfp_enabled': with_nfp,
-        'compat_spaf_enabled': with_spaf,
         'compat_wav_enabled': with_wav,
-        'bird_spaf_gates': bool(bird_spaf_gates),
         'xm6_dsp_enabled': not no_xm6,
         'font_cjk_enabled': not skip_fontzh,
         'ui_backend': ui_backend,

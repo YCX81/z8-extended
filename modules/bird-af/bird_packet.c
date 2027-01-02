@@ -17,13 +17,6 @@ void z8_bird_af_set(int on)
     __atomic_store_n(&bird_anchor()->off_flag, on ? 0u : 1u, __ATOMIC_RELEASE);
 }
 
-int z8_bird_af_shown(void)
-{
-    const struct bird_memory *m = bird_mem();
-
-    return m && bird_runs(m) && bird_of_now(m, &m->target) && *(const volatile uint32_t *)&m->target.shown;
-}
-
 int z8_bird_af_packet(z8_af_subject_packet_t *pkt)
 {
     static const uint8_t at[BIRD_PARTS] = { offsetof(z8_af_subject_entry_t, head), offsetof(z8_af_subject_entry_t, face), offsetof(z8_af_subject_entry_t, eye_right), offsetof(z8_af_subject_entry_t, eye_left) };

@@ -59,13 +59,17 @@ class CheckTests(unittest.TestCase):
             {'key': 'mode', 'max': 255}, {'key': 'mode', 'max': True}, {'key': 'mode', 'max': '1'}, {'key': 'mode', 'max': 1, 'default': 1})))
         many = [{'key': f'k{i}', 'max': 1} for i in range(features.MAX_VALUES + 1)]
         for values in ([], many, [many[0], many[0]]):
-            self.assertEqual(features.check({'config': {**CONFIG, 'values': values}}), ['config needs 1 to 16 values with different keys'])
+            self.assertEqual(features.check({'config': {**CONFIG, 'values': values}}), [f'config needs 1 to {features.MAX_VALUES} values with different keys'])
         for highest in (1, 254):
             self.assertEqual(features.check({'config': {**CONFIG, 'values': [{**v, 'max': highest} for v in many[:-1]]}}), [])
 
     def test_page(self):
         self.refused('^a menu page has 1 to 13 rows$', self.rows(), self.rows(*[EXTRA] * 14), {'menu': {**PAGE, 'rows': EXTRA}})
         self.assertEqual(features.check({**GOOD, **self.rows(*[EXTRA] * 13)}), [])
+        # Sub-page without show, sub-page with multi-choice row, and >13 sub-page rows rejected
+        self.assertEqual(features.check({**GOOD, **self.rows({'title': 'Sub', 'help': 'Help', 'rows': [MODE, EXTRA]})}), [])
+        self.refused('^row 1: a sub-page has 1 to 13 rows$', self.rows({'title': 'Sub', 'help': 'Help', 'rows': []}),
+                     self.rows({'title': 'Sub', 'help': 'Help', 'rows': [EXTRA] * 14}))
         self.refused('^menu needs title, help and at most show$', {'menu': without(PAGE, 'help')}, {'menu': {**PAGE, 'key': 'mode'}})
         self.refused('^menu needs title, help and either key with choices or show$', {'menu': {}}, {'menu': []}, {'menu': without(MODE, 'title')})
 
@@ -185,7 +189,7 @@ class GenerateTests(unittest.TestCase):
         events_only = {'events': {'tick': 'ev_tick', 'start': 'ev_start'}}
         extra = {'demo': GOOD, 'settings': settings_only, 'show': show_only, 'events': events_only, 'nothing': {}}
         shipped = [m for m in MANIFESTS if m != 'dx-fx-sim']      # verification builds only
-        cases = [([], MANIFESTS, (0, 0, 0)), (['burst-precapture'], MANIFESTS, (0, 0, 0)), (['dx-fx'], MANIFESTS, (1, 1, 0)), (shipped, MANIFESTS, (7, 6, 15)), (list(MANIFESTS), MANIFESTS, (8, 7, 15)),
+        cases = [([], MANIFESTS, (0, 0, 0)), (['burst-precapture'], MANIFESTS, (0, 0, 0)), (['dx-fx'], MANIFESTS, (1, 1, 0)), (shipped, MANIFESTS, (8, 7, 16)), (list(MANIFESTS), MANIFESTS, (9, 8, 16)),
                  (['demo'], extra, (1, 1, 2)), (['settings'], extra, (1, 0, 0)), (['events'], extra, (0, 0, 2)), (list(extra), extra, (3, 2, 4))]
         texts = [self.tables(modules, manifests) for modules, manifests, _ in cases]
         self.assertEqual([self.numbers(t) for t in texts], [n for _, _, n in cases])
@@ -204,11 +208,11 @@ class GenerateTests(unittest.TestCase):
         self.assertTrue(entry.startswith('{demo_apply, '), entry)
         self.assertTrue(entry.endswith(f', 3, {magic:#x}u, "DEMO", 2, {{2, 1}}}},'), entry)
         # A page without `show` tells whether any setting differs from stock.
-        self.assertIn(', NULL, 255, 0, 0}, ', entry)
+        self.assertIn(', NULL, NULL, 0, 255, 0, 0}, ', entry)
         self.assertIn('u"one\\ntwo"', text)
         rows = re.findall(r'^    \{\{t.*\}', text, re.MULTILINE)
-        self.assertEqual([r.rsplit('}, ', 1)[1] for r in rows], [f'{c}, NULL, {v}, {n}, {switch}}}' for c, v, n, switch in (('c0', 0, 3, 0), ('c1', 1, 2, 1))]
-                         + ['NULL, demo_status, 0, 0, 0}'])
+        self.assertEqual([r.rsplit('}, ', 1)[1] for r in rows], [f'{c}, NULL, NULL, 0, {v}, {n}, {switch}}}' for c, v, n, switch in (('c0', 0, 3, 0), ('c1', 1, 2, 1))]
+                         + ['NULL, demo_status, NULL, 0, 0, 0, 0}'])
         self.assertEqual(re.findall(r'\{Z8_EVENT_(\w+), (\w+)\}', text), [('CARD', 'demo_card'), ('TICK', 'demo_tick')])
 
     def test_events_follow_the_order_of_the_modules(self):
@@ -399,7 +403,7 @@ class SharedSiteTests(unittest.TestCase):
 class SelectionTests(unittest.TestCase):
     """Every choice of the modules with a manifest is a build without a clash."""
 
-    CHOICE = ('hs-rate', 'burst-precapture', 'c-burst', 'video-dual-card', 'dx-fx', 'lut-dial', 'imenu-rows', 'gyroflow', 'airdrop')
+    CHOICE = ('hs-rate', 'subject-af', 'burst-precapture', 'c-burst', 'video-dual-card', 'dx-fx', 'lut-dial', 'imenu-rows', 'gyroflow', 'airdrop')
 
     def test_all_selections(self):
         for nfp in (False, True):
@@ -418,7 +422,7 @@ class SelectionTests(unittest.TestCase):
                     last = {}
                     for m in modules:
                         for h in MANIFESTS[m]['hooks']:
-                            va = int(h['va'], 16)
+                            va = zone.hook_image_va(int(h['va'], 16))
                             first.setdefault(va, (h['handler'], f'module:{m}'))
                             if 'before' in h:
                                 if va in last:
@@ -459,20 +463,20 @@ class SelectionTests(unittest.TestCase):
         listed = []
         for m in plan['zone_modules']:
             for h in MANIFESTS[m]['hooks']:
-                va = int(h['va'], 16)
+                va = zone.hook_image_va(int(h['va'], 16))
                 if va not in seen:
                     seen.add(va)
-                    listed.append((m, h))
-        image = bytearray(max(int(h['va'], 16) for _, h in listed) + 8 - BASE)
-        for _, h in listed:
+                    listed.append((m, va, h))
+        image = bytearray(max(va for _, va, _ in listed) + 8 - BASE)
+        for _, va, h in listed:
             stock = bytes.fromhex(h['stock'])
-            image[int(h['va'], 16) - BASE:int(h['va'], 16) - BASE + len(stock)] = stock
-        handlers = {n: zone.ZONE[0] + 16 * i for i, n in enumerate(sorted({h['handler'] for _, h in listed}))}
-        hooks = [Hook(int(h['va'], 16), h['handler'], handlers[h['handler']], h['kind'], len(h['stock']) // 2) for _, h in listed]
+            image[va - BASE:va - BASE + len(stock)] = stock
+        handlers = {n: zone.ZONE[0] + 16 * i for i, n in enumerate(sorted({h['handler'] for _, _, h in listed}))}
+        hooks = [Hook(va, h['handler'], handlers[h['handler']], h['kind'], len(h['stock']) // 2) for _, va, h in listed]
         ledger = WriteLedger(image, areas_for_plan(plan))
         for h in hooks:
             image[h.at - BASE:h.at - BASE + h.size] = h.encode(image[h.at - BASE:h.at - BASE + h.size])
-        ledger.hook_step(image, hooks, {h['handler']: f'module:{m}' for m, h in listed})
+        ledger.hook_step(image, hooks, {h['handler']: f'module:{m}' for m, _, h in listed})
         ledger.finish(image)
         # Any later change of a site is found, first and last word.
         for h in hooks:
@@ -496,7 +500,7 @@ class SelectionTests(unittest.TestCase):
             for m, manifest in MANIFESTS.items():
                 for h in manifest['hooks']:
                     with self.subTest(m, va=h['va']):
-                        image.seek(int(h['va'], 16) - BASE)
+                        image.seek(zone.hook_image_va(int(h['va'], 16)) - BASE)
                         self.assertEqual(image.read(len(h['stock']) // 2).hex(), h['stock'])
 
 

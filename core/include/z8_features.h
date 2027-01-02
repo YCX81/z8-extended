@@ -10,7 +10,7 @@
 
 #include <stdint.h>
 
-#define Z8_FEATURE_VALUES  16u   /* settings of one module, one byte each. 0 is always the stock behaviour */
+#define Z8_FEATURE_VALUES  20u   /* settings of one module, one byte each. 0 is always the stock behaviour */
 #define Z8_FEATURE_TEXT    32u   /* room for a text that a module writes, with its terminator */
 
 typedef struct Z8Text {
@@ -24,11 +24,13 @@ typedef void (*Z8FeatureShow)(const uint8_t *values, char out[Z8_FEATURE_TEXT]);
 
 typedef struct Z8FeatureRow {
     Z8Text title, help;
-    const Z8Text *choices;       /* the texts of a setting, or */
-    Z8FeatureShow show;          /* a function that writes the text */
-    uint8_t value;               /* the setting, or Z8_ROW_ANY */
-    uint8_t count;               /* number of options, 0 for read-only rows */
-    uint8_t toggle;              /* Off/On only, use the stock switch */
+    const Z8Text *choices;            /* the texts of a setting, or */
+    Z8FeatureShow show;               /* a function that writes the text */
+    const struct Z8FeatureRow *rows;  /* nested sub-page rows, or NULL */
+    uint8_t row_count;                /* rows in nested sub-page, 0 if none */
+    uint8_t value;                    /* the setting, or Z8_ROW_ANY */
+    uint8_t count;                    /* number of options, 0 for read-only or sub-page rows */
+    uint8_t toggle;                   /* 0 = none, 1 = Off/On (0->Off, 1->On), 2 = On/Off (0->On, 1->Off) */
 } Z8FeatureRow;
 
 typedef struct Z8Feature {

@@ -11,6 +11,7 @@
 #include "bird_picture.h"
 #include "rules/bird.h"
 #include "z8_bird_af.h"
+#include "z8_subject_af.h"
 #include "z8_faceprio_abi.h"
 #include "z8_nf_shared.h"
 
@@ -287,7 +288,6 @@ int z8_bird_grid(struct bird_cells *c, uintptr_t camera);
 int z8_bird_there(struct bird_cells *c, uintptr_t camera, uintptr_t me);
 int z8_bird_cells(struct bird_cells *c, struct bird_line (*lines)[LINES], uintptr_t camera, uintptr_t me, int32_t zero, const struct bird_box *near);
 int z8_bird_af_exam(void);
-int z8_bird_af_shown(void);
 int bird_flight_speed(void);
 struct bird_pixel { int32_t x, y; };
 struct bird_pixel bird_was_at(const struct bird_target *t, int part, uint32_t ms);
@@ -331,7 +331,32 @@ static inline struct bird_side bird_fits(int at, int wide, int size)
     return (struct bird_side){ low + (high - low) / 2, high - low };
 }
 
-static inline int bird_led_area(void) { return bird_photo_area() != Z8_SETDB_AF_AREA_SINGLE || bird_switch(Z8_BIRD_SINGLE_ON); }
+static inline int bird_subject_af_area_on(uint32_t area_bit)
+{
+#ifdef Z8_BIRD_AF_HOST_TEST
+    return bird_switch(area_bit == Z8_SUBJECT_AF_AREA_SINGLE ? Z8_BIRD_SINGLE_ON : Z8_BIRD_DYNAMIC_OFF);
+#else
+    return bird_is_subject() && (z8_subject_af_photo_areas() & area_bit) != 0u;
+#endif
+}
+
+static inline int bird_subject_af_area_blocked(uint32_t area)
+{
+#ifdef Z8_BIRD_AF_HOST_TEST
+    (void)area;
+    return 0;
+#else
+    return z8_subject_af_area_blocked(0u, area) != 0u;
+#endif
+}
+
+static inline int bird_led_area(void)
+{
+    const uint32_t area = bird_photo_area();
+    return area == Z8_SETDB_AF_AREA_SINGLE
+        ? bird_subject_af_area_on(Z8_SUBJECT_AF_AREA_SINGLE)
+        : !bird_subject_af_area_blocked(area);
+}
 
 static inline int bird_of_now(const struct bird_memory *m, const struct bird_target *t)
 {

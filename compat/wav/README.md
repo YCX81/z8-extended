@@ -37,9 +37,6 @@ python3 -B build.py \
   --version 04.71 --tag p3
 ```
 
-`--with-wav` may be combined with `--with-spaf`; the card-WAV layer is applied
-first and the single-point AF adapter chains to its label hook.
-
 ## Build and verification
 
 The adapter checks the four staged source units against their upstream
@@ -60,7 +57,7 @@ and [resource declarations](../../modules/resources.json).
 The manifest records the RX extent, guard entry points and checksums.
 Readback verifies the guard template with only external branch displacements
 normalized. It checks the destinations separately, including the optional
-SPAF menu wrapper and the Live buffer tail. Original preimages, linker
+menu wrapper and the Live buffer tail. Original preimages, linker
 ownership and the compiler's structure layouts are build-time checks.
 
 ```bash
@@ -78,7 +75,7 @@ The build receipt's `compat_wav` section pairs each byte count with the SHA-256
 of the same bytes.
 
 - `payload_bytes` and `payload_sha256` describe the final `main.main` after
-  the guards, optional SPAF changes and build ID stamp. The digest equals
+  the guards and build ID stamp. The digest equals
   `main_sha256` at the top level.
 - `module_bytes` and `module_sha256` cover the packaged EG, including its two
   CRC bytes. `--main-only` omits both fields because it skips packaging.

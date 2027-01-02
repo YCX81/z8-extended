@@ -88,7 +88,7 @@ class GyroflowModuleTests(unittest.TestCase):
         self.assertNotIn('gyroflow', p_default['enabled_modules'])
         self.assertEqual(check_paths_for_plan(p_default), [])
 
-        p_on = build_plan(profile='full', enable=['gyroflow'], with_nfp=True, with_spaf=True)
+        p_on = build_plan(profile='full', enable=['gyroflow'], with_nfp=True)
         self.assertIn('gyroflow', p_on['enabled_modules'])
         self.assertEqual(check_paths_for_plan(p_on), [])
 

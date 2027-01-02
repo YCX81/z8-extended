@@ -1,0 +1,735 @@
+{
+  "schema": "z8-extended.module/v1",
+  "id": "subject-af",
+  "units": [
+    "src/subject_af.c",
+    "src/trampolines.S"
+  ],
+  "include": [
+    "include"
+  ],
+  "exports": [
+    "z8_subject_af_photo_areas",
+    "z8_subject_af_area_blocked"
+  ],
+  "absent": {
+    "z8_subject_af_photo_areas": 0,
+    "z8_subject_af_area_blocked": 0
+  },
+  "config": {
+    "magic": "ZSA1",
+    "apply": "z8_subject_af_apply",
+    "values": [
+      {
+        "key": "enable",
+        "max": 1
+      },
+      {
+        "key": "photo_single",
+        "max": 1
+      },
+      {
+        "key": "photo_dyn_s",
+        "max": 1
+      },
+      {
+        "key": "photo_dyn_m",
+        "max": 1
+      },
+      {
+        "key": "photo_dyn_l",
+        "max": 1
+      },
+      {
+        "key": "photo_wide_s",
+        "max": 1
+      },
+      {
+        "key": "photo_wide_l",
+        "max": 1
+      },
+      {
+        "key": "photo_c1",
+        "max": 1
+      },
+      {
+        "key": "photo_c2",
+        "max": 1
+      },
+      {
+        "key": "photo_3d",
+        "max": 1
+      },
+      {
+        "key": "photo_auto",
+        "max": 1
+      },
+      {
+        "key": "video_single",
+        "max": 1
+      },
+      {
+        "key": "video_wide_s",
+        "max": 1
+      },
+      {
+        "key": "video_wide_l",
+        "max": 1
+      },
+      {
+        "key": "video_c1",
+        "max": 1
+      },
+      {
+        "key": "video_c2",
+        "max": 1
+      },
+      {
+        "key": "video_track",
+        "max": 1
+      },
+      {
+        "key": "video_auto",
+        "max": 1
+      }
+    ]
+  },
+  "events": {
+    "tick": "z8_subject_af_tick"
+  },
+  "menu": {
+    "title": {
+      "en": "Subject AF",
+      "sc": "主体识别开关",
+      "tc": "主體識別開關",
+      "ja": "被写体検出スイッチ"
+    },
+    "help": {
+      "en": "Control subject detection per AF-area\nmode for photo and video.",
+      "sc": "按照片和视频的对焦区域模式，\n独立开启或关闭主体识别。",
+      "tc": "按相片和影片的對焦區域模式，\n獨立開啟或關閉主體識別。",
+      "ja": "静止画と動画の AF エリアごとに\n被写体検出の有効/無効を設定します。"
+    },
+    "show": "z8_subject_af_show_root",
+    "rows": [
+      {
+        "key": "enable",
+        "title": {
+          "en": "Enable",
+          "sc": "总开关",
+          "tc": "總開關",
+          "ja": "有効"
+        },
+        "help": {
+          "en": "Turn custom AF-area control on or off.\nOff keeps saved choices and restores\nstock camera behaviour.",
+          "sc": "开启或关闭自定义主体识别开关。\n关闭时保留已设选项，并恢复原厂\n默认行为。",
+          "tc": "開啟或關閉自訂主體識別開關。\n關閉時保留已設選項，並恢復原廠\n預設行為。",
+          "ja": "カスタム制御の有効/無効を切り替え\nます。OFF でも設定を保持し、純正\n動作に戻ります。"
+        }
+      },
+      {
+        "title": {
+          "en": "Photo AF Areas",
+          "sc": "照片对焦区域",
+          "tc": "相片對焦區域",
+          "ja": "静止画 AF エリア"
+        },
+        "help": {
+          "en": "Choose which photo AF-area modes use\nsubject detection (Single, Dynamic,\nWide, 3D and Auto).",
+          "sc": "选择照片各对焦区域模式是否启用\n主体识别（单点、动态、宽区域、\n3D 与自动区域）。",
+          "tc": "選擇相片各對焦區域模式是否啟用\n主體識別（單點、動態、寬區域、\n3D 與自動區域）。",
+          "ja": "静止画の各 AF エリアで被写体検出\nを使うか設定します（シングル、\nダイナミック、ワイド等）。"
+        },
+        "show": "z8_subject_af_show_photo",
+        "rows": [
+          {
+            "key": "photo_single",
+            "title": {
+              "en": "Single-point",
+              "sc": "单点 AF",
+              "tc": "單點 AF",
+              "ja": "シングルポイント"
+            },
+            "help": {
+              "en": "Allow subject detection in photo\nSingle-point AF. The HUD icon for\nsubject type is not shown.",
+              "sc": "允许照片单点 AF 使用主体识别。\n取景器左下角不显示主体类型图标。",
+              "tc": "允許相片單點 AF 使用主體識別。\n觀景器左下角不顯示主體類型圖示。",
+              "ja": "静止画シングルポイント AF で被写体\n検出を有効にします。HUD の種別アイ\nコンは表示されません。"
+            }
+          },
+          {
+            "key": "photo_dyn_s",
+            "title": {
+              "en": "Dynamic (S)",
+              "sc": "动态区域 (S)",
+              "tc": "動態區域 (S)",
+              "ja": "ダイナミック (S)"
+            },
+            "help": {
+              "en": "Allow subject detection in photo\nDynamic-area AF (S).",
+              "sc": "允许照片动态区域 AF (S)\n使用主体识别。",
+              "tc": "允許相片動態區域 AF (S)\n使用主體識別。",
+              "ja": "静止画ダイナミック AF (S) で\n被写体検出を有効にします。"
+            }
+          },
+          {
+            "key": "photo_dyn_m",
+            "title": {
+              "en": "Dynamic (M)",
+              "sc": "动态区域 (M)",
+              "tc": "動態區域 (M)",
+              "ja": "ダイナミック (M)"
+            },
+            "help": {
+              "en": "Allow subject detection in photo\nDynamic-area AF (M).",
+              "sc": "允许照片动态区域 AF (M)\n使用主体识别。",
+              "tc": "允許相片動態區域 AF (M)\n使用主體識別。",
+              "ja": "静止画ダイナミック AF (M) で\n被写体検出を有効にします。"
+            }
+          },
+          {
+            "key": "photo_dyn_l",
+            "title": {
+              "en": "Dynamic (L)",
+              "sc": "动态区域 (L)",
+              "tc": "動態區域 (L)",
+              "ja": "ダイナミック (L)"
+            },
+            "help": {
+              "en": "Allow subject detection in photo\nDynamic-area AF (L).",
+              "sc": "允许照片动态区域 AF (L)\n使用主体识别。",
+              "tc": "允許相片動態區域 AF (L)\n使用主體識別。",
+              "ja": "静止画ダイナミック AF (L) で\n被写体検出を有効にします。"
+            }
+          },
+          {
+            "key": "photo_wide_s",
+            "title": {
+              "en": "Wide-area (S)",
+              "sc": "宽区域 (S)",
+              "tc": "寬區域 (S)",
+              "ja": "ワイドエリア (S)"
+            },
+            "choices": [
+              {
+                "en": "On",
+                "sc": "开启",
+                "tc": "開啟",
+                "ja": "ON"
+              },
+              {
+                "en": "Off",
+                "sc": "关闭",
+                "tc": "關閉",
+                "ja": "OFF"
+              }
+            ],
+            "help": {
+              "en": "Enable or disable subject detection\nin photo Wide-area AF (S).",
+              "sc": "开启或关闭照片宽区域 AF (S)\n的主体识别。",
+              "tc": "開啟或關閉相片寬區域 AF (S)\n的主體識別。",
+              "ja": "静止画ワイドエリア AF (S) の\n被写体検出を切り替えます。"
+            }
+          },
+          {
+            "key": "photo_wide_l",
+            "title": {
+              "en": "Wide-area (L)",
+              "sc": "宽区域 (L)",
+              "tc": "寬區域 (L)",
+              "ja": "ワイドエリア (L)"
+            },
+            "choices": [
+              {
+                "en": "On",
+                "sc": "开启",
+                "tc": "開啟",
+                "ja": "ON"
+              },
+              {
+                "en": "Off",
+                "sc": "关闭",
+                "tc": "關閉",
+                "ja": "OFF"
+              }
+            ],
+            "help": {
+              "en": "Enable or disable subject detection\nin photo Wide-area AF (L).",
+              "sc": "开启或关闭照片宽区域 AF (L)\n的主体识别。",
+              "tc": "開啟或關閉相片寬區域 AF (L)\n的主體識別。",
+              "ja": "静止画ワイドエリア AF (L) の\n被写体検出を切り替えます。"
+            }
+          },
+          {
+            "key": "photo_c1",
+            "title": {
+              "en": "Wide-area (C1)",
+              "sc": "宽区域 (C1)",
+              "tc": "寬區域 (C1)",
+              "ja": "ワイドエリア (C1)"
+            },
+            "choices": [
+              {
+                "en": "On",
+                "sc": "开启",
+                "tc": "開啟",
+                "ja": "ON"
+              },
+              {
+                "en": "Off",
+                "sc": "关闭",
+                "tc": "關閉",
+                "ja": "OFF"
+              }
+            ],
+            "help": {
+              "en": "Enable or disable subject detection\nin photo Wide-area AF (C1).",
+              "sc": "开启或关闭照片宽区域 AF (C1)\n的主体识别。",
+              "tc": "開啟或關閉相片寬區域 AF (C1)\n的主體識別。",
+              "ja": "静止画ワイドエリア AF (C1) の\n被写体検出を切り替えます。"
+            }
+          },
+          {
+            "key": "photo_c2",
+            "title": {
+              "en": "Wide-area (C2)",
+              "sc": "宽区域 (C2)",
+              "tc": "寬區域 (C2)",
+              "ja": "ワイドエリア (C2)"
+            },
+            "choices": [
+              {
+                "en": "On",
+                "sc": "开启",
+                "tc": "開啟",
+                "ja": "ON"
+              },
+              {
+                "en": "Off",
+                "sc": "关闭",
+                "tc": "關閉",
+                "ja": "OFF"
+              }
+            ],
+            "help": {
+              "en": "Enable or disable subject detection\nin photo Wide-area AF (C2).",
+              "sc": "开启或关闭照片宽区域 AF (C2)\n的主体识别。",
+              "tc": "開啟或關閉相片寬區域 AF (C2)\n的主體識別。",
+              "ja": "静止画ワイドエリア AF (C2) の\n被写体検出を切り替えます。"
+            }
+          },
+          {
+            "key": "photo_3d",
+            "title": {
+              "en": "3D-tracking",
+              "sc": "3D 跟踪",
+              "tc": "3D 追蹤",
+              "ja": "3D-トラッキング"
+            },
+            "choices": [
+              {
+                "en": "On",
+                "sc": "开启",
+                "tc": "開啟",
+                "ja": "ON"
+              },
+              {
+                "en": "Off",
+                "sc": "关闭",
+                "tc": "關閉",
+                "ja": "OFF"
+              }
+            ],
+            "help": {
+              "en": "Enable or disable subject detection\nin photo 3D-tracking.",
+              "sc": "开启或关闭照片 3D 跟踪\n的主体识别。",
+              "tc": "開啟或關閉相片 3D 追蹤\n的主體識別。",
+              "ja": "静止画 3D-トラッキングの\n被写体検出を切り替えます。"
+            }
+          },
+          {
+            "key": "photo_auto",
+            "title": {
+              "en": "Auto-area",
+              "sc": "自动区域 AF",
+              "tc": "自動區域 AF",
+              "ja": "オートエリア"
+            },
+            "choices": [
+              {
+                "en": "On",
+                "sc": "开启",
+                "tc": "開啟",
+                "ja": "ON"
+              },
+              {
+                "en": "Off",
+                "sc": "关闭",
+                "tc": "關閉",
+                "ja": "OFF"
+              }
+            ],
+            "help": {
+              "en": "Enable or disable subject detection\nin photo Auto-area AF.",
+              "sc": "开启或关闭照片自动区域 AF\n的主体识别。",
+              "tc": "開啟或關閉相片自動區域 AF\n的主體識別。",
+              "ja": "静止画オートエリア AF の\n被写体検出を切り替えます。"
+            }
+          }
+        ]
+      },
+      {
+        "title": {
+          "en": "Video AF Areas",
+          "sc": "视频对焦区域",
+          "tc": "影片對焦區域",
+          "ja": "動画 AF エリア"
+        },
+        "help": {
+          "en": "Choose which video AF-area modes use\nsubject detection (Single, Wide,\nSubject-tracking and Auto).",
+          "sc": "选择视频各对焦区域模式是否启用\n主体识别（单点、宽区域、主体跟踪\n与自动区域）。",
+          "tc": "選擇影片各對焦區域模式是否啟用\n主體識別（單點、寬區域、主體追蹤\n與自動區域）。",
+          "ja": "動画の各 AF エリアで被写体検出を\n使うか設定します（シングル、ワイド、\n追尾、オート）。"
+        },
+        "show": "z8_subject_af_show_video",
+        "rows": [
+          {
+            "key": "video_single",
+            "title": {
+              "en": "Single-point",
+              "sc": "单点 AF",
+              "tc": "單點 AF",
+              "ja": "シングルポイント"
+            },
+            "help": {
+              "en": "Allow subject detection in video\nSingle-point AF. The HUD icon for\nsubject type is not shown.",
+              "sc": "允许视频单点 AF 使用主体识别。\n取景器左下角不显示主体类型图标。",
+              "tc": "允許影片單點 AF 使用主體識別。\n觀景器左下角不顯示主體類型圖示。",
+              "ja": "動画シングルポイント AF で被写体\n検出を有効にします。HUD の種別アイ\nコンは表示されません。"
+            }
+          },
+          {
+            "key": "video_wide_s",
+            "title": {
+              "en": "Wide-area (S)",
+              "sc": "宽区域 (S)",
+              "tc": "寬區域 (S)",
+              "ja": "ワイドエリア (S)"
+            },
+            "choices": [
+              {
+                "en": "On",
+                "sc": "开启",
+                "tc": "開啟",
+                "ja": "ON"
+              },
+              {
+                "en": "Off",
+                "sc": "关闭",
+                "tc": "關閉",
+                "ja": "OFF"
+              }
+            ],
+            "help": {
+              "en": "Enable or disable subject detection\nin video Wide-area AF (S).",
+              "sc": "开启或关闭视频宽区域 AF (S)\n的主体识别。",
+              "tc": "開啟或關閉影片寬區域 AF (S)\n的主體識別。",
+              "ja": "動画ワイドエリア AF (S) の\n被写体検出を切り替えます。"
+            }
+          },
+          {
+            "key": "video_wide_l",
+            "title": {
+              "en": "Wide-area (L)",
+              "sc": "宽区域 (L)",
+              "tc": "寬區域 (L)",
+              "ja": "ワイドエリア (L)"
+            },
+            "choices": [
+              {
+                "en": "On",
+                "sc": "开启",
+                "tc": "開啟",
+                "ja": "ON"
+              },
+              {
+                "en": "Off",
+                "sc": "关闭",
+                "tc": "關閉",
+                "ja": "OFF"
+              }
+            ],
+            "help": {
+              "en": "Enable or disable subject detection\nin video Wide-area AF (L).",
+              "sc": "开启或关闭视频宽区域 AF (L)\n的主体识别。",
+              "tc": "開啟或關閉影片寬區域 AF (L)\n的主體識別。",
+              "ja": "動画ワイドエリア AF (L) の\n被写体検出を切り替えます。"
+            }
+          },
+          {
+            "key": "video_c1",
+            "title": {
+              "en": "Wide-area (C1)",
+              "sc": "宽区域 (C1)",
+              "tc": "寬區域 (C1)",
+              "ja": "ワイドエリア (C1)"
+            },
+            "choices": [
+              {
+                "en": "On",
+                "sc": "开启",
+                "tc": "開啟",
+                "ja": "ON"
+              },
+              {
+                "en": "Off",
+                "sc": "关闭",
+                "tc": "關閉",
+                "ja": "OFF"
+              }
+            ],
+            "help": {
+              "en": "Enable or disable subject detection\nin video Wide-area AF (C1).",
+              "sc": "开启或关闭视频宽区域 AF (C1)\n的主体识别。",
+              "tc": "開啟或關閉影片寬區域 AF (C1)\n的主體識別。",
+              "ja": "動画ワイドエリア AF (C1) の\n被写体検出を切り替えます。"
+            }
+          },
+          {
+            "key": "video_c2",
+            "title": {
+              "en": "Wide-area (C2)",
+              "sc": "宽区域 (C2)",
+              "tc": "寬區域 (C2)",
+              "ja": "ワイドエリア (C2)"
+            },
+            "choices": [
+              {
+                "en": "On",
+                "sc": "开启",
+                "tc": "開啟",
+                "ja": "ON"
+              },
+              {
+                "en": "Off",
+                "sc": "关闭",
+                "tc": "關閉",
+                "ja": "OFF"
+              }
+            ],
+            "help": {
+              "en": "Enable or disable subject detection\nin video Wide-area AF (C2).",
+              "sc": "开启或关闭视频宽区域 AF (C2)\n的主体识别。",
+              "tc": "開啟或關閉影片寬區域 AF (C2)\n的主體識別。",
+              "ja": "動画ワイドエリア AF (C2) の\n被写体検出を切り替えます。"
+            }
+          },
+          {
+            "key": "video_track",
+            "title": {
+              "en": "Subject-tracking",
+              "sc": "主体跟踪",
+              "tc": "主體追蹤",
+              "ja": "ターゲット追尾"
+            },
+            "choices": [
+              {
+                "en": "On",
+                "sc": "开启",
+                "tc": "開啟",
+                "ja": "ON"
+              },
+              {
+                "en": "Off",
+                "sc": "关闭",
+                "tc": "關閉",
+                "ja": "OFF"
+              }
+            ],
+            "help": {
+              "en": "Enable or disable subject detection\nin video Subject-tracking AF.",
+              "sc": "开启或关闭视频主体跟踪\n的主体识别。",
+              "tc": "開啟或關閉影片主體追蹤\n的主體識別。",
+              "ja": "動画ターゲット追尾 AF の\n被写体検出を切り替えます。"
+            }
+          },
+          {
+            "key": "video_auto",
+            "title": {
+              "en": "Auto-area",
+              "sc": "自动区域 AF",
+              "tc": "自動區域 AF",
+              "ja": "オートエリア"
+            },
+            "choices": [
+              {
+                "en": "On",
+                "sc": "开启",
+                "tc": "開啟",
+                "ja": "ON"
+              },
+              {
+                "en": "Off",
+                "sc": "关闭",
+                "tc": "關閉",
+                "ja": "OFF"
+              }
+            ],
+            "help": {
+              "en": "Enable or disable subject detection\nin video Auto-area AF.",
+              "sc": "开启或关闭视频自动区域 AF\n的主体识别。",
+              "tc": "開啟或關閉影片自動區域 AF\n的主體識別。",
+              "ja": "動画オートエリア AF の\n被写体検出を切り替えます。"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "hooks": [
+    {
+      "va": "0x4042C044",
+      "stock": "0a0f8752",
+      "kind": "B",
+      "handler": "z8_saf_areas_4042C044"
+    },
+    {
+      "va": "0x40DB64B4",
+      "stock": "0d0f8752",
+      "kind": "B",
+      "handler": "z8_saf_areas_40DB64B4"
+    },
+    {
+      "va": "0x40DFC6B8",
+      "stock": "0a038652",
+      "kind": "B",
+      "handler": "z8_saf_areas_40DFC6B8"
+    },
+    {
+      "va": "0x40E2CC14",
+      "stock": "0a038652",
+      "kind": "B",
+      "handler": "z8_saf_areas_40E2CC14"
+    },
+    {
+      "va": "0x40E3E698",
+      "stock": "0b0b8652",
+      "kind": "B",
+      "handler": "z8_saf_areas_40E3E698"
+    },
+    {
+      "va": "0x40F2CC68",
+      "stock": "0a0f8752",
+      "kind": "B",
+      "handler": "z8_saf_areas_40F2CC68"
+    },
+    {
+      "va": "0x40F2D450",
+      "stock": "0a0b8752",
+      "kind": "B",
+      "handler": "z8_saf_areas_40F2D450"
+    },
+    {
+      "va": "0x40F2D7CC",
+      "stock": "0b078752",
+      "kind": "B",
+      "handler": "z8_saf_areas_40F2D7CC"
+    },
+    {
+      "va": "0x40F2ED7C",
+      "stock": "0a038652",
+      "kind": "B",
+      "handler": "z8_saf_areas_40F2ED7C"
+    },
+    {
+      "va": "0x40FDBC7C",
+      "stock": "090f8752",
+      "kind": "B",
+      "handler": "z8_saf_areas_40FDBC7C"
+    },
+    {
+      "va": "0x4102FEE4",
+      "stock": "e92b1d32",
+      "kind": "B",
+      "handler": "z8_saf_areas_4102FEE4"
+    },
+    {
+      "va": "0x40DB588C",
+      "stock": "410f8752",
+      "kind": "B",
+      "handler": "z8_saf_areas_40DB588C"
+    },
+    {
+      "va": "0x40DB58D0",
+      "stock": "490b8752",
+      "kind": "B",
+      "handler": "z8_saf_areas_40DB58D0"
+    },
+    {
+      "va": "0x40DB5C28",
+      "stock": "49038652",
+      "kind": "B",
+      "handler": "z8_saf_areas_40DB5C28"
+    },
+    {
+      "va": "0x40F18DDC",
+      "stock": "1f340071",
+      "kind": "B",
+      "handler": "z8_saf_effective_gate"
+    },
+    {
+      "va": "0x40E23930",
+      "stock": "28090034",
+      "kind": "B",
+      "handler": "z8_saf_producer_gate"
+    },
+    {
+      "va": "0x40E24A58",
+      "stock": "3f080071",
+      "kind": "B",
+      "handler": "z8_saf_f02_box_size"
+    },
+    {
+      "va": "0xA029EB918",
+      "stock": "e4f7e24000000000",
+      "kind": "PTR64",
+      "handler": "z8_saf_report_single"
+    },
+    {
+      "va": "0xA029EB920",
+      "stock": "e4f7e24000000000",
+      "kind": "PTR64",
+      "handler": "z8_saf_report_dynamic"
+    },
+    {
+      "va": "0x40F2CB34",
+      "stock": "6a001f12",
+      "kind": "B",
+      "handler": "z8_saf_shown_dynamic"
+    },
+    {
+      "va": "0x40F2CB70",
+      "stock": "08030054",
+      "kind": "B",
+      "handler": "z8_saf_shown_single"
+    },
+    {
+      "va": "0x42AC0410",
+      "stock": "9c51384000000000",
+      "kind": "PTR64",
+      "handler": "z8_saf_frame_single"
+    },
+    {
+      "va": "0x40380470",
+      "stock": "880640b9",
+      "kind": "B",
+      "handler": "z8_saf_frame_dynamic"
+    },
+    {
+      "va": "0x40387848",
+      "stock": "e81a0051",
+      "kind": "B",
+      "handler": "z8_saf_frame_size"
+    }
+  ]
+}

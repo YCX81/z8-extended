@@ -53,6 +53,7 @@ from core.pipeline.zone import (
     check_targets,
     compile_command,
     drop_own_state_uses,
+    hook_image_va,
     ir_command,
     linker_sections,
     load_manifests,
@@ -277,7 +278,7 @@ def scan_physical_aliases_dual(img: bytes, banks: list[tuple[str, int, int]], *,
 def _alias_targets(active, plan, guards):
     """Include each selected adapter exactly once, even in an otherwise empty build."""
     plan_banks = plan['banks']
-    for key in ('spaf', 'wav'):
+    for key in ('wav',):
         expected = {b['name'] for b in load_registry()['compat_adapters'][key]['relocated_banks']}
         actual = [b['name'] for b in plan_banks if b['owner'] == 'compat:' + key]
         if (set(actual) != (expected if plan['compat_' + key + '_enabled'] else set())
@@ -285,9 +286,9 @@ def _alias_targets(active, plan, guards):
             raise ValueError(f'Unexpected registered alias targets for {key}')
     registered = [(b['name'], int(b['lo'], 16), int(b['hi'], 16)) for b in plan_banks]
     adapters = [span for span, b in zip(registered, plan_banks)
-                if b['owner'] in ('compat:spaf', 'compat:wav')]
-    # SPAF resides in native text. The WAV table is data. Scan every complete
-    # word in the appended adapter, up to the actual EOF.
+                if b['owner'] == 'compat:wav']
+    # The WAV table is data. Scan every complete word in the appended adapter,
+    # up to the actual EOF.
     extra_text = tuple((lo, hi) for name, lo, hi in adapters
                        if name != 'wav_tables' and not (TEXT_SCAN_LO <= lo and hi <= TEXT_SCAN_HI))
     required = [*active, *adapters]
@@ -385,25 +386,7 @@ BIRD_AF_HOOKS = (
     (0x40F39FE8, '27630394', 'z8_bird_vr',           True),
     (0x40F7B164, 'e024fd97', 'z8_bird_vr_of_photo',  True),
     (0x40F6CEEC, '3bc30094', 'z8_bird_exposes',      True),
-    # Dynamic-area AF: the lists of areas with subject detection, and what the display shows
-    (0x4042C044, '0a0f8752', 'z8_bird_areas_4042C044', False),
-    (0x40DB588C, '410f8752', 'z8_bird_areas_40DB588C', False),
-    (0x40DB58D0, '490b8752', 'z8_bird_areas_40DB58D0', False),
-    (0x40DB5C28, '49038652', 'z8_bird_areas_40DB5C28', False),
-    (0x40DB64B4, '0d0f8752', 'z8_bird_areas_40DB64B4', False),
-    (0x40DFC6B8, '0a038652', 'z8_bird_areas_40DFC6B8', False),
-    (0x40E2CC14, '0a038652', 'z8_bird_areas_40E2CC14', False),
-    (0x40E3E698, '0b0b8652', 'z8_bird_areas_40E3E698', False),
-    (0x40F18DE8, '090b8652', 'z8_bird_areas_40F18DE8', False),
-    (0x40F2CC68, '0a0f8752', 'z8_bird_areas_40F2CC68', False),
-    (0x40F2D450, '0a0b8752', 'z8_bird_areas_40F2D450', False),
-    (0x40F2D7CC, '0b078752', 'z8_bird_areas_40F2D7CC', False),
-    (0x40F2ED7C, '0a038652', 'z8_bird_areas_40F2ED7C', False),
-    (0x40FDBC7C, '090f8752', 'z8_bird_areas_40FDBC7C', False),
-    (0x4102FEE4, 'e92b1d32', 'z8_bird_areas_4102FEE4', False),
-    (0x40F2CB34, '6a001f12', 'z8_bird_shown_dynamic', False),
-    (0x40380470, '880640b9', 'z8_bird_frame_dynamic', False),
-    (0x40387848, 'e81a0051', 'z8_bird_frame_size',   False),
+    # Generic Single-point and Dynamic-area subject detection hooks migrated to modules/subject-af.
     # The live view: each picture with its own place of the frame, in the photo as well, and how many there are
     (0x4103D040, 'fc000094', 'z8_bird_draws',        True),
     (0x4103D0A8, 'e2000094', 'z8_bird_draws',        True),
@@ -427,24 +410,10 @@ BIRD_AF_HOOKS = (
     # The buttons on the lens
     (0x40D2739C, 'f40f1ef8', 'z8_bird_lens_buttons_at', False),
 )
-# Single-point AF with subject detection. The SPAF adapter has its own way to it, and with it these stay out.
-BIRD_AF_SINGLE = (
-    (0x40E0DD60, '08080051', 'z8_bird_focus_area',   False),
-    (0x40F2CB70, '08030054', 'z8_bird_shown_single', False),
-)
-BIRD_AF_SINGLE_FRAME = (0x42AC0410, 0x4038519C, 'z8_bird_frame_single')
-# The case of Dynamic-area AF in the jump table that reports the subject. It lies in the image of the RAM.
-BIRD_AF_REPORT = (0xA029EB920, 0x40E2F7E4, 'z8_bird_report_dynamic')
-
-
-def bird_af_has_spaf(plan: dict, gates: bool = False) -> bool:
-    return bool(plan.get('compat_spaf_enabled') or plan.get('bird_spaf_gates') or gates)
-
-
-def bird_af_hooks(plan: dict, gates: bool = False) -> tuple:
+def bird_af_hooks(plan: dict) -> tuple:
     if not plan.get('bird_af_enabled'):
         return ()
-    return BIRD_AF_HOOKS if bird_af_has_spaf(plan, gates) else (*BIRD_AF_HOOKS, *BIRD_AF_SINGLE)
+    return BIRD_AF_HOOKS
 
 
 BOOT_ZONE = (0x401FEB00, 0x401FEF00)
@@ -747,11 +716,6 @@ def required_paths_for_plan(plan: dict, *, font_path: Path | None = None) -> lis
         req += [
             r / 'compat/nfp/relocate_nfp.py',
             r / 'compat/nfp/apply_nfp.py',
-        ]
-    if plan.get('compat_spaf_enabled'):
-        req += [
-            r / 'compat/spaf/relocate_spaf.py',
-            r / 'compat/spaf/NOTICE.md',
         ]
     if 'card-wav' in plan.get('enabled_modules', ()):
         req += [
@@ -1212,9 +1176,7 @@ def run_build(
     with_nfp_repo: Path | None = None,
     with_nfp_bundle: Path | None = None,
     with_wav_repo: Path | None = None,
-    with_spaf_repo: Path | None = None,
     with_z8ui_repo: Path | None = None,
-    bird_spaf_gates: bool = False,
     main_only: bool = False,
     ui_direct_paint: bool = False,
     jobs: int = 0,
@@ -1776,8 +1738,7 @@ SECTIONS {
         fp_src / 'integration/z8_xm6_c2_probe.c',
         *([] if plan.get('bird_af_enabled') else [REPO_ROOT / 'modules/bird-af/stub/bird_af_stub.c']),
     ]
-    bird_spaf = ['-DZ8_SPAF'] if bird_af_has_spaf(plan, bird_spaf_gates) else []
-    bird_ui = ['-DZ8_BIRD_AF', *bird_spaf] if plan.get('bird_af_enabled') else []       # rows of modules/bird-af in the menu and in the list of f2
+    bird_ui = ['-DZ8_BIRD_AF'] if plan.get('bird_af_enabled') else []       # rows of modules/bird-af in the menu and in the list of f2
     for src_p in ext_c_srcs:
         o = obj / f'v71nf_ext_{src_p.name}.o'
         ext_objs.append(o)
@@ -1952,14 +1913,14 @@ SECTIONS {
     # Public callbacks take only integer and pointer arguments. Keep strict
     # alignment on the uncached planes and preserve every FP rounding point.
     bird_objs: list[Path] = []
-    bird_common = [f for f in aio_common if f != '-std=c11'] + ['-std=gnu17', *bird_spaf]
+    bird_common = [f for f in aio_common if f != '-std=c11'] + ['-std=gnu17']
     bird_uflags = ['-Oz', '-mgeneral-regs-only', '-mabi=aapcs-soft',
                    '-ffp-contract=off', '-fno-math-errno', '-fomit-frame-pointer']
     for name in BIRD_AF_UNITS if plan.get('bird_af_enabled') else ():
         o = obj / f'v71nf_bird_{Path(name).name}.o'
         bird_objs.append(o)
         if name.endswith('.S'):
-            cc_pool.add([live_clang, '--target=aarch64-none-elf', '-mcpu=cortex-a53', *bird_spaf,
+            cc_pool.add([live_clang, '--target=aarch64-none-elf', '-mcpu=cortex-a53',
                          '-c', str(REPO_ROOT / 'modules/bird-af' / name), '-o', str(o)], o)
             continue
         cc_pool.add([
@@ -1983,10 +1944,14 @@ SECTIONS {
                 command[1:1] = ['-include', str(obj / 'airdrop_keys.h')]
                 if plan['font_cjk_enabled']:
                     command[1:1] = ['-DZ8_AD_HIF', '-I', str(obj)]
+            ir_cmd_base = list(command)
+            if mid == 'subject-af' and unit.endswith('.c'):
+                ir_cmd_base[1:1] = ['-fno-jump-tables']
+                command[1:1] = ['-fno-jump-tables', '-fstack-usage', '-Wframe-larger-than=256']
             cc_pool.add(command, o)
             o.with_suffix('.ll').unlink(missing_ok=True)
             if unit.endswith('.c'):
-                cc_pool.add(ir_command(command, o.with_suffix('.ll')), o.with_suffix('.ll'))
+                cc_pool.add(ir_command(ir_cmd_base, o.with_suffix('.ll')), o.with_suffix('.ll'))
     gen_card_wav = None
     card_wav_tables: Path | None = None
     card_wav_tbl_objs: list[Path] = []
@@ -2298,9 +2263,7 @@ SECTIONS {{
     if plan.get('usb_diag_enabled'):
         exports_s1.update({'z8_nf_ptp_lookup', 'z8_nf_ptp_session', 'z8_nf_ptp_operations'})
     if plan.get('bird_af_enabled'):
-        exports_s1.update({BIRD_AF_REPORT[2], *(h[2] for h in bird_af_hooks(plan, bird_spaf_gates))})
-        if not bird_af_has_spaf(plan, bird_spaf_gates):
-            exports_s1.add(BIRD_AF_SINGLE_FRAME[2])
+        exports_s1.update(h[2] for h in bird_af_hooks(plan))
     if af_runtime:
         exports_s1.add('z8_live_picture')
     exports_s1.update(h['handler'] for m in zone_modules for h in manifests[m]['hooks'])
@@ -2711,7 +2674,7 @@ SECTIONS {
         (0x40D51974, '7a9b0994', 'z8_enroll_s2_hook_entry',    True),
         (0x40FF033C, '327d8052', 'z8_cv_thresh_s1_trampoline', True),
         (0x40FF1194, '1f2d0094', 'z8_cv_thresh_s2_trampoline', True),
-        *bird_af_hooks(plan, bird_spaf_gates),
+        *bird_af_hooks(plan),
         *BOOT_ZONE_HOOKS,
     ]:
         if at not in first and hook_owners.get(sname, '').removeprefix('module:') in plan['disabled_modules']:
@@ -2732,10 +2695,11 @@ SECTIONS {
         for h in m['hooks']:
             if 'before' in h:
                 continue
-            at, old = int(h['va'], 16) - BASE, bytes.fromhex(h['stock'])
+            reg_va = hook_image_va(int(h['va'], 16))
+            at, old = reg_va - BASE, bytes.fromhex(h['stock'])
             if s1_img[at:at + len(old)] != old:
                 raise ValueError(f'module:{mid}: {h["va"]} is not stock')
-            hook = Hook(at + BASE, h['handler'], symbols[h['handler']], h['kind'], len(old))
+            hook = Hook(reg_va, h['handler'], symbols[h['handler']], h['kind'], len(old))
             s1_img[at:at + hook.size] = hook.encode(old)
             installed.append(hook)
 
@@ -2823,14 +2787,8 @@ SECTIONS {
         *([('module:sq-video', gen_sq.build_ram_init_patches(stage0_bytes, symbols, bank=linked_range('sq-video')))] if sq_enabled else []),
         *([('module:face-priority', gen_fpf2.build_ram_init_patches(stage0_bytes, symbols, bank=linked_range('face-priority')))] if face_enabled else []),
     ]
-    if plan.get('bird_af_enabled'):
-        at, case, name = BIRD_AF_REPORT
-        ram_patches.append(('module:bird-af', [{'name': name, 'file_offset': hex(gen_ext.INIT_FILE + at - gen_ext.INIT_RAM), 'bytes': 8,
-                                                'old_hex': struct.pack('<Q', case).hex(), 'new_hex': struct.pack('<Q', symbols[name]).hex()}]))
-        if not bird_af_has_spaf(plan, bird_spaf_gates):
-            at, case, name = BIRD_AF_SINGLE_FRAME
-            ram_patches.append(('module:bird-af', [{'name': name, 'file_offset': hex(at - BASE), 'bytes': 8,
-                                                    'old_hex': struct.pack('<Q', case).hex(), 'new_hex': struct.pack('<Q', symbols[name]).hex()}]))
+    # Dynamic/Single reporting (0xA029EB920) and Single frame (0x42AC0410) are now
+    # installed declaratively by modules/subject-af/module.json.
     if plan['lut_3d_enabled']:
         gen_lut = load_mod('z8ext_gen_lut', lut_menu_dir / 'gen_photo_menu_tables.py')
         ram_patches.insert(0, ('module:lut-3d', gen_lut.build_ram_init_patches(
@@ -2912,8 +2870,7 @@ SECTIONS {
 
     ledger.step('core', img_f)
 
-    # Share one ledger across the fixed image, the WAV extension and SPAF.
-    # Each adapter wraps the handler installed by the previous step.
+    # Share one ledger across the fixed image and the optional WAV extension.
     wav_mod = None
     wav_report = None
     if plan.get('compat_wav_enabled'):
@@ -2933,30 +2890,9 @@ SECTIONS {
         final_main.write_bytes(img_g)
         print(f'  [compat/wav] Applied card-WAV shutter sound (EG {wav_report["eg_after_bytes"]} bytes)', flush=True)
 
-    # Optional external South-Bridge single-point AF adapter (compat/spaf).
-    spaf_receipt = None
-    if plan.get('compat_spaf_enabled'):
-        if with_spaf_repo is None:
-            raise ValueError('compat/spaf enabled: pass --with-spaf <z8-single-point-subject-detection checkout>')
-        spaf_mod = load_mod('z8ext_relocate_spaf', REPO_ROOT / 'compat/spaf/relocate_spaf.py')
-        img_s = bytearray(final_main.read_bytes())
-        spaf_receipt = spaf_mod.apply_spaf(img_s, stock, with_spaf_repo, nfp_enabled=plan['compat_nfp_enabled'])
-        ledger.step('compat:spaf', img_s)
-        resume = int(spaf_receipt['text_gate_resume'], 16)
-        ledger.gate(spaf_mod.TEXT_HOOK_VA, spaf_mod.GATE_TEXT, resume + 4, resume=resume)
-        for at, to in spaf_mod.BIRD_AF_SITES.items():
-            ledger.move(at, to)
-        bid_f = (wav_mod.stamp_grown_build_id(img_s) if wav_mod is not None
-                 else stamp_identity(img_s, version, tag))
-        ledger.step('core', img_s)
-        final_main.write_bytes(img_s)
-        print(f'  [compat/spaf] Applied single-point AF v36-lite overlay: {spaf_receipt}', flush=True)
-
     main_bytes = final_main.read_bytes()
     (out / 'ownership.json').write_text(json.dumps(ledger.report(), indent=0) + '\n', encoding='utf-8')
     ledger.finish(main_bytes)
-    if spaf_receipt is not None:
-        spaf_mod.verify_hooks(main_bytes, spaf_receipt)
     alias_audit = _final_alias_audit(
         main_bytes, alias_linked, active_banks_for_alias, plan, placed,
         (symbols['z8_zone_state_lo'], symbols['z8_zone_state_hi']), nfp_reserved_guards,
@@ -2978,7 +2914,7 @@ SECTIONS {
     if any(main_bytes[guard_lo - BASE:guard_hi - BASE]):
         raise ValueError('NFP Log recording workspace must be zero in final MAIN')
     if plan.get('bird_af_enabled'):
-        _verify_bird_hooks(s1_img, main_bytes, spaf_mod.BIRD_AF_SITES if plan['compat_spaf_enabled'] else None, bird_af_hooks(plan, bird_spaf_gates))
+        _verify_bird_hooks(s1_img, main_bytes, None, bird_af_hooks(plan))
     if af_runtime:
         pos = 0x40E98DF4 - BASE
         if main_bytes[pos:pos + 4] != s1_img[pos:pos + 4]:
@@ -3124,11 +3060,8 @@ SECTIONS {
             'mandatory_pages': alias_audit['mandatory_pages'],
             'ownership': {k: v for k, v in alias_owners.items() if k != 'references'},
         },
-        'compat_spaf_applied': bool(spaf_receipt),
-        'compat_spaf': spaf_receipt,
         'compat_wav_applied': bool(wav_receipt),
         'compat_wav': wav_receipt,
-        'bird_spaf_gates': bool(plan.get('bird_spaf_gates') or bird_spaf_gates),
         'xm6_core2': core2_meta,
     }
     (out / 'manifest.json').write_text(json.dumps(receipt, indent=2) + '\n', encoding='utf-8')

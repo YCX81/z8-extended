@@ -12,7 +12,6 @@ not contain Nikon firmware, keys, models, audio files or compiler binaries.
 - z8-extended-specific glue: restores the stock `0x4032E130` preimage for the
   upstream build, retargets the card-WAV non-WAV label replay branch to the
   selected menu text handler, and packs the grown EG into a `Z_8` package.
-  When selected, SPAF runs first at runtime and passes misses to WAV.
 - The build adapts four checked upstream units in a disposable copy.
   Local guards handle card changes, native callbacks and the optional
   Live buffer. Upstream notices stay with the adapted units.

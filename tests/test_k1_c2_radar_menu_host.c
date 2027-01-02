@@ -126,7 +126,12 @@ static void test_afopt_cfg_compat_and_crc(void) {
         for (uint32_t bank = 0u; bank < Z8_BIRD_BANKS; ++bank)
             for (uint32_t b = 0u; b < Z8_BIRD_BUTTONS; ++b) z8_bird_key_set(&now.bird, bank, b, (bank + b) % Z8_BIRD_KEYS);
         for (uint32_t bank = 0u; bank < Z8_BIRD_BANKS; ++bank)
-            for (uint32_t b = 0u; b < Z8_BIRD_BUTTONS; ++b) assert(z8_bird_key(&now.bird, bank, b) == (bank + b) % Z8_BIRD_KEYS);
+            for (uint32_t b = 0u; b < Z8_BIRD_BUTTONS; ++b) {
+                /* A retired function may still be on the card: it reads as none */
+                const uint32_t key = (bank + b) % Z8_BIRD_KEYS;
+                const int retired = key == Z8_BIRD_KEY_SINGLE || key == Z8_BIRD_KEY_DYNAMIC;
+                assert(z8_bird_key(&now.bird, bank, b) == (retired ? Z8_BIRD_KEY_NONE : key));
+            }
         now.bird.mode = 0x81u;
         ext_af_cfg_finalize(&now, 40u);
         assert(now.bird.zero[0] == 0u && now.bird.zero[1] == 0u);

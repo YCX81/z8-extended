@@ -1250,7 +1250,7 @@
    0 | Bird AF boost | switch on | ON
        ? Finds, holds and focuses on / birds by itself while Photo / Subject Detection is Birds. / Needs BIRDFIND.BIN and / BIRDEXAM.BIN in FWEXT. / Off: stock Nikon AF.
    1 | Bird AF settings >
-       ? When a bird counts as in / flight, VR for each case, the / AF areas with birds, the FTZ / and 120 readings a second.
+       ? When a bird counts as in / flight, VR for each case, 3D- / tracking, the FTZ and 120 / readings a second.
    2 | Subject tracking | switch on | OFF
        ? Enable general tracking. / Bird AF and HD detection / have independent switches.
    3 | HD detection | Off
@@ -1268,7 +1268,7 @@
    0 | 鸟类对焦增强 | switch on | ON
        ? 拍照时主体识别选「鸟类」 / 即自动运行，找鸟、锁定和 / 合焦均无需设置。 / 需在 FWEXT 放入 / BIRDFIND.BIN 和 / BIRDEXAM.BIN。 / 关闭则使用原厂对焦。
    1 | 鸟类对焦设置 >
-       ? 飞版的快门挡位、飞版和静 / 版各自的减震、单点、多点 / 与 3D 识别、FTZ 镜头，以及 / 每秒 120 次对焦。
+       ? 飞版的快门挡位、飞版和静 / 版各自的减震、3D 跟踪、 / FTZ 镜头，以及每秒 120 次 / 对焦。
    2 | 通用追焦 | switch on | OFF
        ? 开启通用追焦策略。鸟类增强 / 和高清检测可单独设置。
    3 | 高清主体检测 | 关闭
@@ -1286,7 +1286,7 @@
    0 | 鳥類對焦增強 | switch on | ON
        ? 拍照時主體識別選「鳥類」 / 即自動運作，找鳥、鎖定和 / 合焦均無需設定。 / 需在 FWEXT 放入 / BIRDFIND.BIN 和 / BIRDEXAM.BIN。 / 關閉則使用原廠對焦。
    1 | 鳥類對焦設定 >
-       ? 飛版的快門檔位、飛版和靜 / 版各自的減震、單點、多點 / 與 3D 識別、FTZ 鏡頭，以及 / 每秒 120 次對焦。
+       ? 飛版的快門檔位、飛版和靜 / 版各自的減震、3D 追蹤、 / FTZ 鏡頭，以及每秒 120 次 / 對焦。
    2 | 一般追焦 | switch on | OFF
        ? 開啟一般追焦策略。鳥類增強 / 和高清偵測可單獨設定。
    3 | 高清主體偵測 | 關閉
@@ -1304,7 +1304,7 @@
    0 | 鳥 AF 強化 | switch on | ON
        ? 静止画の被写体検出が「鳥」 / のとき自動で動作し、設定は / 不要です。 / FWEXT に BIRDFIND.BIN と / BIRDEXAM.BIN が必要です。 / OFF: 標準の AF を使います。
    1 | 鳥 AF の設定 >
-       ? 飛行とみなす速度、飛行時と / 静止時の手ブレ補正、鳥認識 / の AF エリア、FTZ、毎秒 / 120 回の AF。
+       ? 飛行とみなす速度、飛行時と / 静止時の手ブレ補正、3D 追尾、 / FTZ、毎秒 120 回の AF。
    2 | AI AF 強化 | switch on | OFF
        ? 通常の追尾設定です。鳥 AF / と高画質補助は別に設定でき / ます。
    3 | 高画質検出 | OFF
@@ -1800,19 +1800,15 @@
        ? Off: as the camera is set. / VR off: a bird that sits gets / none. / A VR switch on the lens rules.
    2 | VR in flight | Off
        ? Off: as the camera is set. / VR off: a bird in flight gets / none. / A VR switch on the lens rules.
-   3 | Birds in Single-point AF | Off
-       ? Single-point AF finds the / bird at the point and focuses / on it. Off: as the camera does.
-   4 | Birds in Dynamic S/M/L | switch off | On
-       ? This firmware finds the bird / in Dynamic-area AF, with the / frame in its true size. / Off: stock Nikon AF.
-   5 | Birds in 3D-tracking | On
+   3 | Birds in 3D-tracking | On
        ? 3D-tracking follows the bird. / Off: as the camera does.
-   6 | FTZ AF 120 times/s | On
+   4 | FTZ AF 120 times/s | switch off | On
        ? Lenses on the FTZ focus 120 / times a second. / Off: as the camera does.
-   7 | FTZ focus limiter | Off
+   5 | FTZ focus limiter | Off
        ? The focus limiter of the Photo / Shooting Menu works with / lenses on the FTZ too, while / the subject is Birds.
-   8 | Screen 120 times/s | Off
+   6 | Screen 120 times/s | Off
        ? The screen gets 120 pictures a / second and AF reads each, from / 1/125 s on. Uses more battery.
-   9 | AF 120 times/s | On
+   7 | AF 120 times/s | On
        ? Bursts focus 120 times a / second. Uses more battery. / Off: as the camera does.
 [zh-CN]
   title Z8 扩展设置
@@ -1822,19 +1818,15 @@
        ? 关：用相机当前的减震设定。 / 减震关闭：静版挡位不减震。 / 镜头有减震开关时以镜头为 / 准。
    2 | 飞版减震 | 关
        ? 关：用相机当前的减震设定。 / 减震关闭：飞版挡位不减震。 / 镜头有减震开关时以镜头为 / 准。
-   3 | 解锁单点识别 | 关闭
-       ? 单点 AF 由本固件识别鸟类 / 并对焦。 / 关闭：与原装相同。
-   4 | 解锁多点SML识别 | switch off | 开启
-       ? 动态区域 AF（S、M、L）由 / 本固件识别鸟类并对焦，框 / 按鸟的实际大小显示。 / 关闭则使用原厂对焦。
-   5 | 锁定3D跟踪 | 开启
+   3 | 锁定3D跟踪 | 开启
        ? 3D 跟踪由本固件识别鸟类 / 并跟踪。 / 关闭：与原装相同。
-   6 | 解锁FTZ120次对焦频率 | 开启
+   4 | 解锁FTZ120次对焦频率 | switch off | 开启
        ? FTZ 镜头每秒对焦 120 次。 / 关闭：与原装相同。
-   7 | 解锁FTZ限位器 | 关闭
+   5 | 解锁FTZ限位器 | 关闭
        ? 主体为鸟类时，FTZ 镜头也 / 可以使用照片拍摄菜单里的 / 对焦限制器。
-   8 | 屏幕更新率每秒120次 | 关闭
+   6 | 屏幕更新率每秒120次 | 关闭
        ? 屏幕每秒更新 120 次，对焦 / 也每秒 120 次。快门 1/125 / 秒或更快时有效。 / 可能会导致能耗加高。
-   9 | 对焦频率每秒120次 | 开启
+   7 | 对焦频率每秒120次 | 开启
        ? 连拍时每秒对焦 120 次。 / 可能会导致能耗加高。 / 关闭：与原装相同。
 [zh-TW]
   title Z8 擴展設定
@@ -1844,19 +1836,15 @@
        ? 關：用相機目前的減震設定。 / 減震關閉：靜版檔位不減震。 / 鏡頭有減震開關時以鏡頭為 / 準。
    2 | 飛版減震 | 關
        ? 關：用相機目前的減震設定。 / 減震關閉：飛版檔位不減震。 / 鏡頭有減震開關時以鏡頭為 / 準。
-   3 | 解鎖單點識別 | 關閉
-       ? 單點 AF 由本韌體識別鳥類 / 並對焦。 / 關閉：與原裝相同。
-   4 | 解鎖多點SML識別 | switch off | 開啟
-       ? 動態區域 AF（S、M、L）由 / 本固件識別鳥類並對焦，框 / 按鳥的實際大小顯示。 / 關閉則使用原廠對焦。
-   5 | 鎖定3D追蹤 | 開啟
+   3 | 鎖定3D追蹤 | 開啟
        ? 3D 追蹤由本韌體識別鳥類 / 並追蹤。 / 關閉：與原裝相同。
-   6 | 解鎖FTZ120次對焦頻率 | 開啟
+   4 | 解鎖FTZ120次對焦頻率 | switch off | 開啟
        ? FTZ 鏡頭每秒對焦 120 次。 / 關閉：與原裝相同。
-   7 | 解鎖FTZ限位器 | 關閉
+   5 | 解鎖FTZ限位器 | 關閉
        ? 主體為鳥類時，FTZ 鏡頭也 / 可以使用照片拍攝選單裡的 / 對焦限制器。
-   8 | 螢幕更新率每秒120次 | 關閉
+   6 | 螢幕更新率每秒120次 | 關閉
        ? 螢幕每秒更新 120 次，對焦 / 也每秒 120 次。快門 1/125 / 秒或更快時有效。 / 可能會導致能耗加高。
-   9 | 對焦頻率每秒120次 | 開啟
+   7 | 對焦頻率每秒120次 | 開啟
        ? 連拍時每秒對焦 120 次。 / 可能會導致能耗加高。 / 關閉：與原裝相同。
 [ja]
   title Z8 拡張設定
@@ -1866,19 +1854,15 @@
        ? OFF: カメラの設定のまま。 / 補正しない：止まった鳥では / 補正しません。 / レンズの VR スイッチが優先 / です。
    2 | 飛行時の手ブレ補正 | OFF
        ? OFF: カメラの設定のまま。 / 補正しない：飛ぶ鳥では補正 / しません。 / レンズの VR スイッチが優先 / です。
-   3 | シングルポイントで鳥認識 | OFF
-       ? シングルポイント AF で鳥を / 認識して AF を行います。 / OFF: カメラ本来の動作です。
-   4 | ダイナミック S/M/L で鳥認識 | switch off | ON
-       ? ダイナミックエリア AF でも / 鳥を認識し、枠は実際の大き / さで表示します。 / OFF: 標準の AF を使います。
-   5 | 3D-トラッキングで鳥追尾 | ON
+   3 | 3D-トラッキングで鳥追尾 | ON
        ? 3D-トラッキングで鳥を認識 / して追います。 / OFF: カメラ本来の動作です。
-   6 | FTZ AF 毎秒 120 回 | ON
+   4 | FTZ AF 毎秒 120 回 | switch off | ON
        ? FTZ のレンズで毎秒 120 回 / AF を行います。 / OFF: カメラ本来の動作です。
-   7 | FTZ フォーカスリミッター | OFF
+   5 | FTZ フォーカスリミッター | OFF
        ? 被写体が鳥のとき、FTZ の / レンズでも静止画撮影メニュ / ーのフォーカスリミッターを / 使えます。
-   8 | 画面更新 毎秒 120 回 | OFF
+   6 | 画面更新 毎秒 120 回 | OFF
        ? 画面を毎秒 120 回更新し、 / AF も毎秒 120 回行います。 / 1/125 秒以上で有効。電池の / 消耗が増えます。
-   9 | AF 毎秒 120 回 | ON
+   7 | AF 毎秒 120 回 | ON
        ? 連写中に毎秒 120 回 AF を / 行います。電池の消耗が増え / ます。 / OFF: カメラ本来の動作です。
   OK 0
     -> view 16 row 0 target 0x68c
@@ -1900,45 +1884,33 @@
     first row Flight from | now VR in flight
   OK 3
     -> view 16 row 3 target 0x68c
-    first row Flight from | now Birds in Single-point AF
+    first row Flight from | now Birds in 3D-tracking
   OKx2 3
     -> view 16 row 3 target 0x68c
-    first row Flight from | now Birds in Single-point AF
+    first row Flight from | now Birds in 3D-tracking
   OK 4
     -> view 16 row 4 target 0x68c
-    first row Flight from | now Birds in Dynamic S/M/L
+    first row Flight from | now FTZ AF 120 times/s
   OKx2 4
     -> view 16 row 4 target 0x68c
-    first row Flight from | now Birds in Dynamic S/M/L
+    first row Flight from | now FTZ AF 120 times/s
   OK 5
     -> view 16 row 5 target 0x68c
-    first row Flight from | now Birds in 3D-tracking
+    first row Flight from | now FTZ focus limiter
   OKx2 5
     -> view 16 row 5 target 0x68c
-    first row Flight from | now Birds in 3D-tracking
+    first row Flight from | now FTZ focus limiter
   OK 6
     -> view 16 row 6 target 0x68c
-    first row Flight from | now FTZ AF 120 times/s
+    first row Flight from | now Screen 120 times/s
   OKx2 6
     -> view 16 row 6 target 0x68c
-    first row Flight from | now FTZ AF 120 times/s
+    first row Flight from | now Screen 120 times/s
   OK 7
     -> view 16 row 7 target 0x68c
-    first row Flight from | now FTZ focus limiter
+    first row Flight from | now AF 120 times/s
   OKx2 7
     -> view 16 row 7 target 0x68c
-    first row Flight from | now FTZ focus limiter
-  OK 8
-    -> view 16 row 8 target 0x68c
-    first row Flight from | now Screen 120 times/s
-  OKx2 8
-    -> view 16 row 8 target 0x68c
-    first row Flight from | now Screen 120 times/s
-  OK 9
-    -> view 16 row 9 target 0x68c
-    first row Flight from | now AF 120 times/s
-  OKx2 9
-    -> view 16 row 9 target 0x68c
     first row Flight from | now AF 120 times/s
   LEFT
     -> view 10 target 0x68c

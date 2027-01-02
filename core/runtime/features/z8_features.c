@@ -26,7 +26,7 @@ static uint32_t g_system;        /* Z8_SYSTEM_* */
 
 uint32_t z8_system_state(void)
 {
-    return __atomic_load_n(&g_system, __ATOMIC_ACQUIRE);
+    return __atomic_load_n(&g_system, __ATOMIC_SEQ_CST);
 }
 
 static uint32_t file_crc(SettingsFile *f, uint32_t bytes)
@@ -61,6 +61,10 @@ static int file_read(const Z8Feature *f, uint32_t slot, SettingsFile *file)
     if ((got != sizeof *file && got != FILE_BYTES_SHORT) || file->magic != f->magic ||
         file->version != FILE_VERSION || file->bytes != got || file->crc != file_crc(file, got))
         return 0;
+    if (got < sizeof *file) {
+        for (uint32_t i = got - (uint32_t)offsetof(SettingsFile, value); i < sizeof file->value; i++)
+            file->value[i] = 0;
+    }
     for (uint32_t i = 0; i < f->values; i++)
         if (file->value[i] > f->max[i])
             return 0;
@@ -191,7 +195,7 @@ void z8_features_reset(void)
 void z8_features_off(void)
 {
     expire_session();
-    __atomic_store_n(&g_system, Z8_SYSTEM_STOCK, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_system, Z8_SYSTEM_STOCK, __ATOMIC_SEQ_CST);
     for (uint32_t n = 0; n < z8_feature_count; n++)
         apply(n);
 }

@@ -10,7 +10,6 @@ from core.pipeline.ownership import SpanMap
 
 BASE = builder.BASE
 CORE = BASE + 0x1000
-SPAF = BASE + 0x2000
 BOOT = BASE + 0x3000
 ZONE = BASE + 0x4000
 TABLES = BASE + 0x5010
@@ -44,10 +43,9 @@ class FinalAliases(unittest.TestCase):
         self.addCleanup(constants.stop)
         self.active = [('core', CORE, CORE + 0x400), ('dynamic/early', BASE + 0x800, BASE + 0x850),
                        ('retired', BOOT + 0x900, BOOT + 0xC00), ('zone', ZONE, ZONE + 0x1000)]
-        self.spaf = bank('spaf_core', SPAF, SPAF + 0x90, 'compat:spaf')
         self.wav = [bank('wav_tables', TABLES, TABLES + 0x100, 'compat:wav'),
                     bank('wav_adapter', WAV, WAV + 0x1000, 'compat:wav')]
-        self.plan = [self.spaf, *self.wav]
+        self.plan = [*self.wav]
         self.placed = SpanMap()
         self.placed.put(ZONE, ZONE + 0x100, 'module:a')
         self.placed.put(ZONE + 0x100, ZONE + 0x200, 'module:b')
@@ -59,7 +57,7 @@ class FinalAliases(unittest.TestCase):
     def audit(self):
         # The tiny arrays have no stock NFP/Live memory. The complete-image
         # ownership layer is checked separately in test_alias_ownership.py.
-        plan = dict(banks=self.plan, compat_spaf_enabled=self.spaf in self.plan or not self.plan,
+        plan = dict(banks=self.plan,
                     compat_wav_enabled=any(b in self.plan for b in self.wav))
         targets, mandatory, extra, adapters = builder._alias_targets(self.active, plan, ())
         scan = builder.scan_physical_aliases_dual(self.img, targets, extra_text=extra)
@@ -67,11 +65,11 @@ class FinalAliases(unittest.TestCase):
                                               (STATE, STATE + 0x100), mandatory, adapters)
 
     def test_no_external_adapters_or_partial_adapter(self):
-        plan = dict(banks=[], compat_spaf_enabled=False, compat_wav_enabled=False)
+        plan = dict(banks=[], compat_wav_enabled=False)
         targets, pages, extra, adapters = builder._alias_targets(self.active, plan, ())
         self.assertTrue(targets and pages)
         self.assertEqual((extra, adapters), ((), []))
-        for banks in ([self.wav[0]], [*self.wav, self.wav[0]], [self.spaf]):
+        for banks in ([self.wav[0]], [*self.wav, self.wav[0]]):
             with self.subTest(banks=banks), self.assertRaisesRegex(ValueError, 'alias targets'):
                 builder._alias_targets(self.active, dict(plan, banks=banks, compat_wav_enabled=True), ())
 
@@ -121,25 +119,20 @@ class FinalAliases(unittest.TestCase):
     def test_copied_foreign_address_still_fails(self):
         for view in VIEWS:
             target = CORE + view
-            struct.pack_into('<4I', self.img, SPAF - BASE,
+            struct.pack_into('<4I', self.img, WAV - BASE,
                              0xD2800014 | (target & 0xFFFF) << 5, 0xAA1403E8,
                              0xF2A00008 | (target >> 16 & 0xFFFF) << 5,
                              0xF2C00008 | (target >> 32 & 0xFFFF) << 5)
             hit, = self.audit()['movz_movk_hits']
             self.assertEqual(int(hit['alias_va'], 16), target)
 
-    def test_either_adapter_alone(self):
-        self.plan = [self.spaf]
-        self.img = self.linked.copy()
-        materialize(self.img, SPAF, CORE + VIEWS[1])
-        self.assertEqual(self.audit()['total_hits'], 1)
+    def test_wav_adapter_alone(self):
         self.plan = self.wav
         self.img = bytearray(0x7041)
         materialize(self.img, WAV, CORE + VIEWS[1])
         self.assertEqual(self.audit()['total_hits'], 1)
-        self.plan = []
         with self.assertRaisesRegex(ValueError, 'registered alias targets'):
-            self.audit()
+            builder._alias_targets(self.active, dict(banks=[], compat_wav_enabled=True), ())
 
     def test_end_of_grown_code_is_word_clipped_not_page_clipped(self):
         materialize(self.img, WAV + 0x34, CORE + VIEWS[0], narrow=True)
@@ -183,7 +176,7 @@ class FinalAliases(unittest.TestCase):
     def test_changed_source_reaches_unlinked_plan_and_guard_pages(self):
         self.plan.append(bank('extra', BASE + 0x9000, BASE + 0xA000, 'module:extra'))
         materialize(self.img, WAV, BASE + 0x9000 + VIEWS[0])
-        literal(self.img, SPAF, builder.BOOT_MARK_FLASH[0] + VIEWS[1])
+        literal(self.img, TABLES, builder.BOOT_MARK_FLASH[0] + VIEWS[1])
         report = self.audit()
         self.assertEqual(report['total_hits'], 2)
         self.assertEqual(report['movz_movk_hits'][0]['bank'], 'extra')
@@ -197,12 +190,11 @@ class FinalAliases(unittest.TestCase):
 
     def test_new_code_may_not_borrow_a_stale_state_owner(self):
         # Even a stale map claiming the new code belongs to the state owner
-        # must not permit references from the overlay or appended code.
-        for start in (SPAF, WAV):
-            self.placed.put(start, start + 0x40, 'module:a')
-            literal(self.img, start, STATE)
-            materialize(self.img, start + 0x10, STATE + 4)
-        self.assertEqual(self.audit()['total_hits'], 4)
+        # must not permit references from appended adapter code.
+        self.placed.put(WAV, WAV + 0x40, 'module:a')
+        literal(self.img, WAV, STATE)
+        materialize(self.img, WAV + 0x10, STATE + 4)
+        self.assertEqual(self.audit()['total_hits'], 2)
 
     def test_rewritten_source_must_not_inherit_unchanged_movk_exemption(self):
         materialize(self.linked, ZONE, STATE)

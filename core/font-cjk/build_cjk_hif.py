@@ -31,7 +31,7 @@ BASE = 0x40160000
 FONT_PTR_TABLE = 0x42DEC310
 FONT_SIZE_TABLE = 0x42DEC3D0
 
-MAX_BLOB_1 = 0x4093E000 - 0x408C6000  # 491,520 B (480 KiB; 0x40948000..0x4094B000 holds spaf_core)
+MAX_BLOB_1 = 0x4093E000 - 0x408C6000  # 491,520 B (480 KiB; 0x4093E000..0x40948000 is the retired bird_af bank)
 MAX_BLOB_2 = 0x40BFB000 - 0x40B8A000  # 462,848 B (452 KiB; 0x40BFB000..0x40C00000 reserved for reserve_font_b)
 
 # Glyph record flags (matching Nikon stock CJK fonts)

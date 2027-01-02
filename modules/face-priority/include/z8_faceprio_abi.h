@@ -316,9 +316,19 @@ static inline int z8_fp_recording(void) {
 #define Z8_DRAM_AUTO_CAPTURE_SUBJ_VA   0x0A03B98FECULL /* u32: that subject, 1..6 */
 #define Z8_DRAM_AUTO_CAPTURE_LIST_VA   0x0A02A28AE0ULL /* u32[6]: the same as in the setting */
 
+/* Forward declaration from core/include/z8_subject_af.h (absent = 0 stub when disabled). */
+uint32_t z8_subject_af_area_blocked(uint32_t is_video, uint32_t area);
+
 /* The subject in effect, in the order of the camera (0x40F18554): what auto capture waits for,
- * what a button recalls while it holds, the setting of photo or video. */
+ * what a button recalls while it holds, the setting of photo or video, gated by modules/subject-af
+ * when a stock-enabled AF area has been explicitly disabled. */
 static inline uint32_t z8_subject_in_effect(void) {
+#if !__STDC_HOSTED__ && !defined(V71R7_HOST_TEST) && !defined(Z8_BIRD_AF_HOST_TEST)
+    if (z8_subject_af_area_blocked(
+            *(const volatile uint32_t *)(uintptr_t)Z8_DRAM_PHOTO_VIDEO_SW_VA != 0u,
+            *(const volatile uint32_t *)(uintptr_t)0x0A03D7C96CULL))
+        return 0u;
+#endif
     const volatile uint32_t *subject = (const volatile uint32_t *)(uintptr_t)Z8_DRAM_PHOTO_SUBJ_DETECT_VA;
     if (*(const volatile uint32_t *)(uintptr_t)Z8_DRAM_AUTO_CAPTURE_VA != 0u &&
         (*(const volatile uint32_t *)(uintptr_t)Z8_DRAM_AUTO_CAPTURE_BY_VA & (1u << 2)) != 0u) {

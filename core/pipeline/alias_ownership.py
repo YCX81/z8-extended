@@ -134,7 +134,7 @@ def scan_owned_aliases(image, targets, *, scan, mandatory_pages, extra_text, unr
         raise ValueError('Ambiguous alias owner selection')
     enabled = {_NFP: plan['compat_nfp_enabled'], _LIVE: 'live-photo' in plan['enabled_modules']}
     banks = [(b['name'], int(b['lo'], 16), int(b['hi'], 16), b['owner']) for b in plan['banks']]
-    adapters = [(a, b) for _, a, b, owner in banks if owner in ('compat:wav', 'compat:spaf')]
+    adapters = [(a, b) for _, a, b, owner in banks if owner == 'compat:wav']
     cjk = [(a, b) for name, a, b, owner in banks if name == 'cjk_ext_1' and owner == 'core']
     private = private_states(load_resources(), load_nfp_manifest())
     for name, lo, hi, owner in private:
@@ -162,7 +162,7 @@ def scan_owned_aliases(image, targets, *, scan, mandatory_pages, extra_text, unr
         raise ValueError('Incomplete original or mandatory alias targets')
     extra_text = tuple(extra_text)
     for name, lo, hi, owner in banks:
-        if (owner in ('compat:wav', 'compat:spaf') and name != 'wav_tables'
+        if (owner == 'compat:wav' and name != 'wav_tables'
                 and not (_TEXT[0] <= lo and hi <= _TEXT[1]) and (lo, hi) not in extra_text):
             raise ValueError(f'Missing executable alias scan for {name}')
     audit = scan(image, expanded, extra_text=extra_text)

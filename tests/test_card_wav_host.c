@@ -5,7 +5,7 @@
  *    Live Photo custom WAV integration (z8_media_live_shutter_is_wanted,
  *    card_wav_live_buffer_hook, m2_live_done_check).
  *  - picker.c: relocated string ID range 0x0FAE..0x0FC2 and chaining of
- *    out-of-range IDs (including NFP 0x0C54 and SPAF 0x0FAD) to card_wav_text_next.
+ *    out-of-range IDs (including NFP 0x0C54 and 0x0FAD) to card_wav_text_next.
  *  - mark2_import.c & profile.c: RIFF/WAVE validation and M2SND profile codec.
  */
 #include <assert.h>
@@ -283,7 +283,7 @@ static void test_picker_relocated_string_ids(void) {
     assert(out != NULL && bytes == 18u * 2u);
     assert(out[0] == 'L' && out[5] == 'W' && out[17] == 'd');
 
-    /* Old ID 0x0C54 (now NFP range) and 0x0FAD (SPAF) must chain to card_wav_text_next */
+    /* Old ID 0x0C54 (now NFP range) and 0x0FAD must chain to card_wav_text_next */
     card_wav_text(0u, 0x0C54u, &out, &bytes);
     assert(g_text_next_calls == 1 && g_last_next_id == 0x0C54u);
     card_wav_text(0u, 0x0FADu, &out, &bytes);

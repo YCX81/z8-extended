@@ -343,6 +343,21 @@ static uint32_t c64_del_layout(uint32_t total, uint32_t page,
     return 1u + items + has_prev + has_next;
 }
 
+static const Z8FeatureRow *feature_rows(uint32_t feature, uint32_t sub, uint32_t *count) {
+    if (feature >= z8_feature_menus) {
+        if (count) *count = 0u;
+        return NULL;
+    }
+    const Z8Feature *f = &z8_features[feature];
+    if (sub && sub <= f->row_count && f->rows[sub - 1u].row_count) {
+        const Z8FeatureRow *p = &f->rows[sub - 1u];
+        if (count) *count = p->row_count;
+        return p->rows;
+    }
+    if (count) *count = f->row_count;
+    return f->rows;
+}
+
 static uint32_t view_row_count(uint32_t view, uint32_t feature, const ExtSnapshot *s) {
     if (s->safe_bypass && view == VIEW_ROOT) return 4u;
     switch (view) {
@@ -478,6 +493,8 @@ typedef struct {
     uint8_t  z8ui_feat_focus_mem[EXT_Z8UI_MAX_FEATURES];
     ExtSnapshot z8ui_snap;
 #endif
+    uint32_t feature_sub; /* 0 = feature root, else 1-based parent row */
+    uint8_t  z8ui_feat_sub_focus_mem;
 } ExtUiCtx;
 /* Test tools read these two on the camera. New fields go to the end. */
 _Static_assert(offsetof(ExtUiCtx, view) == 28u && offsetof(ExtUiCtx, row_count) == 76u, "ExtUiCtx prefix");
@@ -510,12 +527,13 @@ EXT_Z8UI_SEC static const Z8UiEntryTableAbi *ext_z8ui_table(void) {
 
 EXT_Z8UI_SEC static uint32_t ext_z8ui_page_id(const ExtUiCtx *u) {
     if (!u) return 0u;
-    return (u->view == VIEW_FEATURE) ? (0x100u + u->feature) : u->view;
+    return (u->view == VIEW_FEATURE) ? (0x100u + (u->feature_sub << 6) + u->feature) : u->view;
 }
 
 EXT_Z8UI_SEC static uint32_t ext_z8ui_get_focus_mem(const ExtUiCtx *u) {
     if (!u) return 0u;
     if (u->view == VIEW_FEATURE) {
+        if (u->feature_sub) return (uint32_t)u->z8ui_feat_sub_focus_mem;
         return (u->feature < EXT_Z8UI_MAX_FEATURES) ? (uint32_t)u->z8ui_feat_focus_mem[u->feature] : 0u;
     }
     return (u->view < Z8UI_VIEW_COUNT) ? (uint32_t)u->z8ui_focus_mem[u->view] : 0u;
@@ -524,7 +542,8 @@ EXT_Z8UI_SEC static uint32_t ext_z8ui_get_focus_mem(const ExtUiCtx *u) {
 EXT_Z8UI_SEC static void ext_z8ui_set_focus_mem(ExtUiCtx *u, uint32_t focus) {
     if (!u) return;
     if (u->view == VIEW_FEATURE) {
-        if (u->feature < EXT_Z8UI_MAX_FEATURES) u->z8ui_feat_focus_mem[u->feature] = (uint8_t)focus;
+        if (u->feature_sub) u->z8ui_feat_sub_focus_mem = (uint8_t)focus;
+        else if (u->feature < EXT_Z8UI_MAX_FEATURES) u->z8ui_feat_focus_mem[u->feature] = (uint8_t)focus;
     } else if (u->view < Z8UI_VIEW_COUNT) {
         u->z8ui_focus_mem[u->view] = (uint8_t)focus;
     }
@@ -544,15 +563,20 @@ EXT_Z8UI_SEC static void ext_feature_row_meta(uint32_t feat, const Z8FeatureRow 
         *kind = Z8UI_KIND_INFO;
         return;
     }
-    if (is_root && z8_features[feat].row_count > 0u) {
+    if ((is_root && z8_features[feat].row_count > 0u) || (!is_root && r->row_count > 0u)) {
         *kind = Z8UI_KIND_LINK;
     } else if (r->count == 0u) {
         *kind = Z8UI_KIND_INFO;
-    } else if (r->count == 2u && ext_is_off_on_choices(r->choices)) {
+    } else if (r->toggle == 1u || (r->count == 2u && ext_is_off_on_choices(r->choices))) {
         uint8_t values[Z8_FEATURE_VALUES];
         z8_features_get(feat, values);
         *kind = Z8UI_KIND_TOGGLE;
         *checked = z8_features_choice(r, values) ? 1u : 0u;
+    } else if (r->toggle == 2u) {
+        uint8_t values[Z8_FEATURE_VALUES];
+        z8_features_get(feat, values);
+        *kind = Z8UI_KIND_TOGGLE;
+        *checked = z8_features_choice(r, values) ? 0u : 1u;
     } else {
         *kind = Z8UI_KIND_CHOICE;
     }
@@ -660,13 +684,16 @@ EXT_Z8UI_SEC static void ext_z8ui_legacy_meta(const ExtUiCtx *u, const ExtSnapsh
         }
         break;
 #endif
-    case VIEW_FEATURE:
-        if (u->feature < z8_feature_menus && lr >= 1u && (lr - 1u) < z8_features[u->feature].row_count) {
-            ext_feature_row_meta(u->feature, &z8_features[u->feature].rows[lr - 1u], 0, &k, &ch);
+    case VIEW_FEATURE: {
+        uint32_t fcnt = 0u;
+        const Z8FeatureRow *frows = feature_rows(u->feature, u->feature_sub, &fcnt);
+        if (lr >= 1u && (lr - 1u) < fcnt) {
+            ext_feature_row_meta(u->feature, &frows[lr - 1u], 0, &k, &ch);
         } else {
             k = Z8UI_KIND_INFO;
         }
         break;
+    }
     case VIEW_DIAG:
         if (lr != 5u) k = Z8UI_KIND_INFO;
         break;
@@ -702,13 +729,20 @@ EXT_Z8UI_SEC static int ext_z8ui_build_model(void *ud, Z8UiAbiPageModel *m) {
         if (cnt > 0u) cnt -= 1u;
     } else {
         cnt = view_row_count(u->view, u->feature, snap);
+        if (u->view == VIEW_FEATURE) {
+            uint32_t fcnt = 0u;
+            feature_rows(u->feature, u->feature_sub, &fcnt);
+            cnt = 1u + fcnt;
+        }
         if (cnt > 0u) cnt -= 1u;
     }
     u->row_count = cnt;
     m->page_id = (uint16_t)ext_z8ui_page_id(u);
     if (u->view == VIEW_FEATURE && u->feature < z8_feature_menus) {
-        tbl->utf16_to_utf8(m->title, sizeof(m->title),
-                           pick4(&z8_features[u->feature].root.title, lang));
+        const Z8Feature *f = &z8_features[u->feature];
+        const ExtLabel4 *ft = (u->feature_sub && u->feature_sub <= f->row_count && f->rows[u->feature_sub - 1u].row_count)
+            ? &f->rows[u->feature_sub - 1u].title : &f->root.title;
+        tbl->utf16_to_utf8(m->title, sizeof(m->title), pick4(ft, lang));
     }
 #ifdef Z8_BIRD_AF
     else if (u->view == VIEW_BIRD) {
@@ -1108,7 +1142,9 @@ static const ExtLabel4 *row_help(const ExtUiCtx *u, uint32_t view, uint32_t row)
     if (r) return r->help ? r->help : &help_labels[H_back];
     uint32_t feat = 0u;
     if (root_feature_at(u, view, row, &feat)) return &z8_features[feat].root.help;
-    return help_for_row(view, u->feature, row + ext_z8ui_legacy_offset(u, view), u->help_safe, u->help_empty);
+    uint32_t lr = row + ext_z8ui_legacy_offset(u, view);
+    if (view == VIEW_FEATURE) return help_for_feature_row(u->feature, u->feature_sub, lr);
+    return help_for_row(view, u->feature, lr, u->help_safe, u->help_empty);
 }
 
 /* The stock help overlay resolves the selected row on demand. No synthetic
@@ -1314,11 +1350,13 @@ static void format_feature(uint32_t feature, const Z8FeatureRow *r, uint32_t lan
     z8_features_get(feature, values);
     if (r->choices) {
         wb_kv_lbl(b, &r->title, &r->choices[z8_features_choice(r, values)], lang);
-    } else {
+    } else if (r->show) {
         char text[Z8_FEATURE_TEXT] = {0};
         r->show(values, text);
         text[sizeof(text) - 1u] = 0;
         wb_kv_a(b, &r->title, text, lang);
+    } else {
+        wb_cat_w(b, pick4(&r->title, lang));
     }
 }
 
@@ -1632,8 +1670,10 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
 
     case VIEW_FEATURE:
         if (row == 0u) wb_cat_w(b, pick4(&k_back_up, lang));
-        else if (u->feature < z8_feature_menus && (row - 1u) < z8_features[u->feature].row_count) {
-            format_feature(u->feature, &z8_features[u->feature].rows[row - 1u], lang, b);
+        else {
+            uint32_t fcnt = 0u;
+            const Z8FeatureRow *frows = feature_rows(u->feature, u->feature_sub, &fcnt);
+            if ((row - 1u) < fcnt) format_feature(u->feature, &frows[row - 1u], lang, b);
         }
         break;
 
@@ -1704,6 +1744,11 @@ __attribute__((section(".menu_render")))
 static uint32_t ext_layout_and_hash(ExtUiCtx *u, const Z8UiPage *table, const ExtSnapshot *snap,
                                     uint32_t lang, uint32_t strip_back, uint32_t *out_hash) {
     uint32_t cnt = table ? ext_layout_table(u, table, snap, strip_back) : view_row_count(u->view, u->feature, snap);
+    if (!table && u->view == VIEW_FEATURE) {
+        uint32_t fcnt = 0u;
+        feature_rows(u->feature, u->feature_sub, &fcnt);
+        cnt = 1u + fcnt;
+    }
     if (u->view == VIEW_C64_DEL) {
         u->c64_del_count = ext_cfg_list_c64_slots(u->c64_del_items, 110u);
         if (u->c64_del_count > 110u) u->c64_del_count = 110u;
@@ -1717,7 +1762,7 @@ static uint32_t ext_layout_and_hash(ExtUiCtx *u, const Z8UiPage *table, const Ex
 
     /* Do not dirty the native touch-scroll backing surface on unrelated AF counters.
      * Hash the actual localized rows and header, never struct padding. */
-    uint32_t h = snap->safe_bypass ^ (snap->bypass_reason << 4) ^ (snap->active_drive << 12) ^ (snap->af_birds << 20);
+    uint32_t h = snap->safe_bypass ^ (snap->bypass_reason << 4) ^ (snap->active_drive << 12) ^ (snap->af_birds << 20) ^ (u->feature_sub << 24);
     for (uint32_t i = 0u; i < cnt; ++i) {
         WBuf row;
         format_row(u, snap, i, lang, &row);
@@ -1737,6 +1782,11 @@ static void render_view(ExtUiCtx *u, uint8_t *page, int relayout, int restore_ro
     uint32_t lang = ROM_LANGUAGE();
     u->help_empty = !snap.fp_person_count;
     u->help_safe = snap.safe_bypass ? (snap.bypass_reason == Z8_NF_BYPASS_SAFE_FLAG ? 2u : 1u) : 0u;
+    if (snap.safe_bypass && u->view != VIEW_ROOT && u->view != VIEW_DIAG) {
+        u->view = VIEW_ROOT;
+        u->feature_sub = 0u;
+        relayout = 1;
+    }
     const Z8UiPage *table = z8ui_page(u->view);
     uint32_t h = 0u;
 #if EXT_USE_Z8UI
@@ -1849,6 +1899,10 @@ int ext_menu_entry(void *page) {
         u->active = 1u;
         ++u->epoch;
         u->view = hp ? hv : VIEW_ROOT;
+        if (!hp) {
+            u->feature_sub = 0u;
+            u->z8ui_feat_sub_focus_mem = 0u;
+        }
         u->help_pending = 0u;
         restore_help = hp;
         saved_row = hr;
@@ -2040,6 +2094,12 @@ static void leave_subview(ExtUiCtx *u) {
         render_view(u, u->page, 1, 0);
         return;
     }
+    if (u->view == VIEW_FEATURE && u->feature_sub) {
+        u->feature_sub = 0u;
+        render_view(u, u->page, 1, 0);
+        return;
+    }
+    u->feature_sub = 0u;
     u->view = VIEW_ROOT;
     render_view(u, u->page, 1, 1);
 }
@@ -2205,6 +2265,7 @@ int ext_menu_activate(void *action_arg) {
             render_view(u, u->page, first_post_entry, 0);
         } else {
             u->feature = feat;
+            u->feature_sub = 0u;
             open_view(u, VIEW_FEATURE);
         }
         return 0;
@@ -2474,11 +2535,24 @@ int ext_menu_activate(void *action_arg) {
     }
 #endif
 
-    case VIEW_FEATURE:
-        if (u->feature < z8_feature_menus && (row - 1u) < z8_features[u->feature].row_count) {
-            z8_features_press(u->feature, &z8_features[u->feature].rows[row - 1u]);
+    case VIEW_FEATURE: {
+        uint32_t fcnt = 0u;
+        const Z8FeatureRow *frows = feature_rows(u->feature, u->feature_sub, &fcnt);
+        if (row >= 1u && (row - 1u) < fcnt) {
+            const Z8FeatureRow *fr = &frows[row - 1u];
+            if (!u->feature_sub && fr->row_count) {
+#if EXT_USE_Z8UI
+                if (u->z8ui_active) ext_z8ui_mirror_focus(u, ext_z8ui_table());
+#endif
+                u->feature_sub = row;
+                u->z8ui_feat_sub_focus_mem = 0u;
+                render_view(u, u->page, 1, 0);
+                return 0;
+            }
+            z8_features_press(u->feature, fr);
         }
         break;
+    }
 
     case VIEW_DIAG:
         if (row == 5u && !s.safe_bypass) {

@@ -69,12 +69,12 @@ class CardWavModuleTests(unittest.TestCase):
         self.assertIn('card_wav_live_buffer_hook', manifest['exports'])
         self.assertEqual(manifest['absent']['card_wav_live_buffer_hook'], 0)
 
-    def test_build_plan_default_off_and_opt_in_with_nfp_spaf(self):
+    def test_build_plan_default_off_and_opt_in_with_nfp(self):
         plain = build_plan(profile='full')
         self.assertNotIn('card-wav', plain['enabled_modules'])
         self.assertNotIn('card-wav', plain['zone_modules'])
 
-        enabled = build_plan(profile='full', enable=['card-wav'], with_nfp=True, with_spaf=True)
+        enabled = build_plan(profile='full', enable=['card-wav'], with_nfp=True)
         self.assertIn('card-wav', enabled['enabled_modules'])
         self.assertIn('card-wav', enabled['zone_modules'])
         req_on = required_paths_for_plan(enabled)

@@ -23,7 +23,7 @@ extern int m2_native_selection(void);
 extern uint32_t m2_custom_selected(void);
 #define FILE_LIMIT 20u
 /* Relocated from upstream 0x0C54..0x0C68 to avoid colliding with compat/nfp
- * (0x0C41..0x0CBE) and compat/spaf (0x0FAD).  Stock 0x4320A3CC+0x0FAE..+0x0FC2
+ * (0x0C41..0x0CBE) and reserved 0x0FAD.  Stock 0x4320A3CC+0x0FAE..+0x0FC2
  * is already zero (identical to class[0x925]), so no class-table copy is needed. */
 #define CARD_WAV_LABEL_BASE  0x0FAEu
 #define CARD_WAV_LABEL_FILE0 0x0FAFu

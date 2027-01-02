@@ -76,7 +76,7 @@ def named_sites(resources: dict) -> list[Area]:
 def all_areas(registry: dict, resources: dict, sites: dict[str, list[tuple[int, int]]]) -> list[Area]:
     """Everything any owner may change, for all modules and adapters together."""
     areas = [Area(b.lo, b.hi, b.owner, bank=True)
-             for b in collect_banks(registry, list(registry['modules']), include_nfp=True, include_spaf=True, include_wav=True)]
+             for b in collect_banks(registry, list(registry['modules']), include_nfp=True, include_wav=True)]
     areas += [Area(lo, hi, 'compat:nfp', bank=True) for _, lo, hi in NFP_V052_UNRELOCATED_BANKS]
     areas += named_sites(resources)
     areas += [Area(lo, hi, owner) for owner, spans in sites.items() for lo, hi in spans]
@@ -87,8 +87,6 @@ def owners_for_plan(plan: dict) -> set[str]:
     owners = {'core', *(f'module:{m}' for m in plan['enabled_modules'])}
     if plan['compat_nfp_enabled']:
         owners.add('compat:nfp')
-    if plan['compat_spaf_enabled']:
-        owners.add('compat:spaf')
     if plan.get('compat_wav_enabled'):
         owners.add('compat:wav')
     return owners
@@ -416,8 +414,10 @@ def audit_resources(root: Path = REPO_ROOT) -> list[str]:
                  if h.get('shared_with') and not h.get('why')]
     # Both WAV implementations own the same shutter sites. build_plan rejects
     # selecting both. Check each alternative against every other owner.
-    for excluded in ('module:card-wav', 'compat:wav'):
-        problems += audit_areas(a for a in areas if a.owner != excluded)
+    area_problems: list[str] = []
+    for excl_wav in ('module:card-wav', 'compat:wav'):
+        area_problems += audit_areas(a for a in areas if a.owner != excl_wav)
+    problems += list(dict.fromkeys(area_problems))
     return problems + audit_dram(resources, areas) + audit_flags(resources) \
         + audit_sources(resources, root) + audit_placed_sources(root, automatic, [(a.lo, a.hi) for a in areas if a.bank])
 

@@ -136,11 +136,11 @@ class CompatNfpTests(unittest.TestCase):
         reg = load_registry()
         man = load_nfp_manifest()
 
-        # The former 40 KiB range remains reserved beside SPAF.
+        # The former 40 KiB bird_af range remains retired in core banks.
         self.assertTrue(next(b['retired'] for b in reg['core']['banks'] if b['name'] == 'bird_af'))
         for prof in ('full', 'core-no-lut', 'bird-only'):
             for with_nfp in (False, True):
-                plan = build_plan(profile=prof, with_nfp=with_nfp, with_spaf=True)
+                plan = build_plan(profile=prof, with_nfp=with_nfp)
                 self.assertTrue(plan['bird_af_enabled'])
                 self.assertEqual(plan['placement']['bird-af'], 'linked')
                 self.assertFalse(any(b['owner'] == 'module:bird-af' for b in plan['banks']))
@@ -150,9 +150,6 @@ class CompatNfpTests(unittest.TestCase):
                     if b['owner'] == 'core' and b['name'] == 'bird_af'
                 ]
                 self.assertEqual(bird_spans, [('bird_af', 0x4093E000, 0x40948000)])
-                spaf = next(b for b in plan['banks'] if b['name'] == 'spaf_core')
-                self.assertEqual(bird_spans[0][2], int(spaf['lo'], 16))
-                self.assertEqual(int(spaf['hi'], 16) - int(spaf['lo'], 16), 12 * 1024)
                 for b in plan['banks']:
                     blo, bhi = int(b['lo'], 16), int(b['hi'], 16)
                     if with_nfp:
@@ -170,8 +167,8 @@ class CompatNfpTests(unittest.TestCase):
                                 f'{b["owner"]}/{b["name"]} overlaps NFP relocation {rel["id"]}',
                             )
 
-        # Check the live feature zone, the retired range and the separate SPAF adapter.
-        for bname, blo, bhi in (('feature_zone', *ZONE), ('bird_af', 0x4093E000, 0x40948000), ('spaf_core', 0x40948000, 0x4094B000)):
+        # Check the live feature zone and the retired bird_af range.
+        for bname, blo, bhi in (('feature_zone', *ZONE), ('bird_af', 0x4093E000, 0x40948000)):
             for rlabel, rlo, rhi in (
                 ('hil_lab',       0x40ADD000, 0x40AE6000),
                 ('z8area_geom',   0x40B7C000, 0x40B7E000),

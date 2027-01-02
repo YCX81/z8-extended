@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* The menu text handler and the two stock continuations belong to the core.
- * The handler name is part of the chain used by LUT Dial, SPAF and WAV. */
+ * The handler name is part of the chain used by LUT Dial and WAV. */
 #include <stdint.h>
 
 extern void live_old_menu_text(int32_t, int32_t, const uint16_t **, uint32_t *);

@@ -135,8 +135,6 @@ class WavBypass(unittest.TestCase):
         return struct.unpack_from('<Q', self.main, g._off(addr))[0]
 
     def test_entry_readback_rejects_damage(self):
-        from compat.spaf import relocate_spaf as spaf
-
         g.verify_entries(self.main, live=self.has_live)
         with self.assertRaises(ValueError):
             g.verify_entries(self.main, live=not self.has_live)
@@ -171,17 +169,7 @@ class WavBypass(unittest.TestCase):
             corrupt(g.CALLS['m2_live_buffer_gate'][0])
             if self.has_live:
                 corrupt(self.active_target('m2_live_buffer_gate') + 12)
-            # Exercise both legitimate wrapper shapes on this private copy.
-            label = self.guards['label']
-            miss = spaf.CORE_VA + spaf.SPAF_TEXT_MISS_OFF
-            for addr, data in ((TEXT_HEAD_VA, struct.pack('<I', _encode_b(TEXT_HEAD_VA, spaf.GATE_TEXT))),
-                               (miss, struct.pack('<I', _encode_b(miss, spaf.CHAIN_SHIM))),
-                               (spaf.CHAIN_SHIM, spaf._chain_shim(label)),
-                               (spaf.GATE_TEXT, spaf._text_gate(spaf.CORE_VA + spaf.SPAF_TEXT_OFF, label))):
-                buf[addr - BASE:addr - BASE + len(data)] = data
-            g.verify_entries(buf, live=self.has_live)
-            for pc in (miss, spaf.CHAIN_SHIM, spaf.GATE_TEXT):
-                corrupt(pc)
+            corrupt(TEXT_HEAD_VA)
 
     def test_io_stops_on_reprobe(self):
         from unicorn import UC_HOOK_CODE
@@ -371,7 +359,7 @@ class WavBypass(unittest.TestCase):
         self.u.mem_write(g.PICKER + 6444, struct.pack('<I', 1))
         self.execute(self.guards['label'], self.active_target('label'), ACTIVE, label=0xC55)
 
-    def test_spaf_text_chain_and_stale_labels(self):
+    def test_text_chain_and_stale_labels(self):
         self.execute(TEXT_HEAD_VA, self.old_text)
         self.execute(self.guards['label'], self.active_target('label'), ACTIVE)
         for label in (0xC53, 0xC69, 0x1F50):

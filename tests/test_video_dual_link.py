@@ -52,8 +52,8 @@ class VideoDualLinkTests(unittest.TestCase):
 
     def test_font_banks(self) -> None:
         for include_nfp in (False, True):
-            for include_spaf in (False, True):
-                spans = collect_banks(load_registry(), list(load_registry()['modules']), include_nfp=include_nfp, include_spaf=include_spaf)
+            for include_wav in (False, True):
+                spans = collect_banks(load_registry(), list(load_registry()['modules']), include_nfp=include_nfp, include_wav=include_wav)
                 self.assertEqual(audit_bank_overlaps(spans), [])
                 by_name = {s.name: (s.owner, s.lo, s.hi) for s in spans}
                 self.assertNotIn('video_dual', by_name)

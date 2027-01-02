@@ -6,7 +6,7 @@
 #define W(s) ((const uint16_t *)u##s)
 #define LABEL4(en, sc, tc, ja) { W(en), W(sc), W(tc), W(ja) }
 
-enum { ROW_PAGE, ROW_FLIGHT, ROW_VR_PERCHED, ROW_VR_FLIGHT, ROW_SINGLE, ROW_DYNAMIC, ROW_3D, ROW_FTZ_RATE, ROW_LIMITER, ROW_FULL_RATE, ROW_BURST };
+enum { ROW_PAGE, ROW_FLIGHT, ROW_VR_PERCHED, ROW_VR_FLIGHT, ROW_3D, ROW_FTZ_RATE, ROW_LIMITER, ROW_FULL_RATE, ROW_BURST };
 enum { ALWAYS, NEVER = Z8_BIRD_SPEEDS + 1, STEPS };
 
 static const Z8Text titles[Z8_BIRD_ROWS] = {
@@ -14,8 +14,6 @@ static const Z8Text titles[Z8_BIRD_ROWS] = {
     [ROW_FLIGHT] = LABEL4("Flight from", "飞版对焦挡位", "飛版對焦檔位", "飛行モードにする速度"),
     [ROW_VR_PERCHED] = LABEL4("VR while perched", "静版减震", "靜版減震", "静止時の手ブレ補正"),
     [ROW_VR_FLIGHT] = LABEL4("VR in flight", "飞版减震", "飛版減震", "飛行時の手ブレ補正"),
-    [ROW_SINGLE] = LABEL4("Birds in Single-point AF", "解锁单点识别", "解鎖單點識別", "シングルポイントで鳥認識"),
-    [ROW_DYNAMIC] = LABEL4("Birds in Dynamic S/M/L", "解锁多点SML识别", "解鎖多點SML識別", "ダイナミック S/M/L で鳥認識"),
     [ROW_3D] = LABEL4("Birds in 3D-tracking", "锁定3D跟踪", "鎖定3D追蹤", "3D-トラッキングで鳥追尾"),
     [ROW_FTZ_RATE] = LABEL4("FTZ AF 120 times/s", "解锁FTZ120次对焦频率", "解鎖FTZ120次對焦頻率", "FTZ AF 毎秒 120 回"),
     [ROW_LIMITER] = LABEL4("FTZ focus limiter", "解锁FTZ限位器", "解鎖FTZ限位器", "FTZ フォーカスリミッター"),
@@ -24,12 +22,10 @@ static const Z8Text titles[Z8_BIRD_ROWS] = {
 };
 
 static const Z8Text helps[Z8_BIRD_ROWS] = {
-    [ROW_PAGE] = LABEL4("When a bird counts as in\nflight, VR for each case, the\nAF areas with birds, the FTZ\nand 120 readings a second.", "飞版的快门挡位、飞版和静\n版各自的减震、单点、多点\n与 3D 识别、FTZ 镜头，以及\n每秒 120 次对焦。", "飛版的快門檔位、飛版和靜\n版各自的減震、單點、多點\n與 3D 識別、FTZ 鏡頭，以及\n每秒 120 次對焦。", "飛行とみなす速度、飛行時と\n静止時の手ブレ補正、鳥認識\nの AF エリア、FTZ、毎秒\n120 回の AF。"),
+    [ROW_PAGE] = LABEL4("When a bird counts as in\nflight, VR for each case, 3D-\ntracking, the FTZ and 120\nreadings a second.", "飞版的快门挡位、飞版和静\n版各自的减震、3D 跟踪、\nFTZ 镜头，以及每秒 120 次\n对焦。", "飛版的快門檔位、飛版和靜\n版各自的減震、3D 追蹤、\nFTZ 鏡頭，以及每秒 120 次\n對焦。", "飛行とみなす速度、飛行時と\n静止時の手ブレ補正、3D 追尾、\nFTZ、毎秒 120 回の AF。"),
     [ROW_FLIGHT] = LABEL4("From this shutter speed on a\nbird is followed in flight,\nslower as one that sits.", "快门等于或快于所选值时，\n按飞行的鸟对焦；更慢时按\n静止的鸟对焦。", "快門等於或快於所選值時，\n按飛行的鳥對焦；更慢時按\n靜止的鳥對焦。", "この速度以上では飛ぶ鳥とし\nて、遅いときは止まった鳥と\nして AF を行います。"),
     [ROW_VR_PERCHED] = LABEL4("Off: as the camera is set.\nVR off: a bird that sits gets\nnone.\nA VR switch on the lens rules.", "关：用相机当前的减震设定。\n减震关闭：静版挡位不减震。\n镜头有减震开关时以镜头为\n准。", "關：用相機目前的減震設定。\n減震關閉：靜版檔位不減震。\n鏡頭有減震開關時以鏡頭為\n準。", "OFF: カメラの設定のまま。\n補正しない：止まった鳥では\n補正しません。\nレンズの VR スイッチが優先\nです。"),
     [ROW_VR_FLIGHT] = LABEL4("Off: as the camera is set.\nVR off: a bird in flight gets\nnone.\nA VR switch on the lens rules.", "关：用相机当前的减震设定。\n减震关闭：飞版挡位不减震。\n镜头有减震开关时以镜头为\n准。", "關：用相機目前的減震設定。\n減震關閉：飛版檔位不減震。\n鏡頭有減震開關時以鏡頭為\n準。", "OFF: カメラの設定のまま。\n補正しない：飛ぶ鳥では補正\nしません。\nレンズの VR スイッチが優先\nです。"),
-    [ROW_SINGLE] = LABEL4("Single-point AF finds the\nbird at the point and focuses\non it. Off: as the camera does.", "单点 AF 由本固件识别鸟类\n并对焦。\n关闭：与原装相同。", "單點 AF 由本韌體識別鳥類\n並對焦。\n關閉：與原裝相同。", "シングルポイント AF で鳥を\n認識して AF を行います。\nOFF: カメラ本来の動作です。"),
-    [ROW_DYNAMIC] = LABEL4("This firmware finds the bird\nin Dynamic-area AF, with the\nframe in its true size.\nOff: stock Nikon AF.", "动态区域 AF（S、M、L）由\n本固件识别鸟类并对焦，框\n按鸟的实际大小显示。\n关闭则使用原厂对焦。", "動態區域 AF（S、M、L）由\n本固件識別鳥類並對焦，框\n按鳥的實際大小顯示。\n關閉則使用原廠對焦。", "ダイナミックエリア AF でも\n鳥を認識し、枠は実際の大き\nさで表示します。\nOFF: 標準の AF を使います。"),
     [ROW_3D] = LABEL4("3D-tracking follows the bird.\nOff: as the camera does.", "3D 跟踪由本固件识别鸟类\n并跟踪。\n关闭：与原装相同。", "3D 追蹤由本韌體識別鳥類\n並追蹤。\n關閉：與原裝相同。", "3D-トラッキングで鳥を認識\nして追います。\nOFF: カメラ本来の動作です。"),
     [ROW_FTZ_RATE] = LABEL4("Lenses on the FTZ focus 120\ntimes a second.\nOff: as the camera does.", "FTZ 镜头每秒对焦 120 次。\n关闭：与原装相同。", "FTZ 鏡頭每秒對焦 120 次。\n關閉：與原裝相同。", "FTZ のレンズで毎秒 120 回\nAF を行います。\nOFF: カメラ本来の動作です。"),
     [ROW_LIMITER] = LABEL4("The focus limiter of the Photo\nShooting Menu works with\nlenses on the FTZ too, while\nthe subject is Birds.", "主体为鸟类时，FTZ 镜头也\n可以使用照片拍摄菜单里的\n对焦限制器。", "主體為鳥類時，FTZ 鏡頭也\n可以使用照片拍攝選單裡的\n對焦限制器。", "被写体が鳥のとき、FTZ の\nレンズでも静止画撮影メニュ\nーのフォーカスリミッターを\n使えます。"),
@@ -85,15 +81,9 @@ static const Z8Text vrs[Z8_BIRD_VRS] = {
     LABEL4("Sport", "Sport", "Sport", "スポーツ"),
 };
 
-#ifdef Z8_SPAF
-static const Z8Text by_spaf = LABEL4("SPAF", "SPAF", "SPAF", "SPAF");
-#endif
 static const uint8_t switches[Z8_BIRD_ROWS] = {
-    [ROW_DYNAMIC] = Z8_BIRD_DYNAMIC_OFF, [ROW_3D] = Z8_BIRD_3D_OFF, [ROW_FTZ_RATE] = Z8_BIRD_FTZ_RATE_OFF,
+    [ROW_3D] = Z8_BIRD_3D_OFF, [ROW_FTZ_RATE] = Z8_BIRD_FTZ_RATE_OFF,
     [ROW_LIMITER] = Z8_BIRD_LIMITER_ON, [ROW_FULL_RATE] = Z8_BIRD_FULL_RATE_ON, [ROW_BURST] = Z8_BIRD_BURST_OFF,
-#ifndef Z8_SPAF
-    [ROW_SINGLE] = Z8_BIRD_SINGLE_ON,
-#endif
 };
 static const Z8Text states[2] = { LABEL4("Off", "关闭", "關閉", "OFF"), LABEL4("On", "开启", "開啟", "ON") };
 
@@ -115,10 +105,6 @@ const Z8Text *z8_bird_menu_value(const struct z8_bird_options *o, uint32_t row)
         return &flights[flight_of(o)];
     if (row == ROW_VR_PERCHED || row == ROW_VR_FLIGHT)
         return &vrs[o->vr >> 2 * (row - ROW_VR_PERCHED) & 3];
-#ifdef Z8_SPAF
-    if (row == ROW_SINGLE)
-        return &by_spaf;
-#endif
     return &states[z8_bird_switch(o, switches[row])];
 }
 

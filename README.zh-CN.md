@@ -30,7 +30,6 @@
   - **照片拍摄菜单第 47 行** *（可选 `lut-3d`）*：`选择 LUT`（`Page 0x5D6`）
 - **公开版零 USB Hook 规范**：全部实验室 HIL、USB Bulk 写接口（`0x95E4` / `0x95E5`）、`AFY1` 帧遥测、Core 2 计时与 `usb_unblock` 钩子已彻底清除。`modules/usb-diag`（严格只读 `0x95E0..0x95E3`）**默认关闭**（链接零开销空桩，安装 **0 个 USB PTP ROM Hook**）；仅在显式指定 `--enable usb-diag` 时启用。
 - **非 Fork 外部 `NikonFirmwarePatch v0.5.2` 兼容（`compat/nfp/`）**：本仓库不 Fork、不内置任何上游 `NikonFirmwarePatch` 源码或成品。传入 `--with-nfp /path/to/NikonFirmwarePatch` 即可动态重定位外部未修改原版 [`XinmiaoZhao/NikonFirmwarePatch`](https://github.com/XinmiaoZhao/NikonFirmwarePatch) **`v0.5.2`**（`b01d1a6`）至 `0x40B50000` 以下（原生 `.fp_f2_menu` 位于 `0x40B6B000..0x40B70000` 完整避让 NFP `precapture` + `FAIL_PAGE`；自动剔除 `About NFP` 保留设定菜单第 0 行；6 处共享 Hook 全部协调串联）。
-- **可选单点 AF 外部适配器（`compat/spaf/`）**：面向 South-Bridge `z8-single-point-subject-detection` `v36-lite`。使用 `--with-spaf <外部仓库路径>` 在构建时读取未修改的 `data/`，把 1,552 B core 和 7,600 B arena 重定位到已注册的物理别名安全的 `spaf_core` bank（`0x40948000..0x4094B000`），串联当前菜单文本处理器，按需重定位 NFP Q3 钩子，并为运行期入口加 safe-bypass 门控。仓库不保存预生成二进制 diff。详见 [`compat/spaf/README.md`](compat/spaf/README.md)。实验性，z8-extended 适配层尚未真机验证。
 - **可选卡内 WAV 快门声（`compat/wav/`）**：面向 [PIPA12344/z8-card-wav](https://github.com/PIPA12344/z8-card-wav)（GPL-3.0）的外部适配器。使用 `--with-wav <外部仓库>` 在构建时运行上游构建器（启用 Live Photo 时，按本次链接结果在临时副本中接入音频回调），恢复 `0x4032E130` 原厂前置字节，把卡内 WAV 标签钩子串到当前菜单文本处理器，并打包扩展后的 EG。实况照片自定义声最长约 1.365 秒，普通拍照使用完整 WAV。详见 [`compat/wav/README.md`](compat/wav/README.md)。此选项默认关闭。启用后固件包变长，当前组合的安全模式和实机表现仍需验证。
 - **零跨仓编译依赖**：内置纯 Python 标准库 `.bin` 封包编解码器（`core/package/z8_package.py`）、原生 macOS SwiftUI 打包器（`compat/nfp/macos/`）及独立 C64/竖屏工具链，单仓即可独立完成构建。
 
@@ -53,7 +52,7 @@
 
 每个菜单项的详细操作步骤、快捷键、存卡目录与排障方法，请阅读 **[完整功能与菜单使用手册](docs/features-and-usage.zh-CN.md)**。
 
-21 个功能模块都可以独立选择。用 `--profile core --enable bird-af` 只编入鸟类对焦，或用 `--profile full --disable live-photo` 单独移除动态照片。共享服务按需链接，旧预设的默认选择保持不变。用 `--plan` 查看模块与共享服务，实际排址和剩余空间见 `zone.json`。详见[自动排址](docs/architecture.md#automatic-placement)。
+25 个功能模块都可以独立选择。用 `--profile core --enable bird-af` 只编入鸟类对焦，或用 `--profile full --disable live-photo` 单独移除动态照片。共享服务按需链接，旧预设的默认选择保持不变。用 `--plan` 查看模块与共享服务，实际排址和剩余空间见 `zone.json`。详见[自动排址](docs/architecture.md#automatic-placement)。
 
 | 模块 | 可选开关 | 核心亮点 |
 | :--- | :---: | :--- |
@@ -80,10 +79,9 @@
 | **`modules/gyroflow`** | **可选（默认不构建，测试版）** | **Gyroflow 数据**：录制后把陀螺仪、加速度计、卷帘快门和镜头数据写入视频，供 Gyroflow 防抖使用。开启机身防抖时会扣除传感器的移动。N-RAW 另存 `.gcsv` 文件。在 `Z8 扩展设置` 中默认关闭。使用 `--enable gyroflow` 构建，见 [使用说明](docs/features-and-usage.zh-CN.md#112-gyroflow-数据--enable-gyroflow)。 |
 | **`modules/usb-diag`** | **可选（默认关闭）** | 严格只读 USB PTP 诊断（仅 `0x95E0..0x95E3`，零写操作/HIL 指令）+ 主机探针 [`z8_nf_probe.py`](modules/usb-diag/host/z8_nf_probe.py)。默认构建安装 **0 个 USB PTP ROM Hook**；需显式传 `--enable usb-diag` 启用。 |
 | **`compat/nfp`** | **可选（外部）** | 非 Fork 外部重定位适配器，兼容原版 [`XinmiaoZhao/NikonFirmwarePatch`](https://github.com/XinmiaoZhao/NikonFirmwarePatch) **`v0.5.2`**（`b01d1a6`）：Open-Gate 8.3K/4.1K 3:2 N-RAW、S-Log3/Log3G10、SDR HEIF（含机内 HEIF 润饰与视频角标）、4:3/2.39:1/65:24 裁切画幅（含不裁切 FX RAW、HLG 显影、实时遮罩、标记线、润饰剪裁、C120 剪裁）、像素位移合成、C15/C30 RAW 预拍。 |
-| **`compat/spaf`** | **可选（外部适配器）** | `--with-spaf` 外部适配器，适配 South-Bridge 单点 AF 主体侦测 `v36-lite`：动态重定位 core/arena 到已注册的物理别名安全 `spaf_core` bank，串联当前菜单文本处理器与 NFP Q3 钩子，标题 id 迁到 `0xFAD`，运行期入口加 safe-bypass 门控；提供照片单点 AF 识别框、AF 点框共存、原生「活动拍摄对象侦测选项」菜单与持久化掩码。详见 [`compat/spaf/README.md`](compat/spaf/README.md)。 |
 | **`compat/wav`** | **可选（外部适配器）** | `--with-wav` 外部适配器，适配 PIPA12344/z8-card-wav：设定菜单→照相机声音→快门音类型中增加 `Load WAV from card`，从卡根 `CUSTOM_SOUND/` 读取最多 20 个 WAV，CUS 显示/M2SND 持久化，保留原厂 A–E；串联菜单文本并打包扩展约 48 KiB 的 EG。详见 [`compat/wav/README.md`](compat/wav/README.md)。 |
-| **`modules/card-wav`** | **可选（默认关闭）** | 内置卡内自定义 WAV 快门声（`--enable card-wav`）：设定菜单→照相机声音→快门音类型中增加 `Load WAV from card`，从卡根 `CUSTOM_SOUND/` 读取最多 20 个 WAV，CUS 显示/M2SND 持久化，保留原厂 A–E；含 A–E 连拍修复、Live Photo 自定义 WAV 播放（上限 1.365 秒）及避让 NFP/SPAF 的字符串 ID（`0x0FAE..0x0FC2`），放进固定大小功能区不扩增 ROM。 |
-| **`compat/d9`** | **可选（外部组合）** | 针对 D9 Unified Diag 成品包的 `--with-spaf` 组合：SPAF 重定位到 `0x409aa000..0x409ad000`（usb-diag 占用 `0x40ADD000`），串联 D9 文本处理器，标题 id `0x0C41` → `0x0FAD`，支持预计算补丁 JSON。详见 [`compat/d9/README.md`](compat/d9/README.md)。 |
+| **`modules/subject-af`** | **可选（默认开启）** | 原生主体识别开关：支持照片 10 种对焦区域（含单点、动态 S/M/L 合焦变绿）与视频 7 种对焦区域的独立开启或关闭，配置持久化并支持安全模式自动退回原厂行为。 |
+| **`modules/card-wav`** | **可选（默认关闭）** | 内置卡内自定义 WAV 快门声（`--enable card-wav`）：设定菜单→照相机声音→快门音类型中增加 `Load WAV from card`，从卡根 `CUSTOM_SOUND/` 读取最多 20 个 WAV，CUS 显示/M2SND 持久化，保留原厂 A–E；含 A–E 连拍修复、Live Photo 自定义 WAV 播放（上限 1.365 秒）及避让 NFP 的字符串 ID（`0x0FAE..0x0FC2`），放进固定大小功能区不扩增 ROM。 |
 
 ---
 
@@ -91,7 +89,7 @@
 
 打开[设定菜单 → Z8 扩展设置](docs/features-and-usage.zh-CN.md#3-z8-扩展设置)。按 `J`（确定）、按右键或轻触即可直接切换开关。带箭头的项目打开子页或选项列表。用上下键浏览，按 `J`、按右键或轻触确认。按左键或轻触返回箭头可放弃尚未确认的选择，回到上一级。
 
-照片模式下选择「鸟类」并启用「鸟类对焦增强」时，「对焦策略」显示该开关和「鸟类对焦设置 >」（11 行，涵盖单点、动态区域 AF 与 3D 跟踪的鸟类识别、FTZ 限位器以及每秒 120 次屏幕与对焦开关，各开关与 `C120` 均可在 `f2` 中分配按键）。关闭增强或改选其他主体，即可看到通用追焦和高清主体检测。
+照片模式下选择「鸟类」并启用「鸟类对焦增强」时，「对焦策略」显示该开关和「鸟类对焦设置 >」（9 行，涵盖飞版挡位、减震、3D 跟踪鸟类识别、FTZ 限位器以及每秒 120 次屏幕与对焦开关，各开关与 `C120` 均可在 `f2` 中分配按键；单点与动态区域主体识别统一在「主体识别开关」中设置）。关闭增强或改选其他主体，即可看到通用追焦和高清主体检测。
 
 ## 界面一览
 
@@ -168,35 +166,22 @@ python3 -B compat/nfp/packager.py --patch \
   --groups video-recording,log-colour,still-photo-tools,raw-precapture \
   --version 04.71 --tag p3
 
-# D. 可选：叠加外部单点 AF 主体侦测适配器（South-Bridge v36-lite，外部仓库，不内置数据）
-git clone https://github.com/South-Bridge/z8-single-point-subject-detection.git /tmp/z8-single-point
-# 支持直接传给 build.py，也支持与 --with-nfp 一并传给 compat/nfp/packager.py：
-python3 -B compat/nfp/packager.py --patch \
-  --stock /path/to/Z_8_0311.bin \
-  --output build/z8-extended-plus-nfp-spaf/Z_8_0471.bin \
-  --profile full \
-  --with-nfp /tmp/NikonFirmwarePatch \
-  --with-spaf /tmp/z8-single-point \
-  --groups video-recording,log-colour,still-photo-tools,raw-precapture \
-  --version 04.71 --tag p3
-
 # 校验成品固件包（CRC-16、外层 SHA-1、非 MAIN 原厂区一致性、机型标识与 build_id）
 python3 -B compat/nfp/packager.py --verify build/z8-extended-plus-nfp/Z_8_0471.bin
 
-# E. 可选：内置卡内 CUSTOM_SOUND WAV 快门声（固定体积打包）
+# D. 可选：内置卡内 CUSTOM_SOUND WAV 快门声（固定体积打包）
 python3 -B build.py \
   --stock /path/to/Z_8_0311.bin \
   --output-dir build/z8-extended-wav \
   --profile full --enable card-wav \
   --version 04.71 --tag p3
 
-# F. 从同一份原厂固件构建单点 AF 和卡内 WAV
+# E. 可选：外部卡内 CUSTOM_SOUND WAV 适配器
 git clone https://github.com/PIPA12344/z8-card-wav.git /tmp/z8-card-wav
 python3 -B build.py \
   --stock /path/to/Z_8_0311.bin \
-  --output-dir build/z8-extended-spaf-wav \
+  --output-dir build/z8-extended-wav \
   --profile full \
-  --with-spaf /tmp/z8-single-point \
   --with-wav /tmp/z8-card-wav \
   --version 04.71 --tag p3
 ```
@@ -280,7 +265,5 @@ python3 modules/usb-diag/host/z8_nf_probe.py snap --count 5 --interval 1.0 --out
 - 内置的 Noto Sans SC 字体采用 [SIL Open Font License 1.1](third_party/noto-sans-sc/OFL.txt)。
 - `core/layer0/`、`core/runtime/lut/` 与 `modules/lut-3d/` 改编自 PIPA 的 `GPL-3.0-only` LUT 预览与 `.cube` 调色模块（`Fenestra-Z8-C311-source`），用于纯 EL1 静态集成；
 - `compat/nfp/` 面向外部原版 [`XinmiaoZhao/NikonFirmwarePatch`](https://github.com/XinmiaoZhao/NikonFirmwarePatch)（`v0.5.2`，`GPL-3.0-only`）提供非 Fork 动态重定位兼容层，仓库内零内置上游文件。
-- `compat/spaf/` 提供 South-Bridge [`z8-single-point-subject-detection`](https://github.com/South-Bridge/z8-single-point-subject-detection) `v36-lite` 的 GPL-3.0 兼容叠加层；原始数据/功能为 GPL-3.0，默认模块配置不启用。
 - `compat/wav/` 提供 [PIPA12344/z8-card-wav](https://github.com/PIPA12344/z8-card-wav) 的外部适配器（GPL-3.0-only，源自 `s3lemming/z9-firmware-patch`）；仓库不内置上游源码或二进制。
 - `modules/card-wav/` 将 [PIPA12344/z8-card-wav](https://github.com/PIPA12344/z8-card-wav)（GPL-3.0-only，源自 `s3lemming/z9-firmware-patch`）整合为内置可选模块（`--enable card-wav`）；署名说明见 [`modules/card-wav/NOTICE.md`](modules/card-wav/NOTICE.md)。
-- `compat/d9/` 保存 D9 SPAF 组合配方（不含固件或上游数据）；地址与哈希见 [`compat/d9/profile.py`](compat/d9/profile.py)。

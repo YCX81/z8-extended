@@ -40,13 +40,11 @@ static inline int z8_bird_switch(const struct z8_bird_options *o, uint32_t which
     return !(o->switches & which) != !!(Z8_BIRD_OFF_AT_FIRST & which);
 }
 
-/* A card of newer firmware may name a function that this one does not know. Single-point AF belongs to SPAF where that is built in. */
+/* A card of newer or older firmware may name a retired or unknown function. Single-point and Dynamic AF belong to modules/subject-af. */
 static inline int z8_bird_key_there(uint32_t key)
 {
-#ifdef Z8_SPAF
-    if (key == Z8_BIRD_KEY_SINGLE)
+    if (key == Z8_BIRD_KEY_SINGLE || key == Z8_BIRD_KEY_DYNAMIC)
         return 0;
-#endif
     return key < Z8_BIRD_KEYS;
 }
 
@@ -102,7 +100,7 @@ void ext_cfg_bird_options(const struct z8_bird_options *o);
 
 /* The page of the menu: row 0 is the page itself, 1.. its rows. Only with Z8_BIRD_AF, when the build has the module. */
 #define Z8_BIRD_MENU_AVAILABLE 1
-enum { Z8_BIRD_ROWS = 11 };
+enum { Z8_BIRD_ROWS = 9 };
 enum { Z8_BIRD_ROW_CHOICE = -1 };
 struct Z8Text;
 const struct Z8Text *z8_bird_menu_title(uint32_t row);

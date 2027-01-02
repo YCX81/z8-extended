@@ -265,7 +265,7 @@ Manual scenes default to `Wildlife`. Other choices are `Portrait & Event`, `Spor
 
 ### 5.2 Bird AF settings
 
-Open `AF Strategy → Bird AF settings >` in builds with `bird-af` (11 rows, gray while `Bird AF boost` is off):
+Open `AF Strategy → Bird AF settings >` in builds with `bird-af` (9 rows, gray while `Bird AF boost` is off):
 
 | Row | English | 简体中文 | Options | Default | Behavior |
 | :-: | :--- | :--- | :--- | :---: | :--- |
@@ -273,15 +273,17 @@ Open `AF Strategy → Bird AF settings >` in builds with `bird-af` (11 rows, gra
 | 1 | `Flight from` | `飞版对焦挡位` | `1/500` … `1/8000` / `Never flight` / `Always flight` | **`1/1250`** | From this shutter speed on a bird is followed in flight, slower as one that sits. |
 | 2 | `VR while perched` | `静版减震` | `Off` / `VR off` / `Normal` / `Sport` | **`Off`** | Vibration reduction while the shutter speed counts as perched. |
 | 3 | `VR in flight` | `飞版减震` | `Off` / `VR off` / `Normal` / `Sport` | **`Off`** | Vibration reduction while the shutter speed counts as in flight. |
-| 4 | `Birds in Single-point AF` | `解锁单点识别` | `Off` / `On` | **`Off`** | Birds are found at the point in Single-point AF. In a build with SPAF the row reads `SPAF`. |
-| 5 | `Birds in Dynamic S/M/L` | `解锁多点SML识别` | `On` / `Off` | **`On`** | Birds are found in Dynamic-area AF with a frame in their true size. |
-| 6 | `Birds in 3D-tracking` | `锁定3D跟踪` | `On` / `Off` | **`On`** | 3D-tracking follows the picked bird. |
-| 7 | `FTZ AF 120 times/s` | `解锁FTZ120次对焦频率` | `On` / `Off` | **`On`** | A lens on the FTZ gets 120 focus orders a second instead of 60. |
-| 8 | `FTZ focus limiter` | `解锁FTZ限位器` | `Off` / `On` | **`Off`** | Enables the Photo Shooting Menu focus limiter for FTZ lenses while the subject is Birds. |
-| 9 | `Screen 120 times/s` | `屏幕更新率每秒120次` | `Off` / `On` | **`Off`** | Live view shows 120 pictures a second in every release mode from 1/125 s on; uses more battery. |
-| 10 | `AF 120 times/s` | `对焦频率每秒120次` | `On` / `Off` | **`On`** | In bursts the focus reads every picture up to 120 a second. |
+| 4 | `Birds in 3D-tracking` | `锁定3D跟踪` | `On` / `Off` | **`On`** | 3D-tracking follows the picked bird. |
+| 5 | `FTZ AF 120 times/s` | `解锁FTZ120次对焦频率` | `On` / `Off` | **`On`** | A lens on the FTZ gets 120 focus orders a second instead of 60. |
+| 6 | `FTZ focus limiter` | `解锁FTZ限位器` | `Off` / `On` | **`Off`** | Enables the Photo Shooting Menu focus limiter for FTZ lenses while the subject is Birds. |
+| 7 | `Screen 120 times/s` | `屏幕更新率每秒120次` | `Off` / `On` | **`Off`** | Live view shows 120 pictures a second in every release mode from 1/125 s on; uses more battery. |
+| 8 | `AF 120 times/s` | `对焦频率每秒120次` | `On` / `Off` | **`On`** | In bursts the focus reads every picture up to 120 a second. |
 
-`f2 Custom controls (shooting)` offers `Bird AF on/off`, `Bird in flight / perched`, each of switches 4 to 10, and `C120 on/off` for the 16 body buttons and lens `Fn`/`Fn2` across banks A to D.
+`f2 Custom controls (shooting)` offers `Bird AF on/off`, `Bird in flight / perched`, each of switches 4 to 8, and `C120 on/off` for the 16 body buttons and lens `Fn`/`Fn2` across banks A to D.
+
+### 5.2.1 Subject AF (`modules/subject-af`)
+
+Open `Z8 Extensions → Subject AF` to enable or disable subject detection independently per AF-area mode for Photo (10 modes: Single-point, Dynamic S/M/L, Wide-area S/L/C1/C2, 3D-tracking, Auto-area) and Video (7 modes: Single-point, Wide-area S/L/C1/C2, Subject-tracking, Auto-area). Turning `Enable` off keeps saved selections and restores exact stock camera behaviour. Disabling a stock-enabled AF area gates both stock subject detection and extended AF modules (`bird-af`, `face-priority`, `ai-af`).
 
 ### 5.3 Advanced settings
 

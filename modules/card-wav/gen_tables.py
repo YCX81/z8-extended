@@ -24,7 +24,7 @@ EVENT_BYTES = 8
 STOCK_EVENT_COUNT = 5
 EXTRA_EVENT_COUNT = 21  # 'Load WAV from card' + up to 20 scanned filenames
 
-CARD_WAV_LABEL_BASE = 0x0FAE  # relocated from 0x0C54 to avoid NFP (0x0C41..0x0CBE) and SPAF (0x0FAD)
+CARD_WAV_LABEL_BASE = 0x0FAE  # relocated from 0x0C54 to avoid NFP (0x0C41..0x0CBE) and reserved 0x0FAD
 CARD_WAV_LOAD_ID = 0x7E20
 
 # Initialized RAM/ROM table sites in fixed-size MAIN.

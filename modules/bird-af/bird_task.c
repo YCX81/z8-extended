@@ -39,8 +39,12 @@ static int search_of(int area) { return area == AREA_AUTO ? BIRD_AUTO : area == 
 
 static int unlocked(int area)
 {
-    if (area == AREA_SINGLE || area == AREA_DYNAMIC)
-        return bird_switch(area == AREA_SINGLE ? Z8_BIRD_SINGLE_ON : Z8_BIRD_DYNAMIC_OFF);
+    if (area == AREA_SINGLE)
+        return bird_subject_af_area_on(Z8_SUBJECT_AF_AREA_SINGLE);
+    if (area == AREA_DYNAMIC)
+        return bird_subject_af_area_on(Z8_SUBJECT_AF_AREA_DYNAMIC);
+    if (bird_subject_af_area_blocked((uint32_t)area))
+        return 0;
     return search_of(area) != BIRD_3D || bird_switch(Z8_BIRD_3D_OFF);
 }
 
