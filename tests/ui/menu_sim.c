@@ -18,7 +18,8 @@ static uint16_t g_text[TITLE_SLOT + 1u][64];
 static uint8_t  g_gray[EXT_CHILD_ROWS], g_off[EXT_CHILD_ROWS];
 static uint8_t  g_widget[EXT_CHILD_ROWS + 2u][0x140];
 static uint8_t  g_value[EXT_CHILD_ROWS][0x140], g_arrow[EXT_CHILD_ROWS][0x140];
-static uint8_t  g_toggle[EXT_CHILD_ROWS];
+static uint8_t  g_toggle[EXT_CHILD_ROWS], g_value_on[EXT_CHILD_ROWS];
+static uint32_t g_value_slot[EXT_CHILD_ROWS];
 /* Optional example modules start with no settings. A preview cannot write
  * a card, so leave writes trapped and keep edits in the settings cache. */
 void demo_apply(const uint8_t *values) { (void)values; }
@@ -49,6 +50,11 @@ static void r_switch(void *child, uint32_t value) {
     }
     abort();
 }
+static void r_dynamic(void *child, uint32_t on) {
+    for (unsigned i = 0; i < EXT_CHILD_ROWS; ++i) {
+        if (child == g_value[i]) { g_value_on[i] = (uint8_t)!!on; return; }
+    }
+}
 static void     r_p(void *p) { (void)p; }
 static void     r_pu(void *p, uint32_t a) { (void)p; (void)a; }
 static void     r_puu(void *p, uint32_t a, uint32_t b) { (void)p; (void)a; (void)b; }
@@ -60,7 +66,13 @@ static void     r_wide(const uint16_t *s, uint32_t slot, uint32_t font) {
     while (n < 63u && s[n]) { g_text[slot - TEXT_BASE][n] = s[n]; ++n; }
     g_text[slot - TEXT_BASE][n] = 0u;
 }
-static int      r_bind(void *p, uint32_t a, uint32_t b) { (void)p; (void)a; (void)b; return 1; }
+static int      r_bind(void *p, uint32_t slot, uint32_t kind) {
+    (void)kind;
+    for (unsigned i = 0; i < EXT_CHILD_ROWS; ++i) {
+        if (p == g_value[i]) { g_value_slot[i] = slot; break; }
+    }
+    return 1;
+}
 static uint32_t r_lang(void) { return g_lang; }
 static uint32_t r_font(uint32_t a, uint32_t b) { (void)a; (void)b; return 0u; }
 static uint32_t r_count(void *p) {
@@ -87,7 +99,7 @@ void *menu_sim_rom(uint64_t address) {
     ROM(0x403f19c4, r_pu); ROM(0x405121e4, r_switch); ROM(0x403f6298, r_pu);
     ROM(0x403ac964, r_play);    ROM(0x403b1bb0, r_say_play); ROM(0x403b1c1c, r_say_lv);
     ROM(0x403dbdb4, r_page);    ROM(0x4039e810, r_widget);   ROM(0x4050a6f0, r_child);
-    ROM(0x402e76d4, r_none);    ROM(0x403f62b4, r_pu);       ROM(0x403f621c, r_pu);
+    ROM(0x402e76d4, r_none);    ROM(0x403f62b4, r_pu);       ROM(0x403f621c, r_dynamic);
     ROM(0x403f6254, r_puu);     ROM(0x403f2a58, r_wide);     ROM(0x4031e178, r_bind);
     ROM(0x4032db54, r_lang);    ROM(0x4032e19c, r_font);     ROM(0x403b0c90, r_p);
     ROM(0x403afed4, r_count);   ROM(0x403b1a5c, r_gray);     ROM(0x403b1ed0, r_disable);
@@ -213,7 +225,10 @@ static ExtUiCtx *open_page(uint32_t view, uint32_t lang) {
     free((void *)z8_nf_host_ctrl.ext_ui_ctx);
     memset(&z8_nf_host_ctrl, 0, sizeof(z8_nf_host_ctrl));
     memset(g_text, 0, sizeof(g_text));
+    memset(g_value, 0, sizeof(g_value));
     memset(g_toggle, 0, sizeof(g_toggle));
+    memset(g_value_on, 0, sizeof(g_value_on));
+    memset(g_value_slot, 0, sizeof(g_value_slot));
     memset(g_off, 0, sizeof(g_off));
     memset(g_gray, 0, sizeof(g_gray));
     memset(&g_page, 0, sizeof(g_page));
@@ -255,12 +270,18 @@ static void show(uint32_t view, uint32_t lang, int help) {
     for (uint32_t i = 0u; i < u->row_count; ++i) {
         const uint16_t *t = NULL;
         uint32_t bytes = 0u;
+        uintptr_t draw = 0u;
+        memcpy(&draw, g_value[i] + 0x48u, sizeof(draw));
         printf("  %2u %c ", i, g_gray[i] ? '-' : '|');
         put(g_text[i], 64u);
-        if (g_toggle[i]) printf(" | switch %s", g_toggle[i] == 2u ? "on" : "off");
-        if (g_text[EXT_CHILD_ROWS + i][0]) {
-            printf(" | ");
-            put(g_text[EXT_CHILD_ROWS + i], 64u);
+        if (g_value_on[i]) {
+            if (draw == DRAW_SWITCH && g_toggle[i])
+                printf(" | switch %s", g_toggle[i] == 2u ? "on" : "off");
+            if (g_value_slot[i] >= TEXT_BASE && g_value_slot[i] <= TEXT_BASE + TITLE_SLOT &&
+                g_text[g_value_slot[i] - TEXT_BASE][0]) {
+                printf(" | ");
+                put(g_text[g_value_slot[i] - TEXT_BASE], 64u);
+            }
         }
         printf("\n");
         if (!help) continue;

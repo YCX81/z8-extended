@@ -130,7 +130,8 @@ void bird_obey_c120(void)
     int changed = 0;
     struct z8_bird_options o;
 
-    line_goes_on(line);
+    if (__atomic_load_n(&line->waits, __ATOMIC_SEQ_CST) || edges_wait(line))
+        line_goes_on(line);
     if (!asked || edges_wait(line))
         return;
     if (!on_a_button()) {

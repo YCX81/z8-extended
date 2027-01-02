@@ -229,51 +229,51 @@
 == view 1
 [en]
   title Live Photo
-   0 | Live Photo | switch on | ON
+   0 | Live Photo | switch on
        ? Record a short video clip / alongside each photo (Live / Photo). Configure format, / mute, playback key, folder, / and diagnostics inside.
    1 | Live Format | Apple
        ? Choose Live Photo export / format: Apple Live Photo / (JPG+MOV), Android Motion / Photo (single JPG), or Dual / output (both).
-   2 | Shutter Mute | switch on | OFF
+   2 | Shutter Mute | switch on
        ? Silence the simulated shutter / sound while recording Live / Photo clips so the clip audio / stays clean.
    3 | Playback Key | REC
        ? Allow pressing the REC button / during photo playback to play / the attached Live Photo video / clip.
-   4 | Live Folder | switch off | 100LIVE_
+   4 | Live Folder | 100LIVE_
        ? Choose whether Live Photo / clips are stored in the main / card DCIM folder or the / legacy LIVE folder.
 [zh-CN]
   title 实况照片
-   0 | 实况照片 | switch on | ON
+   0 | 实况照片 | switch on
        ? 拍照时同步记录一段实况短 / 视频（Live Photo）。 / 进入后可设置格式、静音、 / 回放按键、保存目录与日志。
    1 | 实况格式 | Apple
        ? 选择实况照片导出格式： / Apple（JPG+MOV）、 / Android 动态照片（单 JPG / 内嵌视频）或双格式同时 / 输出。
-   2 | 快门静音 | switch on | OFF
+   2 | 快门静音 | switch on
        ? 实况拍照时自动关闭电子快 / 门提示音，避免快门声录进 / 实况视频里。
    3 | 回放按键 | REC
        ? 开启后，在回放照片界面按 / 机顶红色 REC 键即可直接 / 播放关联的实况短视频。
-   4 | 实况存储位置 | switch off | 主卡 100LIVE_
+   4 | 实况存储位置 | 主卡 100LIVE_
        ? 选择实况视频的保存位置： / 主卡照片目录（推荐，方便 / 随照片一起管理）或旧版 / LIVE 目录。
 [zh-TW]
   title 實況照片
-   0 | 實況照片 | switch on | ON
+   0 | 實況照片 | switch on
        ? 拍照時同步記錄一段實況短 / 片（Live Photo）。 / 進入後可設定格式、靜音、 / 重播按鍵、儲存目錄與日誌。
    1 | 實況格式 | Apple
        ? 選擇實況照片匯出格式： / Apple（JPG+MOV）、 / Android 動態照片（單 JPG / 內嵌影片）或雙格式同時 / 輸出。
-   2 | 快門靜音 | switch on | OFF
+   2 | 快門靜音 | switch on
        ? 實況拍照時自動關閉電子快 / 門提示音，避免快門聲錄進 / 實況影片裡。
    3 | 重播按鍵 | REC
        ? 開啟後，在重播照片介面按 / 機頂紅色 REC 鍵即可直接 / 播放關聯的實況短片。
-   4 | 實況儲存位置 | switch off | 主卡 100LIVE_
+   4 | 實況儲存位置 | 主卡 100LIVE_
        ? 選擇實況影片的儲存位置： / 主卡照片目錄（建議，方便 / 隨照片一起管理）或舊版 / LIVE 目錄。
 [ja]
   title ライブフォト
-   0 | ライブ撮影 | switch on | ON
+   0 | ライブ撮影 | switch on
        ? 静止画と同時に短い動画（ラ / イブフォト）を記録します。 / 形式、静音、再生ボタン、保 / 存先、ログを確認できます。
    1 | 写真形式 | Apple
        ? ライブ写真の保存形式を選び / ます：Apple（JPG+MOV）、 / Android モーションフォト / （単一 JPG）、または両形式 / で保存。
-   2 | シャッター静音 | switch on | OFF
+   2 | シャッター静音 | switch on
        ? ライブフォト撮影時のシャッ / ター音を消し、動画への混入 / を防ぎます。
    3 | 再生ボタン | REC
        ? 写真再生中に REC ボタンを / 押すと、関連するライブ動画 / を再生します。
-   4 | 保存先フォルダ | switch off
+   4 | 保存先フォルダ
        ? ライブ動画の保存先をメイン / フォルダー（推奨）または旧 / LIVE フォルダーから選びま / す。
   OK 0
     live req=0 mute=1 key=9
@@ -317,7 +317,7 @@
 == view 2
 [en]
   title Film Sim / HDF
-   0 | Film Grain | switch off | ON
+   0 | Film Grain | switch off
        ? Toggle Nikon Zf-style organic / film grain on JPEG/HEIF / photos. Adjust intensity, / size, and edge sharpness / below.
    1 | Grain Strength | 0
        ? Set film grain visibility / from 0 (Off) to 6 / (Strongest). Values 2-3 give / a natural 35mm film look.
@@ -325,7 +325,7 @@
        ? Choose grain particle size / from fine (1) to coarse (3) / to match high-ISO film / stocks.
    3 | Grain Sharpness | Zf Exact
        ? Switch between classic / soft-edged Zf grain and / crisper, higher-acutance / grain texture.
-   4 | Optical HDF | switch off | Off
+   4 | Optical HDF | Off
        ? Apply Highlight Diffusion / Filter (HDF) bloom to bright / light sources. Start with Low / for portraits or night / scenes.
    5 | HDF Style | Standard
        ? Black Mist preserves shadow / contrast and adds subtle / halation; White Mist lifts / shadows for a dreamy look.
@@ -335,7 +335,7 @@
        ? Show a real-time WYSIWYG / preview of grain and HDF / effects in Live View and EVF / before pressing the shutter.
 [zh-CN]
   title 胶片模拟 / HDF
-   0 | 胶片颗粒 | switch off | ON
+   0 | 胶片颗粒 | switch off
        ? 开启或关闭 Zf 风格胶片颗 / 粒效果。 / 开启后可在下方微调颗粒强 / 度、颗粒大小与边缘锐度。
    1 | 颗粒强度 | 0
        ? 调节颗粒明显程度（0 为关 / 闭，数值越大颗粒越强）。 / 日常推荐 2-3 档，接近自 / 然胶片质感。
@@ -343,7 +343,7 @@
        ? 调整颗粒粗细程度（1 细腻， / 3 粗大）。 / 数值越大颗粒感越重，适合 / 复古高感风格。
    3 | 颗粒锐度 | Zf 原版
        ? 选择颗粒边缘质感：原版柔 / 和过渡，或更清晰锐利的颗 / 粒轮廓。
-   4 | 光学柔焦 HDF | switch off | 关闭
+   4 | 光学柔焦 HDF | 关闭
        ? 为画面高光与点光源添加柔 / 焦光晕（HDF）。 / 建议人像或夜景先从弱档开 / 始，避免高光过度溢出。
    5 | 光学柔焦风格 | 标准
        ? 切换柔光滤镜风格： / 黑柔保留暗部反差、仅柔和 / 强高光； / 白柔整体降低对比度，画面 / 更梦幻柔和。
@@ -353,7 +353,7 @@
        ? 开启后在屏幕和取景器中实 / 时预览颗粒与柔光效果（所 / 见即所得），方便拍摄前判 / 断强度。
 [zh-TW]
   title 膠片模擬 / HDF
-   0 | 膠片顆粒 | switch off | ON
+   0 | 膠片顆粒 | switch off
        ? 開啟或關閉 Zf 風格膠片顆 / 粒效果。 / 開啟後可在下方微調顆粒強 / 度、顆粒大小與邊緣銳度。
    1 | 顆粒強度 | 0
        ? 調節顆粒明顯程度（0 為關 / 閉，數值越大顆粒越強）。 / 日常建議 2-3 檔，接近自 / 然膠片質感。
@@ -361,7 +361,7 @@
        ? 調整顆粒粗細程度（1 細膩， / 3 粗大）。 / 數值越大顆粒感越重，適合 / 復古高感風格。
    3 | 顆粒銳度 | Zf 原版
        ? 選擇顆粒邊緣質感：原版柔 / 和過渡，或更清晰銳利的顆 / 粒輪廓。
-   4 | 光學柔焦 HDF | switch off | 關閉
+   4 | 光學柔焦 HDF | 關閉
        ? 為畫面高光與點光源加入柔 / 焦光暈（HDF）。 / 建議人像或夜景先從弱檔開 / 始，避免高光過度溢出。
    5 | 光學柔焦風格 | 標準
        ? 切換柔光濾鏡風格： / 黑柔保留暗部反差、僅柔和 / 強高光； / 白柔整體降低對比度，畫面 / 更夢幻柔和。
@@ -371,7 +371,7 @@
        ? 開啟後在螢幕和觀景器中即 / 時預覽顆粒與柔光效果（所 / 見即所得），方便拍攝前判 / 斷強度。
 [ja]
   title フィルム / HDF
-   0 | グレイン効果 | switch off | ON
+   0 | グレイン効果 | switch off
        ? Zf 風フィルムグレインのオ / ン/オフを切り替えます。 / 強さ、大きさ、輪郭を下で調 / 整できます。
    1 | グレイン強度 | 0
        ? グレインの強さを 0（OFF） / 〜 6 で調整します。 / 自然な仕上がりには 2〜3 が / 目安です。
@@ -379,7 +379,7 @@
        ? グレイン粒子の大きさを 1 / （細）〜 3（粗）から選びま / す。
    3 | グレインシャープ | Zf 標準
        ? グレインの輪郭を標準（ソフ / ト）またはシャープから選び / ます。
-   4 | HDF 効果 | switch off | OFF
+   4 | HDF 効果 | OFF
        ? ハイライト拡散（HDF）で強 / い光源を柔らかくにじませま / す。 / 人物や夜景は弱から試すのが / おすすめです。
    5 | HDF スタイル | 標準
        ? 黒ミストは暗部のコントラス / トを保ち光源を柔らかくしま / す。 / 白ミストは全体を淡くソフト / に仕上げます。
@@ -451,65 +451,65 @@
 == view 3
 [en]
   title 3D LUT Grading
-   0 | 3D LUT Master | switch off | ON
+   0 | 3D LUT Master | switch off
        ? Master switch for 3D LUT / color grading. When enabled, / outputs toggled below receive / the loaded .cube LUT.
    1 | Viewfinder Preview | switch off
        ? Preview the active 3D LUT in / real time on the LCD and EVF / while framing.
-   2 | Still JPEG | switch off | OFF
+   2 | Still JPEG | switch off
        ? Bake the active 3D LUT into / saved JPEG photos directly / in-camera.
-   3 | Live Photo Video | switch off | 64 (A:)
+   3 | Live Photo Video | switch off
        ? Apply the active 3D LUT to / recorded Live Photo video / clips.
-   4 | Clear Active LUT | switch off
+   4 | Clear Active LUT
        ? Unload the active LUT from / memory and return to normal / colors. The .cube file on the / card is not deleted.
-   5 | Reset Preview Pool | ON
+   5 | Reset Preview Pool
        ? Reset the Live View LUT / preview buffer if the preview / color ever appears stale or / frozen.
    6 | Active | TEAL.CUBE
        ? Shows the filename and card / path of the currently loaded / 3D LUT.
 [zh-CN]
   title 3D LUT 调色
-   0 | 3D LUT 总开关 | switch off | ON
+   0 | 3D LUT 总开关 | switch off
        ? 3D LUT 调色总开关。 / 开启后，下方已打开的预览、 / 直出照片或实况视频将应用 / 当前载入的 .cube LUT。
    1 | 实时取景预览 | switch off
        ? 在取景器与背屏实时预览 / LUT 调色效果，便于现场把 / 控曝光与色调。
-   2 | 照片直出应用 | switch off | OFF
+   2 | 照片直出应用 | switch off
        ? 将当前 3D LUT 色彩直接烘 / 焙写入机内直出 JPEG 照片 / （RAW 原始数据不受影响）。
-   3 | 实况视频应用 | switch off | 64 (A:)
+   3 | 实况视频应用 | switch off
        ? 对录制的实况短视频同步应 / 用当前 3D LUT 调色。
-   4 | 清除当前 LUT | switch off
+   4 | 清除当前 LUT
        ? 卸载当前生效的 LUT 并恢 / 复原厂色彩。 / 此操作仅取消加载，不会删 / 除存储卡上的 .cube 文件。
-   5 | 重置预览缓冲 | ON
+   5 | 重置预览缓冲
        ? 若实时取景 LUT 预览偶尔 / 卡住或色彩未刷新，可点此 / 重置预览缓冲。
    6 | 当前 | TEAL.CUBE
        ? 只读状态项：显示当前已加 / 载的 .cube LUT 文件名与 / 所在卡路径。
 [zh-TW]
   title 3D LUT 調色
-   0 | 3D LUT 總開關 | switch off | ON
+   0 | 3D LUT 總開關 | switch off
        ? 3D LUT 調色總開關。 / 開啟後，下方已開啟的預覽、 / 直出照片或實況影片將套用 / 目前載入的 .cube LUT。
    1 | 即時取景預覽 | switch off
        ? 在觀景器與背螢幕即時預覽 / LUT 調色效果，便於現場把 / 控曝光與色調。
-   2 | 照片直出套用 | switch off | OFF
+   2 | 照片直出套用 | switch off
        ? 將目前 3D LUT 色彩直接烘 / 焙寫入機內直出 JPEG 照片 / （RAW 原始資料不受影響）。
-   3 | 實況影片套用 | switch off | 64 (A:)
+   3 | 實況影片套用 | switch off
        ? 對錄製的實況短片同步套用 / 目前 3D LUT 調色。
-   4 | 清除目前 LUT | switch off
+   4 | 清除目前 LUT
        ? 卸載目前生效的 LUT 並恢 / 復原廠色彩。 / 此操作僅取消載入，不會刪 / 除記憶卡上的 .cube 檔案。
-   5 | 重設預覽緩衝 | ON
+   5 | 重設預覽緩衝
        ? 若即時取景 LUT 預覽偶爾 / 卡住或色彩未重新整理，可 / 點此重設預覽緩衝。
    6 | 目前 | TEAL.CUBE
        ? 唯讀狀態項：顯示目前已載 / 入的 .cube LUT 檔名與所 / 在卡路徑。
 [ja]
   title 3D LUT 調整
-   0 | 3D LUT 全体 | switch off | ON
+   0 | 3D LUT 全体 | switch off
        ? 3D LUT のマスタースイッチ / です。 / オンにすると下で有効にした / 出力へ .cube LUT を適用し / ます。
    1 | ライブ表示 | switch off
        ? 撮影中のモニターと EVF に / LUT の色味をリアルタイム表 / 示します。
-   2 | 静止画 JPEG | switch off | OFF
+   2 | 静止画 JPEG | switch off
        ? 保存する JPEG 静止画へ LUT / の色味を直接適用します / （RAW には影響しません）。
-   3 | ライブ動画 | switch off | 64 (A:)
+   3 | ライブ動画 | switch off
        ? ライブ動画にも現在の 3D / LUT を適用します。
-   4 | LUT を解除 | switch off
+   4 | LUT を解除
        ? 現在の LUT を解除し通常の / 色に戻します。 / カード上の .cube ファイル / は削除されません。
-   5 | プレビュー再初期化 | ON
+   5 | プレビュー再初期化
        ? プレビューの色更新が止まっ / た時に LUT バッファを再初 / 期化します。
    6 | 現在 | TEAL.CUBE
        ? 現在読み込まれている LUT / ファイル名を表示します（表 / 示専用）。
@@ -586,7 +586,7 @@
        ? Delete occupied in-camera / C10-C64 Picture Control / slots without deleting any / .NP3 files on the memory / card. You can also use / Manage Picture Control > / Delete.
    3 | Preferred Card | Auto
        ? Choose whether extended / custom slots prefer CFexpress / (A), SD (B), or Auto / detection.
-   4 | Sync C64 to Card | switch off
+   4 | Sync C64 to Card
        ? Immediately write any newly / edited or imported custom / Picture Control slots to the / memory card.
    5 | Slots | 23  Gen 0  Save 0
        ? Read-only status showing how / many extended custom slots / are populated and total card / commits.
@@ -602,7 +602,7 @@
        ? 从机内清除已导入的 C10- / C64 优化校准槽位，绝不删 / 除存储卡上的 .NP3 原文件。 / 也可直接在原厂「管理优化 / 校准 > 删除」中删除。
    3 | 首选存储卡 | 自动
        ? 选择扩展滤镜槽优先读写的 / 存储卡： / 自动（优先扩展卡）、 / CFexpress（A 卡）或 SD / （B 卡）。
-   4 | 立即同步到存储卡 | switch off
+   4 | 立即同步到存储卡
        ? 立即将内存中新增或修改过 / 的自定义滤镜槽同步写入存 / 储卡，防止断电丢失。
    5 | 已载入 | 23  Gen 0  Save 0
        ? 只读状态项：显示当前已占 / 用的扩展槽数量与累计保存 / 次数。
@@ -618,7 +618,7 @@
        ? 從機內清除已匯入的 C10- / C64 優化校準槽位，不會刪 / 除記憶卡上的 .NP3 原檔案。 / 也可直接在「管理優化校準 / > 刪除」中刪除。
    3 | 首選記憶卡 | 自動
        ? 選擇擴展濾鏡槽優先讀寫的 / 記憶卡： / 自動（優先擴展卡）、 / CFexpress（A 卡）或 SD / （B 卡）。
-   4 | 立即同步到記憶卡 | switch off
+   4 | 立即同步到記憶卡
        ? 立即將記憶體中新增或修改 / 過的自訂濾鏡槽同步寫入記 / 憶卡，防止斷電遺失。
    5 | 已載入 | 23  Gen 0  Save 0
        ? 唯讀狀態項：顯示目前已佔 / 用的擴展槽數量與累計儲存 / 次數。
@@ -634,7 +634,7 @@
        ? カード上の .NP3 ファイルを / 残したまま、カメラ内の / C10-C64 スロットのみを削除 / します。 / ピクチャーコントロール管理 / からも削除できます。
    3 | 優先カード | オート
        ? 拡張スロットを保存する優先 / カードを自動、CFexpress / （A）、SD（B）から選びます。
-   4 | カードへ同期 | switch off
+   4 | カードへ同期
        ? 変更・追加したカスタム設定 / を今すぐカードへ保存します。
    5 | 読込数 | 23  Gen 0  Save 0
        ? 使用中の拡張スロット数とカ / ード保存回数を表示します / （表示専用）。
@@ -698,23 +698,23 @@
        ? Shows the active Z8 extension / firmware build version and / active memory card slot.
    1 | Config Saves: OK 0 ERR 0
        ? Shows how many dual-slot / CRC32 config writes succeeded / or failed since boot.
-   2 | LP:12 FS:0 XM6:0 | OFF
+   2 | LP:12 FS:0 XM6:0
        ? Displays runtime counters for / Live Photo, Film/HDF / processing, and XM6 DSP jobs.
-   3 | LUT:0 C64:23 USB:ON(7) | 64 (A:)
+   3 | LUT:0 C64:23 USB:ON(7)
        ? Displays active LUT / applications, C64 custom slot / usage, and USB diagnostics / status.
-   4 | Live RDY TX 12 ENC 12 PB 90 | switch off
+   4 | Live RDY TX 12 ENC 12 PB 90
        ? Read-only counters showing / completed Live Photo / recordings, playback / launches, and any dropped / clips.
-   5 | S&Q R 0 D 0 K 0 i 0 | ON
+   5 | S&Q R 0 D 0 K 0 i 0
        ? Shows completed S&Q / recordings, any dropped / frames, and how many times / shortcuts were used.
    6 | VIP IDLE P:0 B:0
        ? Read-only status showing / which face/body AI models / (FACENP, LAND5, A1A, BODYNP) / are loaded in memory.
    7 | AF P 0 B1 0 W2 0
        ? Live counters for tracking / interventions, AF ROI / shrinks, Wave 2 assists, and / Core 2 Sub-NPU inferences.
-   8 | Export Live Log | Stock
+   8 | Export Live Log
        ? Flush the in-memory Live / Photo diagnostic ring buffer / to a log file on the card for / troubleshooting.
    9 | XM6 Self-Test | Run
        ? Run a built-in bit-exact / self-test on the CEVA-XM6 DSP / kernels and show the pass / mask.
-  10 | Reset All Defaults | Stock
+  10 | Reset All Defaults
        ? Press OK twice to reset all / extension configs to factory / defaults. Your photos and VIP / face gallery are not deleted.
 [zh-CN]
   title 诊断与恢复默认
@@ -722,23 +722,23 @@
        ? 显示当前运行的 Z8 扩展固 / 件版本号及正在使用的配置 / 卡槽。
    1 | 配置保存: OK 0 ERR 0
        ? 显示本次开机以来双槽 / CRC32 配置文件写入的成功 / 与失败次数。
-   2 | LP:12 FS:0 XM6:0 | OFF
+   2 | LP:12 FS:0 XM6:0
        ? 显示实况拍摄、胶片/柔光 / 处理与 XM6 协处理器的累 / 计运行次数。
-   3 | LUT:0 C64:23 USB:ON(7) | 64 (A:)
+   3 | LUT:0 C64:23 USB:ON(7)
        ? 显示 LUT 调色次数、自定 / 义滤镜槽用量与 USB 诊断 / 通道状态。
-   4 | Live RDY TX 12 ENC 12 PB 90 | switch off
+   4 | Live RDY TX 12 ENC 12 PB 90
        ? 只读状态项：显示本次开机 / 以来实况视频的录制成功次 / 数、回放次数及异常统计。
-   5 | S&Q R 0 D 0 K 0 i 0 | ON
+   5 | S&Q R 0 D 0 K 0 i 0
        ? 只读状态项：显示 S&Q 录 / 制完成数、丢帧数与快捷键 / 触发次数。
    6 | VIP IDLE P:0 B:0
        ? 只读状态项：显示当前已加 / 载的人脸/人体模型 / （FACENP、LAND5、A1A、 / BODYNP）与注册人数。
    7 | AF P 0 B1 0 W2 0
        ? 只读状态项：实时显示追焦 / 干预、景深缩窗、Wave2 辅 / 助以及 Core2 副路推理的 / 累计次数。
-   8 | 导出实况诊断日志 | 原厂
+   8 | 导出实况诊断日志
        ? 将内存中的实况拍摄诊断日 / 志立刻写入存储卡，用于排 / 查录音、保存或回放异常。
    9 | XM6 硬件自检 | 点击运行
        ? 运行内置 XM6 协处理器自 / 检，逐比特比对 DSP 与 / ARM 结果并显示通过项数 / （4/4 为完全正常）。
-  10 | 恢复全部默认设置 | 原厂
+  10 | 恢复全部默认设置
        ? 连续按两次 OK 将全部扩展 / 开关与参数恢复默认值。 / 放心：不会删除你的照片或 / 已注册人脸库。
 [zh-TW]
   title 系統與恢復預設
@@ -746,23 +746,23 @@
        ? 顯示目前運作的 Z8 擴展韌 / 體版本號及正在使用的設定 / 卡槽。
    1 | 設定儲存: OK 0 ERR 0
        ? 顯示本次開機以來雙槽 / CRC32 設定檔寫入的成功與 / 失敗次數。
-   2 | LP:12 FS:0 XM6:0 | OFF
+   2 | LP:12 FS:0 XM6:0
        ? 顯示實況拍攝、膠片/柔光 / 處理與 XM6 協處理器的累 / 計運作次數。
-   3 | LUT:0 C64:23 USB:ON(7) | 64 (A:)
+   3 | LUT:0 C64:23 USB:ON(7)
        ? 顯示 LUT 調色次數、自訂 / 濾鏡槽用量與 USB 診斷通 / 道狀態。
-   4 | Live RDY TX 12 ENC 12 PB 90 | switch off
+   4 | Live RDY TX 12 ENC 12 PB 90
        ? 唯讀狀態項：顯示本次開機 / 以來實況影片的錄製成功次 / 數、重播次數及異常統計。
-   5 | S&Q R 0 D 0 K 0 i 0 | ON
+   5 | S&Q R 0 D 0 K 0 i 0
        ? 唯讀狀態項：顯示 S&Q 錄 / 製完成數、掉格數與快捷鍵 / 觸發次數。
    6 | VIP IDLE P:0 B:0
        ? 唯讀狀態項：顯示目前已載 / 入的人臉/人體模型 / （FACENP、LAND5、A1A、 / BODYNP）與註冊人數。
    7 | AF P 0 B1 0 W2 0
        ? 唯讀狀態項：即時顯示追焦 / 干預、景深縮窗、Wave2 輔 / 助以及 Core2 副路推論的 / 累計次數。
-   8 | 匯出實況記錄檔 | 原廠
+   8 | 匯出實況記錄檔
        ? 將記憶體中的實況拍攝診斷 / 日誌立刻寫入記憶卡，用於 / 排查錄音、儲存或重播異常。
    9 | XM6 硬體自檢 | 按 OK 執行
        ? 執行內建 XM6 協處理器自 / 檢，逐位元比對 DSP 與 / ARM 結果並顯示通過項數 / （4/4 為完全正常）。
-  10 | 恢復全部預設值 | 原廠
+  10 | 恢復全部預設值
        ? 連續按兩次 OK 將全部擴展 / 開關與參數恢復預設值。 / 放心：不會刪除你的照片或 / 已註冊人臉庫。
 [ja]
   title 情報と初期化
@@ -770,23 +770,23 @@
        ? 動作中の拡張バージョンと使 / 用カードを表示します。
    1 | 設定保存: OK 0 ERR 0
        ? 起動後の設定ファイル保存の / 成功・失敗回数を表示します。
-   2 | LP:12 FS:0 XM6:0 | OFF
+   2 | LP:12 FS:0 XM6:0
        ? ライブフォト、グレイン/HDF、 / XM6 処理の動作回数を表示し / ます。
-   3 | LUT:0 C64:23 USB:ON(7) | 64 (A:)
+   3 | LUT:0 C64:23 USB:ON(7)
        ? LUT 適用数、カスタム設定使 / 用数、USB 状態を表示します。
-   4 | Live RDY TX 12 ENC 12 PB 90 | switch off
+   4 | Live RDY TX 12 ENC 12 PB 90
        ? ライブ動画の記録回数、再生 / 回数、エラー件数を表示しま / す（表示専用）。
-   5 | S&Q R 0 D 0 K 0 i 0 | ON
+   5 | S&Q R 0 D 0 K 0 i 0
        ? S&Q 記録回数、コマ抜け数、 / ショートカット使用回数を表 / 示します。
    6 | VIP IDLE P:0 B:0
        ? 読み込み済みの顔/人体認識 / モデルと登録人数を表示しま / す（表示専用）。
    7 | AF P 0 B1 0 W2 0
        ? 追尾介入、ROI 縮小、Wave2 / 補助、Core2 推論回数の累計 / を表示します（表示専用）。
-   8 | ログを出力 | 純正
+   8 | ログを出力
        ? メモリ内のライブフォト診断 / ログをカードへ書き出します。 / 不具合調査用です。
    9 | XM6 テスト | 実行
        ? XM6 DSP の内蔵セルフテスト / を実行し、ARM とのビット一 / 致結果を表示します。
-  10 | 全設定を初期化 | 純正
+  10 | 全設定を初期化
        ? OK を 2 回押すと拡張設定を / 初期化します。 / 写真や登録済み顔データは削 / 除されません。
   OK 0
     -> view 5 row 0 target 0x68c
@@ -866,51 +866,51 @@
 == view 6
 [en]
   title Slow & Quick (S&Q)
-   0 | S&Q Master | switch on | ON
+   0 | S&Q Master | switch on
        ? Master toggle for Slow & / Quick motion. Enable here, / then choose the playback / multiplier in Movie Menu or / i-menu.
    1 | Active Mode | Off
        ? Displays the currently / selected S&Q slow-motion or / fast-motion speed ratio.
-   2 | Reset Mode to Off | OFF
+   2 | Reset Mode to Off
        ? Reset movie playback speed / back to normal 1x without / clearing your g1/g2 shortcut / assignments.
    3 | Hotkey (g2) | [A] None
        ? Read-only summary of custom / movie buttons assigned to S&Q / toggle in Custom Setting g2.
-   4 | i-Menu (g1) | switch off | None
+   4 | i-Menu (g1) | None
        ? Read-only summary of video / i-menu tile positions / assigned to S&Q in Custom / Setting g1.
 [zh-CN]
   title 慢与快动作 (S&Q)
-   0 | S&Q 总开关 | switch on | ON
+   0 | S&Q 总开关 | switch on
        ? S&Q 慢快动作总开关。 / 在此开启后，即可在视频拍 / 摄菜单或 i 菜单中选择具 / 体慢放/快放倍率。
    1 | 当前模式 | 关闭
        ? 只读状态项：显示当前已选 / 中的慢放或快放倍率（如 / 0.5x / 2x）。
-   2 | 重置当前模式 (关闭) | OFF
+   2 | 重置当前模式 (关闭)
        ? 一键恢复正常 1 倍速录制， / 同时保留你在 g1/g2 中配 / 置好的快捷切换按键。
    3 | 快捷键 (g2) | [A] 无
        ? 只读状态项：显示在视频自 / 定义设定 g2 中已分配给 / S&Q 切换的实体按键。
-   4 | i 菜单 (g1) | switch off | 无
+   4 | i 菜单 (g1) | 无
        ? 只读状态项：显示在视频自 / 定义设定 g1 中已分配给 / S&Q 的 i 菜单位置。
 [zh-TW]
   title 慢與快動作 (S&Q)
-   0 | S&Q 總開關 | switch on | ON
+   0 | S&Q 總開關 | switch on
        ? S&Q 慢快動作總開關。 / 在此開啟後，即可在影片拍 / 攝選單或 i 選單中選擇具 / 體慢放/快放倍率。
    1 | 目前模式 | 關閉
        ? 唯讀狀態項：顯示目前已選 / 中的慢放或快放倍率（如 / 0.5x / 2x）。
-   2 | 重設目前模式 (關閉) | OFF
+   2 | 重設目前模式 (關閉)
        ? 一鍵恢復正常 1 倍速錄製， / 同時保留你在 g1/g2 中設 / 定好的快捷切換按鍵。
    3 | 快捷鍵 (g2) | [A] 無
        ? 唯讀狀態項：顯示在影片自 / 訂設定 g2 中已分配給 S&Q / 切換的實體按鍵。
-   4 | i 選單 (g1) | switch off | 無
+   4 | i 選單 (g1) | 無
        ? 唯讀狀態項：顯示在影片自 / 訂設定 g1 中已分配給 S&Q / 的 i 選單位置。
 [ja]
   title スロー&クイック (S&Q)
-   0 | S&Q 全体 | switch on | ON
+   0 | S&Q 全体 | switch on
        ? S&Q 機能のマスタースイッチ / です。 / オンにすると動画メニューや / i メニューで速度を選べます。
    1 | 現在モード | OFF
        ? 現在選択中のスロー/クイッ / ク倍率を表示します（表示専 / 用）。
-   2 | S&Q を OFF に戻す | OFF
+   2 | S&Q を OFF に戻す
        ? g1/g2 のボタン割り当てを残 / したまま通常速度（1x）へ戻 / します。
    3 | ボタン (g2) | [A] なし
        ? カスタムメニュー g2 で S&Q / 切替に割り当てたボタンを表 / 示します。
-   4 | i メニュー (g1) | switch off | なし
+   4 | i メニュー (g1) | なし
        ? カスタムメニュー g1 で S&Q / を配置した i メニュー位置 / を表示します。
   OK 0
     sq master=0
@@ -959,9 +959,9 @@
        ? Start registering a new VIP / face from a live photo or / album photo, or tap again to / cancel active registration.
    2 | Registered People | 1/8
        ? Open the 2x4 visual avatar / grid to manage up to 8 / registered people, reorder / priority, inspect samples, or / delete.
-   3 | VIP Blue Focus Box | switch on | 64 (A:)
+   3 | VIP Blue Focus Box | switch on
        ? Draw a blue confirmation box / around the recognized VIP / face so you can tell at a / glance that the right person / is locked.
-   4 | Match Sensitivity | switch off | Loose
+   4 | Match Sensitivity | Loose
        ? Adjust VIP recognition / threshold: / Loose catches side/distant / faces easily; Strict prevents / misidentifying similar faces.
    5 | VIP priority | List order
        ? When multiple VIPs appear / together, prioritize either / List Order (#1 first) or Best / Match (highest confidence).
@@ -977,9 +977,9 @@
        ? 注册新 VIP 人脸（支持现 / 场拍照或从相册照片选取）。 / 若当前正在注册，点此可立 / 即取消。
    2 | 已注册人脸 | 1/8
        ? 打开 2x4 头像网格管理已 / 注册人物（最多 8 人）。 / 可调整优先排序、查看/补 / 充多角度样本或删除。
-   3 | 识别时显示蓝框 | switch on | 64 (A:)
+   3 | 识别时显示蓝框 | switch on
        ? 识别并锁定已注册 VIP 时 / 在取景画面绘制蓝色对焦框。 / 方便在人群中一眼确认没有 / 认错人。
-   4 | 识别灵敏度 | switch off | 宽松
+   4 | 识别灵敏度 | 宽松
        ? 调整人脸匹配门槛： / 宽松更易识别侧脸与远景； / 标准兼顾稳定； / 严格大幅减少相似人脸误认。
    5 | 多目标优先级 | 按列表顺序
        ? 画面中同时出现多位已注册 / VIP 时的取舍规则： / 按列表顺序（#1 最高优先） / 或按相似度最佳匹配。
@@ -995,9 +995,9 @@
        ? 註冊新 VIP 人臉（支援現 / 場拍照或從相簿照片選取）。 / 若目前正在註冊，點此可立 / 即取消。
    2 | 已註冊人臉列表 | 1/8
        ? 開啟 2x4 頭像網格管理已 / 註冊人物（最多 8 人）。 / 可調整優先排序、檢視/補 / 充多角度樣本或刪除。
-   3 | 識別成功藍色對焦框 | switch on | 64 (A:)
+   3 | 識別成功藍色對焦框 | switch on
        ? 識別並鎖定已註冊 VIP 時 / 在取景畫面繪製藍色對焦框。 / 方便在人群中一眼確認沒有 / 認錯人。
-   4 | 識別靈敏度 | switch off | 寬容
+   4 | 識別靈敏度 | 寬容
        ? 調整人臉符合門檻： / 寬鬆更易識別側臉與遠景； / 標準兼顧穩定； / 精準大幅減少相似人臉誤認。
    5 | 多目標優先級 | 按列表順序
        ? 畫面中同時出現多位已註冊 / VIP 時的取捨規則： / 依清單順序（#1 最高優先） / 或依相似度最佳符合。
@@ -1013,9 +1013,9 @@
        ? 新しい VIP 顔を撮影または / 保存済み写真から登録します。 / 登録中はここから中止できま / す。
    2 | 登録リスト | 1/8
        ? 登録済みの人物（最大 8 人） / を一覧表示し、優先順変更、 / サンプル確認・追加、削除を / 行います。
-   3 | 認識時ブルー枠 | switch on | 64 (A:)
+   3 | 認識時ブルー枠 | switch on
        ? 登録済みの VIP を認識した / 際に青い枠を表示し、正しく / 追尾できているか一目で確認 / できます。
-   4 | 認識感度 | switch off | 低
+   4 | 認識感度 | 低
        ? 顔一致のしきい値を調整しま / す。 / 低は横顔や遠距離に強く、高 / は別人の誤認識を抑えます。
    5 | 複数時の優先 | リスト順
        ? 複数の VIP が同時に写った / 時、登録リスト順（#1 優先） / か一致度優先かを選びます。
@@ -1089,19 +1089,19 @@
 == view 8
 [en]
   title Registered People
-   0 | #1  On  VIP 1 (2/4) | ON
+   0 | #1  On  VIP 1 (2/4)
        ? Open this VIP person's detail / page to toggle inclusion, / move priority, view samples, / add angles, or delete.
 [zh-CN]
   title 已注册人脸
-   0 | #1  开启  VIP 1 (2/4) | ON
+   0 | #1  开启  VIP 1 (2/4)
        ? 进入此人物的详情页，可开 / 启/暂停优先、调整排序、 / 查看或补充不同角度样本以 / 及删除。
 [zh-TW]
   title 已註冊人臉列表
-   0 | #1  開啟  VIP 1 (2/4) | ON
+   0 | #1  開啟  VIP 1 (2/4)
        ? 進入此人物的詳情頁，可開 / 啟/暫停優先、調整排序、 / 檢視或補充不同角度樣本以 / 及刪除。
 [ja]
   title 登録リスト
-   0 | #1  ON  VIP 1 (2/4) | ON
+   0 | #1  ON  VIP 1 (2/4)
        ? この人物の詳細画面を開き、 / 優先順変更、サンプル確認・ / 追加、削除を行います。
   OK 0
     -> view 9 row 0 target 0x68c
@@ -1115,17 +1115,17 @@
 == view 9
 [en]
   title Registered People
-   0 | #1 VIP 1 | switch on | ON
+   0 | #1 VIP 1 | switch on
        ? Temporarily enable or pause / priority AF for this person / without deleting their saved / samples.
    1 | Move Priority Up
        ? Move this person one slot / higher in the VIP priority / order.
-   2 | Move Priority Down | OFF
+   2 | Move Priority Down
        ? Move this person one slot / lower in the VIP priority / order.
-   3 | Pin as #1 Priority | 64 (A:)
+   3 | Pin as #1 Priority
        ? Pin this person directly to / #1 (highest priority) in the / VIP list.
-   4 | View Sample Photos (2/4) | switch off
+   4 | View Sample Photos (2/4)
        ? Open the full-screen sample / viewer to inspect all saved / face crops for this person.
-   5 | Add sample (2/4) | ON
+   5 | Add sample (2/4)
        ? Add another angle, / expression, or lighting / sample (up to 4 manual / samples) to make recognition / far more reliable.
    6 | Reset Learned Data (0/4)
        ? Erase only the auto-learned / adaptive samples while / keeping all manually / registered photos intact.
@@ -1133,17 +1133,17 @@
        ? Press OK twice to permanently / remove this person and all of / their stored samples from the / card.
 [zh-CN]
   title 已注册人脸
-   0 | #1 VIP 1 | switch on | ON
+   0 | #1 VIP 1 | switch on
        ? 控制是否将此人纳入优先对 / 焦。 / 关闭后仅暂时不优先锁定， / 不会删除已存样本。
    1 | 上移
        ? 将此人在 VIP 列表中的优 / 先级上移一位。
-   2 | 下移 | OFF
+   2 | 下移
        ? 将此人在 VIP 列表中的优 / 先级下移一位。
-   3 | 移至首位 | 64 (A:)
+   3 | 移至首位
        ? 将此人直接置顶为 #1 第一 / 优先对象（适合婚礼主角、 / 主讲人等）。
-   4 | 查看样本照片 (2/4) | switch off
+   4 | 查看样本照片 (2/4)
        ? 打开样本查看器，直观查看 / 此人已保存的手动注册与自 / 动学习人脸截图。
-   5 | 补充学习样本 (2/4) | ON
+   5 | 补充学习样本 (2/4)
        ? 为此人补充正脸/微侧脸/不 / 同光线样本（最多 4 张手 / 动样本），可显著提高复杂 / 场景识别率。
    6 | 重置学习样本 (0/4)
        ? 仅清除自动学习积累的样本， / 保留你手动注册的原始样本。 / 怀疑学偏时可点此重置。
@@ -1151,17 +1151,17 @@
        ? 连续按两次 OK 永久删除此 / 人及其全部样本数据。
 [zh-TW]
   title 已註冊人臉列表
-   0 | #1 VIP 1 | switch on | ON
+   0 | #1 VIP 1 | switch on
        ? 控制是否將此人納入優先對 / 焦。 / 關閉後僅暫時不優先鎖定， / 不會刪除已存樣本。
    1 | 優先上移一位
        ? 將此人在 VIP 清單中的優 / 先順序上移一位。
-   2 | 優先下移一位 | OFF
+   2 | 優先下移一位
        ? 將此人在 VIP 清單中的優 / 先順序下移一位。
-   3 | 設為第一優先 | 64 (A:)
+   3 | 設為第一優先
        ? 將此人直接置頂為 #1 第一 / 優先對象（適合婚禮主角、 / 主講人等）。
-   4 | 檢視樣本照片 (2/4) | switch off
+   4 | 檢視樣本照片 (2/4)
        ? 開啟樣本檢視器，直覺瀏覽 / 此人已儲存的手動註冊與自 / 動學習人臉截圖。
-   5 | 補充樣本 (2/4) | ON
+   5 | 補充樣本 (2/4)
        ? 為此人補充正臉/微側臉/不 / 同光線樣本（最多 4 張手 / 動樣本），可顯著提高複雜 / 場景識別率。
    6 | 重設記憶樣本 (0/4)
        ? 僅清除自動學習累積的樣本， / 保留你手動註冊的原始樣本。 / 懷疑學偏時可點此重設。
@@ -1169,17 +1169,17 @@
        ? 連續按兩次 OK 永久刪除此 / 人及其全部樣本資料。
 [ja]
   title 登録リスト
-   0 | #1 VIP 1 | switch on | ON
+   0 | #1 VIP 1 | switch on
        ? この人物の優先 AF を一時的 / にオン/オフします。サンプ / ルは保持されます。
    1 | 優先度を上げる
        ? この人物の優先順位を一つ上 / げます。
-   2 | 優先度を下げる | OFF
+   2 | 優先度を下げる
        ? この人物の優先順位を一つ下 / げます。
-   3 | 最優先 (#1) に固定 | 64 (A:)
+   3 | 最優先 (#1) に固定
        ? この人物を最優先（#1）に固 / 定します。
-   4 | 登録サンプル確認 (2/4) | switch off
+   4 | 登録サンプル確認 (2/4)
        ? この人物の登録済み顔サンプ / ル画像を一覧で確認します。
-   5 | サンプル追加 (2/4) | ON
+   5 | サンプル追加 (2/4)
        ? 別角度や異なる光条件のサン / プルを追加し、認識の安定性 / を高めます。
    6 | 自動データ消去 (0/4)
        ? 自動学習で追加されたサンプ / ルだけを消去し、手動登録分 / を残します。
@@ -1247,11 +1247,11 @@
 == view 10
 [en]
   title AF Strategy
-   0 | Bird AF boost | switch on | ON
+   0 | Bird AF boost | switch on
        ? Finds, holds and focuses on / birds by itself while Photo / Subject Detection is Birds. / Needs BIRDFIND.BIN and / BIRDEXAM.BIN in FWEXT. / Off: stock Nikon AF.
    1 | Bird AF settings >
        ? When a bird counts as in / flight, VR for each case, the / AF areas with birds, the FTZ / and 120 readings a second.
-   2 | Subject tracking | switch on | OFF
+   2 | Subject tracking | switch on
        ? Enable general tracking. / Bird AF and HD detection / have independent switches.
    3 | HD detection | Off
        ? Enable Core 2 Slot 36 HD / Sub-NPU (default: On (Auto)): / On (Auto): Photo Auto/People / + Video People / People Only: Photo & Video / FACE_C2 + BODYNP / Auto HD 480: Photo M1U480 / full-frame HD / Off: stock only (Video VIP / unaffected).
@@ -1265,11 +1265,11 @@
        ? Fine-tune tracking through / obstacles, background changes / and changes of focus area.
 [zh-CN]
   title 对焦策略
-   0 | 鸟类对焦增强 | switch on | ON
+   0 | 鸟类对焦增强 | switch on
        ? 拍照时主体识别选「鸟类」 / 即自动运行，找鸟、锁定和 / 合焦均无需设置。 / 需在 FWEXT 放入 / BIRDFIND.BIN 和 / BIRDEXAM.BIN。 / 关闭则使用原厂对焦。
    1 | 鸟类对焦设置 >
        ? 飞版的快门挡位、飞版和静 / 版各自的减震、单点、多点 / 与 3D 识别、FTZ 镜头，以及 / 每秒 120 次对焦。
-   2 | 通用追焦 | switch on | OFF
+   2 | 通用追焦 | switch on
        ? 开启通用追焦策略。鸟类增强 / 和高清检测可单独设置。
    3 | 高清主体检测 | 关闭
        ? 启用 Core2 副路高清算力 / （默认：开启/自动联动）： / 开启（自动联动）：照片自 / 动与人物 + 视频人物（推 / 荐） / 仅人像放大：照片+视频启 / 用 FACE_C2 远景放大与 / BODYNP / 仅自动高清：照片 M1U480 / 480p 自动主体高清检测 / 关闭：仅原厂单路（视频 / VIP 识别不受影响）。
@@ -1283,11 +1283,11 @@
        ? 调整防背景抢焦、遮挡续追、 / 部位稳定和眼部辅助等设置。
 [zh-TW]
   title 對焦策略
-   0 | 鳥類對焦增強 | switch on | ON
+   0 | 鳥類對焦增強 | switch on
        ? 拍照時主體識別選「鳥類」 / 即自動運作，找鳥、鎖定和 / 合焦均無需設定。 / 需在 FWEXT 放入 / BIRDFIND.BIN 和 / BIRDEXAM.BIN。 / 關閉則使用原廠對焦。
    1 | 鳥類對焦設定 >
        ? 飛版的快門檔位、飛版和靜 / 版各自的減震、單點、多點 / 與 3D 識別、FTZ 鏡頭，以及 / 每秒 120 次對焦。
-   2 | 一般追焦 | switch on | OFF
+   2 | 一般追焦 | switch on
        ? 開啟一般追焦策略。鳥類增強 / 和高清偵測可單獨設定。
    3 | 高清主體偵測 | 關閉
        ? 啟用 Core2 副路高清算力 / （預設：開啟/自動連動）： / 開啟（自動連動）：相片自 / 動與人物 + 影片人物（建 / 議） / 僅人像放大：相片+影片啟 / 用 FACE_C2 遠景放大與 / BODYNP / 僅自動高清：相片 M1U480 / 480p 自動主體高清偵測 / 關閉：僅原廠單路（影片 / VIP 識別不受影響）。
@@ -1301,11 +1301,11 @@
        ? 調整防背景誤焦、遮擋續追、 / 部位穩定和眼部輔助等設定。
 [ja]
   title AF 方式
-   0 | 鳥 AF 強化 | switch on | ON
+   0 | 鳥 AF 強化 | switch on
        ? 静止画の被写体検出が「鳥」 / のとき自動で動作し、設定は / 不要です。 / FWEXT に BIRDFIND.BIN と / BIRDEXAM.BIN が必要です。 / OFF: 標準の AF を使います。
    1 | 鳥 AF の設定 >
        ? 飛行とみなす速度、飛行時と / 静止時の手ブレ補正、鳥認識 / の AF エリア、FTZ、毎秒 / 120 回の AF。
-   2 | AI AF 強化 | switch on | OFF
+   2 | AI AF 強化 | switch on
        ? 通常の追尾設定です。鳥 AF / と高画質補助は別に設定でき / ます。
    3 | 高画質検出 | OFF
        ? Core2 高画質補助（既定：ON / 自動連動）： / ON（自動連動）：静止画は自 / 動・人物、動画は人物に対応 / 人物のみ：静止画+動画 / FACE_C2 拡大と BODYNP / 自動 HD 480：静止画 M1U480 / 高解像度検出 / OFF：純正のみ（動画 VIP 認 / 識は有効）。
@@ -1380,49 +1380,49 @@
 == view 11
 [en]
   title Advanced settings
-   0 | Anti-Decoy Lock | switch off | ON
+   0 | Anti-Decoy Lock | switch off
        ? Reject sudden focus jumps / onto cluttered backgrounds, / fences, or high-contrast / foliage behind the subject.
    1 | Occlusion Coast | switch off
        ? Hold the subject box briefly / when the subject passes / behind an obstacle. Turn off / for instant switching.
-   2 | Part Stability | switch off | OFF
+   2 | Part Stability | switch off
        ? Smooth out rapid jitter / between eye, head, and body / boxes when the subject turns / or moves quickly.
-   3 | AF Depth Shrink | switch off | 64 (A:)
+   3 | AF Depth Shrink | switch off
        ? Tighten the active AF ROI / around the subject's depth / plane to reduce foreground / and background interference.
    4 | Eye tracking assist | switch on
        ? Use Wave 2 AI eye cues to / keep focus locked on the / person's eye.
 [zh-CN]
   title 高级设置
-   0 | 防背景抢焦 | switch off | ON
+   0 | 防背景抢焦 | switch off
        ? 背景杂乱、有栏杆或茂密枝 / 叶时抑制焦点突然脱锁甩到 / 背景上。
    1 | 遮挡续追 | switch off
        ? 主体被树干、前景或路人短 / 暂遮挡时保持惯性续追，避 / 免立刻跑焦到背景。 / 需要频繁快速切目标时可关 / 闭。
-   2 | 部位稳定 | switch off | OFF
+   2 | 部位稳定 | switch off
        ? 减少主体转身或快速移动时 / 焦点在眼部、头部、身体之 / 间来回跳动，提升连拍合焦 / 率。
-   3 | 景深缩窗 | switch off | 64 (A:)
+   3 | 景深缩窗 | switch off
        ? 结合景深距离差自动收紧有 / 效对焦窗口，减少前后景杂 / 物干扰。
    4 | 眼部追踪辅助 | switch on
        ? 利用 Wave2 眼部微距特征 / 辅助锁定人眼。
 [zh-TW]
   title 進階設定
-   0 | 防背景誤焦 | switch off | ON
+   0 | 防背景誤焦 | switch off
        ? 背景雜亂、有欄杆或茂密枝 / 葉時抑制焦點突然脫鎖甩到 / 背景上。
    1 | 遮擋續追 | switch off
        ? 主體被樹幹、前景或路人短 / 暫遮擋時保持慣性續追，避 / 免立刻跑焦到背景。 / 需要頻繁快速切目標時可關 / 閉。
-   2 | 部位穩定 | switch off | OFF
+   2 | 部位穩定 | switch off
        ? 減少主體轉身或快速移動時 / 焦點在眼部、頭部、身體之 / 間來回跳動，提升連拍合焦 / 率。
-   3 | 景深縮窗 | switch off | 64 (A:)
+   3 | 景深縮窗 | switch off
        ? 結合景深距離差自動收緊有 / 效對焦視窗，減少前後景雜 / 物干擾。
    4 | 眼部追蹤輔助 | switch on
        ? 利用 Wave2 眼部微距特徵 / 輔助鎖定人眼。
 [ja]
   title 詳細設定
-   0 | 背景抜け防止 | switch off | ON
+   0 | 背景抜け防止 | switch off
        ? 背景が複雑な場面で、背後の / 枝や柵へピントが抜けるのを / 抑えます。
    1 | 一時見失い追尾 | switch off
        ? 被写体が障害物で一時的に隠 / れても追尾を維持します。 / 素早く別対象へ移りたい時は / オフにします。
-   2 | 瞳・部位安定 | switch off | OFF
+   2 | 瞳・部位安定 | switch off
        ? 被写体が動く際の目・頭・体 / ボックス間の細かな跳ねを抑 / え、連写時の歩留まりを高め / ます。
-   3 | 深度 ROI 最適化 | switch off | 64 (A:)
+   3 | 深度 ROI 最適化 | switch off
        ? 被写体との距離差に応じて / AF 範囲を絞り、前後ボケや / 障害物の影響を抑えます。
    4 | 瞳追尾アシスト | switch on
        ? Wave2 の瞳情報を使い、人物 / の瞳へのピントを補助します。
@@ -1476,25 +1476,25 @@
 == view 12
 [en]
   title Register person
-   0 | Take sample photo  VIP 1 | ON
+   0 | Take sample photo  VIP 1
        ? Return to Live View in Photo / Mode and take a clear photo / of the person to register / their face.
    1 | Choose sample photo  VIP 1
        ? Jump to Playback to browse / existing photos on the card / and pick a clear face to / register.
 [zh-CN]
   title 人像注册
-   0 | 拍摄照片补充  VIP 1 | ON
+   0 | 拍摄照片补充  VIP 1
        ? 返回照片模式实时取景，现 / 场拍摄一张清晰人脸照片以 / 完成注册或补充样本。
    1 | 从相册补充  VIP 1
        ? 进入回放查看卡内已有照片， / 选中包含清晰人脸的照片即 / 可直接提取注册。
 [zh-TW]
   title 人像註冊
-   0 | 拍攝照片補充  VIP 1 | ON
+   0 | 拍攝照片補充  VIP 1
        ? 返回相片模式即時取景，現 / 場拍攝一張清晰人臉照片以 / 完成註冊或補充樣本。
    1 | 從相簿補充  VIP 1
        ? 進入重播瀏覽卡內已有照片， / 選中包含清晰人臉的照片即 / 可直接提取註冊。
 [ja]
   title 人物登録
-   0 | 撮影して追加  VIP 1 | ON
+   0 | 撮影して追加  VIP 1
        ? 静止画ライブビューへ戻り、 / 人物を撮影して顔を登録・追 / 加します。
    1 | 画像から追加  VIP 1
        ? 再生画面へ移動し、カード内 / の写真から顔を選んで登録・ / 追加します。
@@ -1519,99 +1519,99 @@
 == view 13
 [en]
   title Delete C10-64
-   0 | [P] C-10  Portra | ON
+   0 | [P] C-10  Portra
        ? Press OK twice to remove / this C10-C64 slot from the / camera only. Your .NP3 files / on the memory card are never / deleted.
    1 | [V] C-11  Portra
        ? Press OK twice to remove / this C10-C64 slot from the / camera only. Your .NP3 files / on the memory card are never / deleted.
-   2 | [P] C-12  Portra | OFF
+   2 | [P] C-12  Portra
        ? Press OK twice to remove / this C10-C64 slot from the / camera only. Your .NP3 files / on the memory card are never / deleted.
-   3 | [V] C-13  Portra | 64 (A:)
+   3 | [V] C-13  Portra
        ? Press OK twice to remove / this C10-C64 slot from the / camera only. Your .NP3 files / on the memory card are never / deleted.
-   4 | [P] C-14  Portra | switch off
+   4 | [P] C-14  Portra
        ? Press OK twice to remove / this C10-C64 slot from the / camera only. Your .NP3 files / on the memory card are never / deleted.
-   5 | [V] C-15  Portra | ON
+   5 | [V] C-15  Portra
        ? Press OK twice to remove / this C10-C64 slot from the / camera only. Your .NP3 files / on the memory card are never / deleted.
    6 | [P] C-16  Portra
        ? Press OK twice to remove / this C10-C64 slot from the / camera only. Your .NP3 files / on the memory card are never / deleted.
    7 | [V] C-17  Portra
        ? Press OK twice to remove / this C10-C64 slot from the / camera only. Your .NP3 files / on the memory card are never / deleted.
-   8 | [P] C-18  Portra | Stock
+   8 | [P] C-18  Portra
        ? Press OK twice to remove / this C10-C64 slot from the / camera only. Your .NP3 files / on the memory card are never / deleted.
-   9 | [V] C-19  Portra | Low
+   9 | [V] C-19  Portra
        ? Press OK twice to remove / this C10-C64 slot from the / camera only. Your .NP3 files / on the memory card are never / deleted.
-  10 | Next Page > | Stock
+  10 | Next Page >
        ? Press OK twice to remove / this C10-C64 slot from the / camera only. Your .NP3 files / on the memory card are never / deleted.
 [zh-CN]
   title 删除机内 C10-64
-   0 | [P] C-10  Portra | ON
+   0 | [P] C-10  Portra
        ? 连续按两次 OK 仅从机内删 / 除此 C10-C64 槽位。 / 存储卡上的 .NP3 文件完全 / 保留，不会被删除。
    1 | [V] C-11  Portra
        ? 连续按两次 OK 仅从机内删 / 除此 C10-C64 槽位。 / 存储卡上的 .NP3 文件完全 / 保留，不会被删除。
-   2 | [P] C-12  Portra | OFF
+   2 | [P] C-12  Portra
        ? 连续按两次 OK 仅从机内删 / 除此 C10-C64 槽位。 / 存储卡上的 .NP3 文件完全 / 保留，不会被删除。
-   3 | [V] C-13  Portra | 64 (A:)
+   3 | [V] C-13  Portra
        ? 连续按两次 OK 仅从机内删 / 除此 C10-C64 槽位。 / 存储卡上的 .NP3 文件完全 / 保留，不会被删除。
-   4 | [P] C-14  Portra | switch off
+   4 | [P] C-14  Portra
        ? 连续按两次 OK 仅从机内删 / 除此 C10-C64 槽位。 / 存储卡上的 .NP3 文件完全 / 保留，不会被删除。
-   5 | [V] C-15  Portra | ON
+   5 | [V] C-15  Portra
        ? 连续按两次 OK 仅从机内删 / 除此 C10-C64 槽位。 / 存储卡上的 .NP3 文件完全 / 保留，不会被删除。
    6 | [P] C-16  Portra
        ? 连续按两次 OK 仅从机内删 / 除此 C10-C64 槽位。 / 存储卡上的 .NP3 文件完全 / 保留，不会被删除。
    7 | [V] C-17  Portra
        ? 连续按两次 OK 仅从机内删 / 除此 C10-C64 槽位。 / 存储卡上的 .NP3 文件完全 / 保留，不会被删除。
-   8 | [P] C-18  Portra | 原厂
+   8 | [P] C-18  Portra
        ? 连续按两次 OK 仅从机内删 / 除此 C10-C64 槽位。 / 存储卡上的 .NP3 文件完全 / 保留，不会被删除。
-   9 | [V] C-19  Portra | Low
+   9 | [V] C-19  Portra
        ? 连续按两次 OK 仅从机内删 / 除此 C10-C64 槽位。 / 存储卡上的 .NP3 文件完全 / 保留，不会被删除。
-  10 | 下一页 > | 原厂
+  10 | 下一页 >
        ? 连续按两次 OK 仅从机内删 / 除此 C10-C64 槽位。 / 存储卡上的 .NP3 文件完全 / 保留，不会被删除。
 [zh-TW]
   title 刪除機內 C10-64
-   0 | [P] C-10  Portra | ON
+   0 | [P] C-10  Portra
        ? 連續按兩次 OK 僅從機內刪 / 除此 C10-C64 槽位。 / 記憶卡上的 .NP3 檔案完全 / 保留，不會被刪除。
    1 | [V] C-11  Portra
        ? 連續按兩次 OK 僅從機內刪 / 除此 C10-C64 槽位。 / 記憶卡上的 .NP3 檔案完全 / 保留，不會被刪除。
-   2 | [P] C-12  Portra | OFF
+   2 | [P] C-12  Portra
        ? 連續按兩次 OK 僅從機內刪 / 除此 C10-C64 槽位。 / 記憶卡上的 .NP3 檔案完全 / 保留，不會被刪除。
-   3 | [V] C-13  Portra | 64 (A:)
+   3 | [V] C-13  Portra
        ? 連續按兩次 OK 僅從機內刪 / 除此 C10-C64 槽位。 / 記憶卡上的 .NP3 檔案完全 / 保留，不會被刪除。
-   4 | [P] C-14  Portra | switch off
+   4 | [P] C-14  Portra
        ? 連續按兩次 OK 僅從機內刪 / 除此 C10-C64 槽位。 / 記憶卡上的 .NP3 檔案完全 / 保留，不會被刪除。
-   5 | [V] C-15  Portra | ON
+   5 | [V] C-15  Portra
        ? 連續按兩次 OK 僅從機內刪 / 除此 C10-C64 槽位。 / 記憶卡上的 .NP3 檔案完全 / 保留，不會被刪除。
    6 | [P] C-16  Portra
        ? 連續按兩次 OK 僅從機內刪 / 除此 C10-C64 槽位。 / 記憶卡上的 .NP3 檔案完全 / 保留，不會被刪除。
    7 | [V] C-17  Portra
        ? 連續按兩次 OK 僅從機內刪 / 除此 C10-C64 槽位。 / 記憶卡上的 .NP3 檔案完全 / 保留，不會被刪除。
-   8 | [P] C-18  Portra | 原廠
+   8 | [P] C-18  Portra
        ? 連續按兩次 OK 僅從機內刪 / 除此 C10-C64 槽位。 / 記憶卡上的 .NP3 檔案完全 / 保留，不會被刪除。
-   9 | [V] C-19  Portra | Low
+   9 | [V] C-19  Portra
        ? 連續按兩次 OK 僅從機內刪 / 除此 C10-C64 槽位。 / 記憶卡上的 .NP3 檔案完全 / 保留，不會被刪除。
-  10 | 下一頁 > | 原廠
+  10 | 下一頁 >
        ? 連續按兩次 OK 僅從機內刪 / 除此 C10-C64 槽位。 / 記憶卡上的 .NP3 檔案完全 / 保留，不會被刪除。
 [ja]
   title 機内 C10-64 削除
-   0 | [P] C-10  Portra | ON
+   0 | [P] C-10  Portra
        ? OK を 2 回押すとこのスロッ / トをカメラ内からのみ削除し / ます。 / カード上の .NP3 ファイルは / 削除されません。
    1 | [V] C-11  Portra
        ? OK を 2 回押すとこのスロッ / トをカメラ内からのみ削除し / ます。 / カード上の .NP3 ファイルは / 削除されません。
-   2 | [P] C-12  Portra | OFF
+   2 | [P] C-12  Portra
        ? OK を 2 回押すとこのスロッ / トをカメラ内からのみ削除し / ます。 / カード上の .NP3 ファイルは / 削除されません。
-   3 | [V] C-13  Portra | 64 (A:)
+   3 | [V] C-13  Portra
        ? OK を 2 回押すとこのスロッ / トをカメラ内からのみ削除し / ます。 / カード上の .NP3 ファイルは / 削除されません。
-   4 | [P] C-14  Portra | switch off
+   4 | [P] C-14  Portra
        ? OK を 2 回押すとこのスロッ / トをカメラ内からのみ削除し / ます。 / カード上の .NP3 ファイルは / 削除されません。
-   5 | [V] C-15  Portra | ON
+   5 | [V] C-15  Portra
        ? OK を 2 回押すとこのスロッ / トをカメラ内からのみ削除し / ます。 / カード上の .NP3 ファイルは / 削除されません。
    6 | [P] C-16  Portra
        ? OK を 2 回押すとこのスロッ / トをカメラ内からのみ削除し / ます。 / カード上の .NP3 ファイルは / 削除されません。
    7 | [V] C-17  Portra
        ? OK を 2 回押すとこのスロッ / トをカメラ内からのみ削除し / ます。 / カード上の .NP3 ファイルは / 削除されません。
-   8 | [P] C-18  Portra | 純正
+   8 | [P] C-18  Portra
        ? OK を 2 回押すとこのスロッ / トをカメラ内からのみ削除し / ます。 / カード上の .NP3 ファイルは / 削除されません。
-   9 | [V] C-19  Portra | Low
+   9 | [V] C-19  Portra
        ? OK を 2 回押すとこのスロッ / トをカメラ内からのみ削除し / ます。 / カード上の .NP3 ファイルは / 削除されません。
-  10 | 次のページ > | 純正
+  10 | 次のページ >
        ? OK を 2 回押すとこのスロッ / トをカメラ内からのみ削除し / ます。 / カード上の .NP3 ファイルは / 削除されません。
   OK 0
     -> view 13 row 0 target 0x68c
@@ -1694,43 +1694,43 @@
 == view 14
 [en]
   title Live Photo
-   0 | < Back | ON
+   0 | < Back
        ? Choose a setting. Press ? / for help with the selected / item.
    1 | * Apple Live Photo
        ? Choose Live Photo export / format: Apple Live Photo / (JPG+MOV), Android Motion / Photo (single JPG), or Dual / output (both).
-   2 |   Android Motion Photo | OFF
+   2 |   Android Motion Photo
        ? Choose Live Photo export / format: Apple Live Photo / (JPG+MOV), Android Motion / Photo (single JPG), or Dual / output (both).
-   3 |   Dual output | 64 (A:)
+   3 |   Dual output
        ? Choose Live Photo export / format: Apple Live Photo / (JPG+MOV), Android Motion / Photo (single JPG), or Dual / output (both).
 [zh-CN]
   title 实况照片
-   0 | < 返回上一级 | ON
+   0 | < 返回上一级
        ? 选择要调整的设置。按 ? / 查看所选项目的说明。
    1 | * Apple Live Photo
        ? 选择实况照片导出格式： / Apple（JPG+MOV）、 / Android 动态照片（单 JPG / 内嵌视频）或双格式同时 / 输出。
-   2 |   Android Motion Photo | OFF
+   2 |   Android Motion Photo
        ? 选择实况照片导出格式： / Apple（JPG+MOV）、 / Android 动态照片（单 JPG / 内嵌视频）或双格式同时 / 输出。
-   3 |   双格式输出 | 64 (A:)
+   3 |   双格式输出
        ? 选择实况照片导出格式： / Apple（JPG+MOV）、 / Android 动态照片（单 JPG / 内嵌视频）或双格式同时 / 输出。
 [zh-TW]
   title 實況照片
-   0 | < 返回上一層 | ON
+   0 | < 返回上一層
        ? 選擇要調整的設定。按 ? / 查看所選項目的說明。
    1 | * Apple Live Photo
        ? 選擇實況照片匯出格式： / Apple（JPG+MOV）、 / Android 動態照片（單 JPG / 內嵌影片）或雙格式同時 / 輸出。
-   2 |   Android Motion Photo | OFF
+   2 |   Android Motion Photo
        ? 選擇實況照片匯出格式： / Apple（JPG+MOV）、 / Android 動態照片（單 JPG / 內嵌影片）或雙格式同時 / 輸出。
-   3 |   雙格式輸出 | 64 (A:)
+   3 |   雙格式輸出
        ? 選擇實況照片匯出格式： / Apple（JPG+MOV）、 / Android 動態照片（單 JPG / 內嵌影片）或雙格式同時 / 輸出。
 [ja]
   title ライブフォト
-   0 | < 戻る | ON
+   0 | < 戻る
        ? 設定する項目を選びます。 / ? で説明を表示します。
    1 | * Apple Live Photo
        ? ライブ写真の保存形式を選び / ます：Apple（JPG+MOV）、 / Android モーションフォト / （単一 JPG）、または両形式 / で保存。
-   2 |   Android Motion Photo | OFF
+   2 |   Android Motion Photo
        ? ライブ写真の保存形式を選び / ます：Apple（JPG+MOV）、 / Android モーションフォト / （単一 JPG）、または両形式 / で保存。
-   3 |   両形式で保存 | 64 (A:)
+   3 |   両形式で保存
        ? ライブ写真の保存形式を選び / ます：Apple（JPG+MOV）、 / Android モーションフォト / （単一 JPG）、または両形式 / で保存。
   OK 0
     -> view 1 row 0 target 0x68c
@@ -1802,7 +1802,7 @@
        ? Off: as the camera is set. / VR off: a bird in flight gets / none. / A VR switch on the lens rules.
    3 | Birds in Single-point AF | Off
        ? Single-point AF finds the / bird at the point and focuses / on it. Off: as the camera does.
-   4 | Birds in Dynamic S/M/L | switch off | On
+   4 | Birds in Dynamic S/M/L | On
        ? This firmware finds the bird / in Dynamic-area AF, with the / frame in its true size. / Off: stock Nikon AF.
    5 | Birds in 3D-tracking | On
        ? 3D-tracking follows the bird. / Off: as the camera does.
@@ -1824,7 +1824,7 @@
        ? 关：用相机当前的减震设定。 / 减震关闭：飞版挡位不减震。 / 镜头有减震开关时以镜头为 / 准。
    3 | 解锁单点识别 | 关闭
        ? 单点 AF 由本固件识别鸟类 / 并对焦。 / 关闭：与原装相同。
-   4 | 解锁多点SML识别 | switch off | 开启
+   4 | 解锁多点SML识别 | 开启
        ? 动态区域 AF（S、M、L）由 / 本固件识别鸟类并对焦，框 / 按鸟的实际大小显示。 / 关闭则使用原厂对焦。
    5 | 锁定3D跟踪 | 开启
        ? 3D 跟踪由本固件识别鸟类 / 并跟踪。 / 关闭：与原装相同。
@@ -1846,7 +1846,7 @@
        ? 關：用相機目前的減震設定。 / 減震關閉：飛版檔位不減震。 / 鏡頭有減震開關時以鏡頭為 / 準。
    3 | 解鎖單點識別 | 關閉
        ? 單點 AF 由本韌體識別鳥類 / 並對焦。 / 關閉：與原裝相同。
-   4 | 解鎖多點SML識別 | switch off | 開啟
+   4 | 解鎖多點SML識別 | 開啟
        ? 動態區域 AF（S、M、L）由 / 本固件識別鳥類並對焦，框 / 按鳥的實際大小顯示。 / 關閉則使用原廠對焦。
    5 | 鎖定3D追蹤 | 開啟
        ? 3D 追蹤由本韌體識別鳥類 / 並追蹤。 / 關閉：與原裝相同。
@@ -1868,7 +1868,7 @@
        ? OFF: カメラの設定のまま。 / 補正しない：飛ぶ鳥では補正 / しません。 / レンズの VR スイッチが優先 / です。
    3 | シングルポイントで鳥認識 | OFF
        ? シングルポイント AF で鳥を / 認識して AF を行います。 / OFF: カメラ本来の動作です。
-   4 | ダイナミック S/M/L で鳥認識 | switch off | ON
+   4 | ダイナミック S/M/L で鳥認識 | ON
        ? ダイナミックエリア AF でも / 鳥を認識し、枠は実際の大き / さで表示します。 / OFF: 標準の AF を使います。
    5 | 3D-トラッキングで鳥追尾 | ON
        ? 3D-トラッキングで鳥を認識 / して追います。 / OFF: カメラ本来の動作です。
@@ -1945,35 +1945,35 @@
 == view 17
 [en]
   title Live Format
-   0 | Apple Live Photo | switch on | ON
+   0 | Apple Live Photo
        ? Choose Live Photo export / format: Apple Live Photo / (JPG+MOV), Android Motion / Photo (single JPG), or Dual / output (both).
-   1 | Android Motion Photo | Apple
+   1 | Android Motion Photo
        ? Choose Live Photo export / format: Apple Live Photo / (JPG+MOV), Android Motion / Photo (single JPG), or Dual / output (both).
-   2 | Dual output | switch on | OFF
+   2 | Dual output
        ? Choose Live Photo export / format: Apple Live Photo / (JPG+MOV), Android Motion / Photo (single JPG), or Dual / output (both).
 [zh-CN]
   title 实况格式
-   0 | Apple Live Photo | switch on | ON
+   0 | Apple Live Photo
        ? 选择实况照片导出格式： / Apple（JPG+MOV）、 / Android 动态照片（单 JPG / 内嵌视频）或双格式同时 / 输出。
-   1 | Android Motion Photo | Apple
+   1 | Android Motion Photo
        ? 选择实况照片导出格式： / Apple（JPG+MOV）、 / Android 动态照片（单 JPG / 内嵌视频）或双格式同时 / 输出。
-   2 | 双格式输出 | switch on | OFF
+   2 | 双格式输出
        ? 选择实况照片导出格式： / Apple（JPG+MOV）、 / Android 动态照片（单 JPG / 内嵌视频）或双格式同时 / 输出。
 [zh-TW]
   title 實況格式
-   0 | Apple Live Photo | switch on | ON
+   0 | Apple Live Photo
        ? 選擇實況照片匯出格式： / Apple（JPG+MOV）、 / Android 動態照片（單 JPG / 內嵌影片）或雙格式同時 / 輸出。
-   1 | Android Motion Photo | Apple
+   1 | Android Motion Photo
        ? 選擇實況照片匯出格式： / Apple（JPG+MOV）、 / Android 動態照片（單 JPG / 內嵌影片）或雙格式同時 / 輸出。
-   2 | 雙格式輸出 | switch on | OFF
+   2 | 雙格式輸出
        ? 選擇實況照片匯出格式： / Apple（JPG+MOV）、 / Android 動態照片（單 JPG / 內嵌影片）或雙格式同時 / 輸出。
 [ja]
   title 写真形式
-   0 | Apple Live Photo | switch on | ON
+   0 | Apple Live Photo
        ? ライブ写真の保存形式を選び / ます：Apple（JPG+MOV）、 / Android モーションフォト / （単一 JPG）、または両形式 / で保存。
-   1 | Android Motion Photo | Apple
+   1 | Android Motion Photo
        ? ライブ写真の保存形式を選び / ます：Apple（JPG+MOV）、 / Android モーションフォト / （単一 JPG）、または両形式 / で保存。
-   2 | 両形式で保存 | switch on | OFF
+   2 | 両形式で保存
        ? ライブ写真の保存形式を選び / ます：Apple（JPG+MOV）、 / Android モーションフォト / （単一 JPG）、または両形式 / で保存。
   OK 0
     -> view 1 row 1 target 0x68c
