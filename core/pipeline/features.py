@@ -62,9 +62,11 @@ def check(data: dict) -> list[str]:
                 or not is_c_name(config['apply']):
             return ['config needs a magic of 4 characters, the function apply and the list values']
         for v in config['values']:
-            if not _keys(v, {'key', 'max'}) or not isinstance(v['key'], str) or not KEY_RE.fullmatch(v['key']) \
+            if not _keys(v, {'key', 'max'}, {'default'}) or not isinstance(v['key'], str) or not KEY_RE.fullmatch(v['key']) \
                     or type(v['max']) is not int or not 1 <= v['max'] <= 254:
                 return ['a config value needs a key and max from 1 to 254']
+            if type(v.get('default', 0)) is not int or not 0 <= v.get('default', 0) <= v['max']:
+                return [f'the default of {v["key"]} is a number from 0 to {v["max"]}']
             limits[v['key']] = v['max']
         if len(limits) != len(config['values']) or not 1 <= len(limits) <= MAX_VALUES:
             problems.append(f'config needs 1 to {MAX_VALUES} values with different keys')
@@ -72,6 +74,8 @@ def check(data: dict) -> list[str]:
             problems.append('config.session_only must be a boolean')
         elif config.get('session_only') and next(iter(limits), None) != 'mode':
             problems.append('a session-only config needs mode as its first value')
+        elif config.get('session_only') and any(v.get('default') for v in config['values']):
+            problems.append('a session-only config starts at 0 and has no defaults')
     if isinstance(menu, dict) and 'rows' in menu:
         rows = menu['rows']
         if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_ROWS:
@@ -298,14 +302,15 @@ def generate_c(modules: list[str], manifests: dict[str, dict], icons: dict[str, 
             out.append(f'static const Z8FeatureRow {rows}[] = {{\n    ' + ',\n    '.join(entries) + '\n};')
         if menu:
             root = row(menu, keys, bool(page))
-        apply, magic, stem, limits = 'NULL', 0, '', '0'
+        apply, magic, stem, limits, defaults = 'NULL', 0, '', '0', '0'
         if config:
             apply, stem, limits = config['apply'], file_stem(mid), ', '.join(str(v['max']) for v in config['values'])
+            defaults = ', '.join(str(v.get('default', 0)) for v in config['values'])
             if config.get('session_only'):
                 stem = ''
             magic = int.from_bytes(config['magic'].encode(), 'little')
             declared.append(f'void {apply}(const uint8_t *values);')
-        features.append(f'    /* {mid} */ {{{apply}, {root}, {rows}, {len(page)}, {magic:#x}u, "{stem}", {len(keys)}, {{{limits}}}}},\n')
+        features.append(f'    /* {mid} */ {{{apply}, {root}, {rows}, {len(page)}, {magic:#x}u, "{stem}", {len(keys)}, {{{limits}}}, {{{defaults}}}}},\n')
     text_rows = [label(t) for t in own_texts.values()]
     media = [f'const uint32_t {n} = {at:#x}u;' for names, ids in ((own_texts, TEXT_IDS), (own_icons, ICON_IDS)) for n, at in zip(names, ids)]
     media += [f'static const uint8_t p{i}[] = {{{", ".join(map(str, png))}}};' for i, png in enumerate(own_icons.values())]

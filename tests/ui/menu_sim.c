@@ -24,6 +24,7 @@ static uint32_t g_value_slot[EXT_CHILD_ROWS];
  * a card, so leave writes trapped and keep edits in the settings cache. */
 void demo_apply(const uint8_t *values) { (void)values; }
 uint32_t z8_file_read(const char *name, void *to, uint32_t capacity) { return 0; }
+int z8_files_complete(void) { return 1; }
 int z8_file_write(const char *name, const void *from, uint32_t bytes) { abort(); }
 static uint8_t  g_ram[0x30000], g_rom[0x400], g_lever[2][16];
 static FxNativePage g_page;

@@ -51,6 +51,7 @@ static void file_name(char out[13], const Z8Feature *f, uint32_t slot)
     out[n] = (char)('0' + slot);
 }
 
+/* 1 for valid settings, 0 if there are none, -1 if they are damaged. */
 static int file_read(const Z8Feature *f, uint32_t slot, SettingsFile *file)
 {
     char name[13];
@@ -58,12 +59,14 @@ static int file_read(const Z8Feature *f, uint32_t slot, SettingsFile *file)
 
     file_name(name, f, slot);
     got = z8_file_read(name, file, sizeof *file);
+    if (!got)
+        return 0;
     if ((got != sizeof *file && got != FILE_BYTES_SHORT) || file->magic != f->magic ||
         file->version != FILE_VERSION || file->bytes != got || file->crc != file_crc(file, got))
-        return 0;
+        return -1;
     for (uint32_t i = 0; i < f->values; i++)
         if (file->value[i] > f->max[i])
-            return 0;
+            return -1;
     return 1;
 }
 
@@ -103,7 +106,7 @@ void z8_features_load(void)
     for (uint32_t n = 0; n < z8_feature_count; n++) {
         const Z8Feature *f = &z8_features[n];
         Z8FeatureState *s = &z8_feature_state[n];
-        uint32_t found = 0;
+        uint32_t found = 0, saved = 0;
 
         s->seq = 0;
         s->slot = 0;
@@ -116,8 +119,10 @@ void z8_features_load(void)
 #endif
         for (uint32_t slot = 0; f->values && slot < 2u; slot++) {
             SettingsFile file;
+            int valid = file_read(f, slot, &file);
 
-            if (file_read(f, slot, &file) && (!found || file.seq > s->seq)) {
+            saved |= valid != 0;
+            if (valid > 0 && (!found || file.seq > s->seq)) {
                 found = 1;
                 s->seq = file.seq;
                 s->slot = (uint8_t)slot;
@@ -125,6 +130,10 @@ void z8_features_load(void)
                     set(n, i, file.value[i]);
             }
         }
+        /* Damaged or unreadable settings may have said off: those stay stock. */
+        if (!saved && z8_files_complete())
+            for (uint32_t i = 0; i < f->values; i++)
+                set(n, i, f->defaults[i]);
     }
     expire_session();
     __atomic_store_n(&g_system, Z8_SYSTEM_READY, __ATOMIC_RELEASE);
@@ -182,7 +191,7 @@ void z8_features_reset(void)
         if (!z8_features[n].values)
             continue;
         for (uint32_t i = 0; i < z8_features[n].values; i++)
-            set(n, i, 0);
+            set(n, i, z8_features[n].defaults[i]);
         __atomic_store_n(&z8_feature_state[n].changed, 1u, __ATOMIC_SEQ_CST);
         apply(n);
     }

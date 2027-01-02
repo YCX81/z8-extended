@@ -7,7 +7,7 @@
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 
-enum { HSRATE, DXFX, LONGEST, PLAIN, FEATURES };
+enum { HSRATE, DXFX, LONGEST, PRESET, PLAIN, FEATURES };
 
 /* ---- what the modules see ---- */
 
@@ -25,6 +25,7 @@ static void applied_by(uint32_t feature, const uint8_t *values)
 static void hsrate_apply(const uint8_t *values) { applied_by(HSRATE, values); }
 static void dxfx_apply(const uint8_t *values) { applied_by(DXFX, values); }
 static void longest_apply(const uint8_t *values) { applied_by(LONGEST, values); }
+static void preset_apply(const uint8_t *values) { applied_by(PRESET, values); }
 
 static void on_tick_values(const uint8_t *values) { (void)values; assert(0); }
 
@@ -54,6 +55,8 @@ const Z8Feature z8_features[] = {
     [DXFX] = {.apply = dxfx_apply, .magic = 0x3158445Au, .file = "DXFX", .values = 1, .max = {1}},
     [LONGEST] = {.apply = longest_apply, .magic = 0x474E4F4Cu, .file = "LONGEST", .values = 16,
                  .max = {3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 254}},
+    [PRESET] = {.apply = preset_apply, .magic = 0x3145525Au, .file = "PRESET", .values = 3, .max = {1, 3, 1},
+                .defaults = {1, 2}},     /* on until the user turns it off */
     [PLAIN] = {.apply = NULL},           /* rows without settings */
 };
 const uint32_t z8_feature_count = FEATURES, z8_feature_menus = FEATURES;
@@ -94,7 +97,7 @@ static void load(void)
 
     z8_features_load();
     assert(z8_system_state() == Z8_SYSTEM_READY);
-    assert(applies == before + 3u);      /* every module once, and only when all is loaded */
+    assert(applies == before + 4u);      /* every module once, and only when all is loaded */
     for (uint32_t i = 0; i < FEATURES; i++)
         assert(!z8_features[i].apply || applied[i].state == Z8_SYSTEM_READY);
 }
@@ -138,10 +141,55 @@ static void test_empty_card(void)
 {
     card_format();
     load();
-    assert(card_reads == 6u);            /* two files of each module with settings */
+    assert(card_reads == 8u);            /* two files of each module with settings */
     for (uint32_t i = 0; i < FEATURES; i++)
-        check_values(i, 0, 0);
+        check_values(i, z8_features[i].defaults[0], z8_features[i].defaults[1]);
     assert(z8_features_save() == 0 && !card_writes);
+}
+
+static void test_defaults(void)
+{
+    uint8_t file[64];
+
+    /* They count until the first save, which keeps every setting of the module. */
+    card_format();
+    load();
+    check_values(PRESET, 1, 2);
+    z8_features_press(PRESET, &first);
+    check_values(PRESET, 0, 2);
+    assert(z8_features_save() == 1u && !strcmp(card_last, "PRESET1.CFG"));
+    load();
+    check_values(PRESET, 0, 2);          /* off stays off */
+
+    /* The same in safe mode and without a card: stock, whatever the module wants. */
+    z8_features_off();
+    check_values(PRESET, 0, 0);
+    z8_features_reset();
+    check_values(PRESET, 0, 0);
+    assert(z8_features_save() == 0);
+
+    /* One readable file is enough, and damaged settings may have said off. */
+    memcpy(file, card_file("PRESET1.CFG")->data, 64);
+    file[16] ^= 1u;
+    card_put("PRESET0.CFG", file, 64);
+    load();
+    check_values(PRESET, 0, 2);
+    card_put("PRESET1.CFG", file, 64);
+    load();
+    check_values(PRESET, 0, 0);
+
+    /* Missing and unreadable are not the same. */
+    card_format();
+    card_unreadable = 1;
+    load();
+    check_values(PRESET, 0, 0);
+    card_unreadable = 0;
+    load();
+    check_values(PRESET, 1, 2);
+
+    z8_features_select(PRESET, &first, 0);
+    z8_features_reset();
+    check_values(PRESET, 1, 2);
 }
 
 static void test_files_of_earlier_builds(void)
@@ -455,10 +503,10 @@ static void test_reset(void)
     load();
     before = applies;
     z8_features_reset();
-    assert(applies == before + 3u && z8_system_state() == Z8_SYSTEM_READY);
+    assert(applies == before + 4u && z8_system_state() == Z8_SYSTEM_READY);
     check_values(HSRATE, 0, 0);
     check_values(DXFX, 0, 0);
-    assert(z8_features_save() == 3u);    /* stock settings are saved too */
+    assert(z8_features_save() == 4u);    /* the defaults are saved too */
     load();
     check_values(HSRATE, 0, 0);
     check_values(DXFX, 0, 0);
@@ -477,7 +525,7 @@ static void test_off_and_return(void)
     reads = card_reads;
     before = applies;
     z8_features_off();
-    assert(z8_system_state() == Z8_SYSTEM_STOCK && applies == before + 3u);
+    assert(z8_system_state() == Z8_SYSTEM_STOCK && applies == before + 4u);
     check_values(HSRATE, 0, 0);
     check_values(DXFX, 0, 0);
     before = applies;
@@ -545,6 +593,7 @@ int main(void)
 {
     test_starting();                     /* first: nothing returns to this state */
     test_empty_card();
+    test_defaults();
     test_files_of_earlier_builds();
     test_newer_file_counts();
     test_damaged_files();

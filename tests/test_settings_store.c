@@ -75,6 +75,7 @@ int main(void) {
     assert(!cfg_key("SLTCARD0.CFG") && !cfg_key("FACEGAL2.BIN") && !cfg_key("GYROFLO2.CFG"));
     assert(cfg_mount(&store, 'A') && cfg_store_get(&store, a, data, 64, &n) && n == 64 && data[0] == 42 &&
            !writes);
+    assert(cfg_store_complete(&store));
     memset(data, 7, 108);
     assert(cfg_store_save(&store, b, data, 108));
     legacy = 0;
@@ -97,15 +98,17 @@ int main(void) {
     assert(cfg_store_get(&store, a, data, 64, &n) && data[0] == 42);
     disk[1][0] ^= 1;
     assert(cfg_mount(&store, 'A') && store.read_only && !cfg_store_save(&store, a, data, 64));
+    assert(!cfg_store_complete(&store));
     disk[1][0] ^= 1;
     fault = 1;
-    assert(!cfg_mount(&store, 'A') && !cfg_store_save(&store, a, data, 64));
+    assert(!cfg_mount(&store, 'A') && !cfg_store_save(&store, a, data, 64) && !cfg_store_complete(&store));
     fault = 0;
     assert(cfg_mount(&store, 'B') && !cfg_store_get(&store, a, data, 64, &n));
     assert(!cfg_store_save(&store, a, data, 64));
     assert(cfg_mount(&store, 'A'));
     change = 1;
     assert(!cfg_store_save(&store, a, data, 64) && !cfg_store_get(&store, a, data, 64, &n));
+    assert(!cfg_store_complete(&store));
     assert(!cfg_store_save(&store, a, data, 64));
     change = 0;
     assert(cfg_mount(&store, 'B'));

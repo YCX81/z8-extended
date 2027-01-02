@@ -56,7 +56,14 @@ class CheckTests(unittest.TestCase):
             {**CONFIG, 'apply': 'a b'}, {**CONFIG, 'values': {}})))
         self.refused('^a config value needs a key and max from 1 to 254$', *({'config': {**CONFIG, 'values': [v]}} for v in (
             'mode', {'key': 'mode'}, {'key': 'Mode', 'max': 1}, {'key': '1mode', 'max': 1}, {'key': 1, 'max': 1}, {'key': 'mode', 'max': 0},
-            {'key': 'mode', 'max': 255}, {'key': 'mode', 'max': True}, {'key': 'mode', 'max': '1'}, {'key': 'mode', 'max': 1, 'default': 1})))
+            {'key': 'mode', 'max': 255}, {'key': 'mode', 'max': True}, {'key': 'mode', 'max': '1'}, {'key': 'mode', 'max': 1, 'more': 1})))
+        mode = {'key': 'mode', 'max': 2}
+        self.refused('^the default of mode is a number from 0 to 2$', *({'config': {**CONFIG, 'values': [{**mode, 'default': d}, CONFIG['values'][1]]}}
+                                                                       for d in (-1, 3, True, '1', None, [1])))
+        for default in (0, 1, 2):
+            self.assertEqual(features.check({**GOOD, 'config': {**CONFIG, 'values': [{**mode, 'default': default}, CONFIG['values'][1]]}}), [])
+        self.refused('^a session-only config starts at 0 and has no defaults$',
+                     {'config': {**CONFIG, 'session_only': True, 'values': [{**mode, 'default': 1}, CONFIG['values'][1]]}})
         many = [{'key': f'k{i}', 'max': 1} for i in range(features.MAX_VALUES + 1)]
         for values in ([], many, [many[0], many[0]]):
             self.assertEqual(features.check({'config': {**CONFIG, 'values': values}}), ['config needs 1 to 16 values with different keys'])
@@ -202,7 +209,9 @@ class GenerateTests(unittest.TestCase):
         entry, = re.findall(r'/\* demo \*/ (.*)', text)
         magic = int.from_bytes(b'DEM1', 'little')
         self.assertTrue(entry.startswith('{demo_apply, '), entry)
-        self.assertTrue(entry.endswith(f', 3, {magic:#x}u, "DEMO", 2, {{2, 1}}}},'), entry)
+        self.assertTrue(entry.endswith(f', 3, {magic:#x}u, "DEMO", 2, {{2, 1}}, {{0, 0}}}},'), entry)
+        preset = self.tables(['demo'], {'demo': {**GOOD, 'config': {**CONFIG, 'values': [CONFIG['values'][0], {'key': 'extra', 'max': 1, 'default': 1}]}}})
+        self.assertIn(', "DEMO", 2, {2, 1}, {0, 1}},', preset)
         # A page without `show` tells whether any setting differs from stock.
         self.assertIn(', NULL, 255, 0, 0}, ', entry)
         self.assertIn('u"one\\ntwo"', text)
