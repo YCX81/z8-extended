@@ -49,6 +49,8 @@
 /* The count of the remaining shots writes it, next to ROOM and BUFFER. 0 before the first count, as they are. */
 static volatile int32_t card_room;
 
+extern void z8_media_cburst_sound_notify(uint32_t state);
+
 /* These belong to the task that handles the frames of a C burst. */
 static uint8_t was_full;                    /* the endless sound of this burst has been stopped */
 static uint32_t photo_sound;                /* from then on: the sound of one photo, 0 = none */
@@ -111,6 +113,7 @@ static void sound_of_full_buffer(void)
     if (R32(BURST_PHASE) || R8(SOUND_C) != 1u || R32(SOUND_STATE) != 1u) return;
     was_full = 1;
     photo_sound = cb_sound(fw_setting(SET_SOUND_TYPE));
+    z8_media_cburst_sound_notify(1u);
     fw_sound_stop();
 }
 
@@ -131,7 +134,10 @@ uint32_t cb_frame(uint32_t rate, uint32_t mode)
     uint32_t skip;
     cb_burst b;
 
-    if (R32(BURST_PHASE)) was_full = 0;     /* a burst starts or ends */
+    if (R32(BURST_PHASE) && was_full) {     /* a burst starts or ends */
+        was_full = 0;
+        z8_media_cburst_sound_notify(0u);
+    }
     if (!read_burst(&b)) return fw_skip_frame(rate, mode);
     b.free = pool_free(b.mode);
     if (cb_full(&b, (int)no_room_flags())) {

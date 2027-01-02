@@ -102,6 +102,8 @@ extern void m2_composite(void);
 extern void m2_seq_end(void);
 extern void m2_live_done_check(uint32_t code, const void *data);
 extern uint32_t card_wav_live_buffer_hook(void *p);
+extern void card_wav_cburst_notify(uint32_t state);
+extern void card_wav_test_get_state(uint32_t *route, uint32_t *active, uint32_t *errors, uint32_t *cxx_enabled, uint32_t *cburst_full);
 extern void m2_restore_for_audio(void);
 extern void card_wav_text(uint32_t language, uint32_t id, const uint16_t **text, uint32_t *bytes);
 
@@ -269,6 +271,17 @@ static void test_continuous_burst_types_a_to_e_and_seq_end(void) {
         assert(slot < 64u);
         m2_seq_end();
         complete_slot(slot, 0u);
+        /* Drain the C15 tail request so adapter state returns to idle */
+        memset(args, 0, sizeof args);
+        args[0] = 0u;
+        args[1] = 0u;
+        args[3] = 0x40f9d194u;
+        args[8] = 0x40e314a8u;
+        assert(m2_api(args) == 0u);
+        uint32_t tail_slot = 0;
+        while (tail_slot < 64u && (uintptr_t)callback_slots[tail_slot] != args[3]) tail_slot++;
+        assert(tail_slot < 64u);
+        complete_slot(tail_slot, 0u);
     }
 }
 
@@ -377,10 +390,15 @@ static void test_safe_bypass_gates_runtime(void) {
         assert(m2_api(args) == 0u);
         assert(args[3] == 0x40f9d194u);
 
-        /* Live buffer hook, flags, terminal, fast_timer must return 0 (stock) */
+        /* Live buffer hook, cburst notify, seq_end, flags, terminal, fast_timer must bypass */
         struct { uintptr_t ptr; uint32_t len; uint32_t pad; } desc = { 0x1234u, 9600u, 0u };
         assert(card_wav_live_buffer_hook(&desc) == 0u);
         assert(desc.ptr == 0x1234u && desc.len == 9600u);
+        card_wav_cburst_notify(1u);
+        m2_seq_end();
+        uint32_t cbf = 99u;
+        card_wav_test_get_state(NULL, NULL, NULL, NULL, &cbf);
+        assert(cbf == 0u);
         assert(m2_flags(4u) == 0u);
         assert(m2_terminal(0u) == 0u);
         assert(m2_fast_timer(0xa03bc6fc0ULL) == 0u);
@@ -394,10 +412,260 @@ static void test_safe_bypass_gates_runtime(void) {
     assert(m2_custom_selected() == 1u);
 }
 
+static uint32_t find_slot(uintptr_t cb) {
+    for (uint32_t slot = 0; slot < 64u; slot++) {
+        if ((uintptr_t)callback_slots[slot] == cb) return slot;
+    }
+    assert(0 && "callback slot not found");
+    return 0u;
+}
+
+static void test_cburst_full_buffer_short_pulse_and_reburst(void) {
+    g_system_state = Z8_SYSTEM_READY;
+    g_live_wanted = 0;
+    g_native_u8_7009 = 0;
+    g_native_u32_7010 = 0;
+    g_native_u32_feb74 = 0;
+
+    assert(m2_bind_file(g_pcm_buf, 280128u, 2u) == 0);
+    uint32_t route = 0, active = 0, errors0 = 0, errors = 0, cxx_en = 0, cbf = 0;
+    card_wav_test_get_state(&route, &active, &errors0, &cxx_en, &cbf);
+    assert(cbf == 0u);
+
+    /* 1. C30/C60/C120 burst enters full buffer: notify(1), stop without m2_seq_end */
+    int tail_before = g_tail_calls;
+    m2_composite();
+    uint64_t args[11] = {0};
+    args[0] = 6u;
+    args[1] = 0u;
+    args[3] = 0x40f9d194u;
+    args[8] = 0x40e314a8u;
+    assert(m2_api(args) == 0u);
+    uint32_t boot_slot = find_slot((uintptr_t)args[3]);
+
+    card_wav_cburst_notify(1u);
+    complete_slot(boot_slot, 6u);
+    card_wav_test_get_state(&route, &active, &errors, &cxx_en, &cbf);
+    assert(g_tail_calls == tail_before);
+    assert(errors == errors0);
+    assert(route == 0u && active == 0u && cxx_en == 0u && cbf == 1u);
+
+    /* 2. Three full-buffer single-shot pulses play 40 ms (7680 B, 1 segment), not 280128 B */
+    for (int i = 0; i < 3; i++) {
+        /* Even if live-photo query returns 1, full-buffer pulse must stay on short pulse path */
+        g_live_wanted = (i == 1) ? 1 : 0;
+        memset(args, 0, sizeof args);
+        args[0] = 1u;
+        args[1] = 1u;
+        args[3] = 0x40f9d194u;
+        args[8] = 0x40e31308u;
+        assert(m2_api(args) == 0u);
+        assert(args[1] == 1u);
+        uint32_t pslot = find_slot((uintptr_t)args[3]);
+
+        uint64_t pcm_args[4] = { 0x1111u, 4800u, 1u, 0u };
+        m2_pcm(pcm_args);
+        assert(pcm_args[0] == (uintptr_t)g_pcm_buf);
+        assert(pcm_args[2] == 1u);
+        assert(pcm_args[1] == 7680u);
+
+        complete_slot(pslot, 1u);
+        card_wav_test_get_state(&route, &active, &errors, &cxx_en, &cbf);
+        assert(route == 0u && active == 0u && errors == errors0);
+    }
+    g_live_wanted = 0;
+
+    /* 3. Race: release clears cburst_full between m2_api() and m2_pcm(); armed==5 still yields 7680 B */
+    memset(args, 0, sizeof args);
+    args[0] = 1u;
+    args[1] = 1u;
+    args[3] = 0x40f9d194u;
+    args[8] = 0x40e31308u;
+    assert(m2_api(args) == 0u);
+    assert(args[1] == 1u);
+    uint32_t race_slot = find_slot((uintptr_t)args[3]);
+
+    m2_seq_end();
+    card_wav_cburst_notify(0u);
+    uint64_t pcm_race[4] = { 0x2222u, 4800u, 1u, 0u };
+    m2_pcm(pcm_race);
+    assert(pcm_race[0] == (uintptr_t)g_pcm_buf);
+    assert(pcm_race[2] == 1u);
+    assert(pcm_race[1] == 7680u);
+    complete_slot(race_slot, 1u);
+
+    card_wav_test_get_state(&route, &active, &errors, &cxx_en, &cbf);
+    assert(g_tail_calls == tail_before);
+    assert(route == 0u && active == 0u && errors == errors0 && cxx_en == 0u && cbf == 0u);
+
+    /* 4. Reverse release order (notify(0) then m2_seq_end) on C15 (50 ms = 9600 B prefix) */
+    m2_composite();
+    memset(args, 0, sizeof args);
+    args[0] = 0u;
+    args[1] = 0u;
+    args[2] = 16u;
+    args[3] = 0x40f9d194u;
+    args[8] = 0x40e31514u;
+    assert(m2_api(args) == 0u);
+    uint32_t c15_boot = find_slot((uintptr_t)args[3]);
+    card_wav_cburst_notify(1u);
+    complete_slot(c15_boot, 0u);
+
+    memset(args, 0, sizeof args);
+    args[0] = 1u;
+    args[1] = 1u;
+    args[3] = 0x40f9d194u;
+    args[8] = 0x40e31308u;
+    assert(m2_api(args) == 0u);
+    assert(args[1] == 1u);
+    uint32_t c15_pulse = find_slot((uintptr_t)args[3]);
+    uint64_t pcm_c15[4] = { 0x3333u, 4800u, 1u, 0u };
+    m2_pcm(pcm_c15);
+    assert(pcm_c15[0] == (uintptr_t)g_pcm_buf);
+    assert(pcm_c15[2] == 1u);
+    assert(pcm_c15[1] == 9600u);
+    complete_slot(c15_pulse, 1u);
+
+    card_wav_cburst_notify(0u);
+    m2_seq_end();
+    card_wav_test_get_state(&route, &active, &errors, &cxx_en, &cbf);
+    assert(g_tail_calls == tail_before);
+    assert(route == 0u && active == 0u && errors == errors0 && cxx_en == 0u && cbf == 0u);
+
+    /* 5. Race: m2_seq_end fires right after notify(1) BEFORE bootstrap 0x4102005 arrives */
+    m2_composite();
+    memset(args, 0, sizeof args);
+    args[0] = 6u;
+    args[1] = 0u;
+    args[3] = 0x40f9d194u;
+    args[8] = 0x40e314a8u;
+    assert(m2_api(args) == 0u);
+    uint32_t early_boot = find_slot((uintptr_t)args[3]);
+    card_wav_cburst_notify(1u);
+    m2_seq_end();
+    complete_slot(early_boot, 6u);
+    assert(g_tail_calls == tail_before + 1);
+    /* Drain the scheduled tail request */
+    memset(args, 0, sizeof args);
+    args[0] = 0u;
+    args[1] = 0u;
+    args[3] = 0x40f9d194u;
+    args[8] = 0x40e314a8u;
+    assert(m2_api(args) == 0u);
+    uint32_t tail_slot = find_slot((uintptr_t)args[3]);
+    complete_slot(tail_slot, 0u);
+    card_wav_test_get_state(&route, &active, &errors, &cxx_en, &cbf);
+    assert(route == 0u && active == 0u && errors == errors0 && cxx_en == 0u && cbf == 0u);
+
+    /* 6. Normal single shot S restores full 280128 B (2 segments) & keeps route==1 for m2_flags(4) */
+    memset(args, 0, sizeof args);
+    args[0] = 1u;
+    args[1] = 1u;
+    args[3] = 0x40f9d194u;
+    args[8] = 0x40e31308u;
+    assert(m2_api(args) == 0u);
+    assert(args[1] == 2u);
+    uint32_t single_slot = find_slot((uintptr_t)args[3]);
+    uint64_t pcm_single[4] = { 0x4444u, 4800u, 1u, 0u };
+    m2_pcm(pcm_single);
+    assert(pcm_single[0] == (uintptr_t)g_pcm_buf);
+    assert(pcm_single[2] == 2u);
+    assert(pcm_single[1] == 280128u / 2u);
+    complete_slot(single_slot, 1u);
+    assert(m2_flags(4u) == 1u);
+    card_wav_test_get_state(&route, &active, &errors, &cxx_en, &cbf);
+    assert(route == 1u && active == 0u && errors == errors0 && cbf == 0u);
+
+    /* 7. Rapid re-burst via SOUND_LATE (0x40F80BFC -> caller 0x40F80C00) while route==1 arms custom loop */
+    assert(m2_terminal(0x12345678u) == 1u); /* unrelated caller still suppressed while route==1 */
+    assert(m2_terminal(0x40f80c00u) == 0u);
+    card_wav_test_get_state(&route, &active, &errors, &cxx_en, &cbf);
+    assert(route == 0u);
+    memset(args, 0, sizeof args);
+    args[0] = 6u;
+    args[1] = 0u;
+    args[3] = 0x40f9d194u;
+    args[8] = 0x40e314a8u;
+    assert(m2_api(args) == 0u);
+    assert(args[3] != 0x40f9d194u);
+    uint32_t late_boot = find_slot((uintptr_t)args[3]);
+    m2_seq_end();
+    complete_slot(late_boot, 6u);
+    assert(g_tail_calls == tail_before + 2);
+    memset(args, 0, sizeof args);
+    args[0] = 0u;
+    args[1] = 0u;
+    args[3] = 0x40f9d194u;
+    args[8] = 0x40e314a8u;
+    assert(m2_api(args) == 0u);
+    complete_slot(find_slot((uintptr_t)args[3]), 0u);
+
+    /* 8. Short custom WAV (< 7680 B) after switching via m2_bind_file clamps pulse safely */
+    assert(m2_bind_file(g_pcm_buf, 3840u, 3u) == 0);
+    card_wav_cburst_notify(1u);
+    memset(args, 0, sizeof args);
+    args[0] = 1u;
+    args[1] = 1u;
+    args[3] = 0x40f9d194u;
+    args[8] = 0x40e31308u;
+    assert(m2_api(args) == 0u);
+    assert(args[1] == 1u);
+    uint32_t short_slot = find_slot((uintptr_t)args[3]);
+    uint64_t pcm_short[4] = { 0x5555u, 4800u, 1u, 0u };
+    m2_pcm(pcm_short);
+    assert(pcm_short[0] == (uintptr_t)g_pcm_buf);
+    assert(pcm_short[2] == 1u);
+    assert(pcm_short[1] == 3840u);
+    complete_slot(short_slot, 1u);
+    card_wav_cburst_notify(0u);
+    m2_seq_end();
+    card_wav_test_get_state(&route, &active, &errors, &cxx_en, &cbf);
+    assert(route == 0u && active == 0u && errors == errors0 && cxx_en == 0u && cbf == 0u);
+    /* Rebind full buffer and exercise SLOTS (64) wraparound: a recycled BOOT_CBURST_PULSE
+     * slot reused by a normal single shot S must reset s->bootstrap to 0 and keep route==1. */
+    assert(m2_bind_file(g_pcm_buf, 280128u, 4u) == 0);
+    card_wav_cburst_notify(1u);
+    uint32_t wrapped_pulse_slot = 0u;
+    for (unsigned n = 0; n < 70u; n++) {
+        memset(args, 0, sizeof args);
+        args[0] = 1u;
+        args[1] = 1u;
+        args[3] = 0x40f9d194u;
+        args[8] = 0x40e31308u;
+        assert(m2_api(args) == 0u);
+        assert(args[1] == 1u);
+        wrapped_pulse_slot = find_slot((uintptr_t)args[3]);
+        uint64_t pcm_wrap[4] = { 0x6666u, 4800u, 1u, 0u };
+        m2_pcm(pcm_wrap);
+        assert(pcm_wrap[2] == 1u && pcm_wrap[1] == 7680u);
+        complete_slot(wrapped_pulse_slot, 1u);
+    }
+    card_wav_cburst_notify(0u);
+    m2_seq_end();
+    /* Next single shot S reuses a retired BOOT_CBURST_PULSE slot (slot 0) */
+    memset(args, 0, sizeof args);
+    args[0] = 1u;
+    args[1] = 1u;
+    args[3] = 0x40f9d194u;
+    args[8] = 0x40e31308u;
+    assert(m2_api(args) == 0u);
+    assert(args[1] == 2u);
+    uint32_t reused_slot = find_slot((uintptr_t)args[3]);
+    assert(reused_slot == 0u);
+    uint64_t pcm_reused[4] = { 0x7777u, 4800u, 1u, 0u };
+    m2_pcm(pcm_reused);
+    assert(pcm_reused[2] == 2u && pcm_reused[1] == 280128u / 2u);
+    complete_slot(reused_slot, 1u);
+    assert(m2_flags(4u) == 1u);
+    card_wav_test_get_state(&route, &active, &errors, &cxx_en, &cbf);
+    assert(route == 1u && active == 0u && errors == errors0 && cbf == 0u);
+}
+
 int main(void) {
     test_single_shot_and_live_photo();
     test_safe_bypass_gates_runtime();
     test_continuous_burst_types_a_to_e_and_seq_end();
+    test_cburst_full_buffer_short_pulse_and_reburst();
     test_picker_relocated_string_ids();
     test_wav_import_and_profile();
     printf("test_card_wav_host: ALL PASSED\n");

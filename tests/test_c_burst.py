@@ -36,6 +36,16 @@ class CBurstTests(unittest.TestCase):
         self.assertNotIn('c-burst', build_plan(with_nfp=True)['enabled_modules'])
         self.assertNotIn('c-burst', build_plan(with_nfp=False, enable=['c-burst'])['enabled_modules'])
         self.assertIn('c-burst', build_plan(with_nfp=True, enable=['c-burst'])['zone_modules'])
+        both = build_plan(with_nfp=True, enable=['c-burst', 'card-wav'])['zone_modules']
+        self.assertIn('c-burst', both)
+        self.assertIn('card-wav', both)
+
+    def test_notifies_card_wav_through_core_before_stop_and_on_reset(self):
+        source = (ROOT / 'modules/c-burst/src/cb_burst.c').read_text(encoding='utf-8')
+        notify_on = source.index('z8_media_cburst_sound_notify(1u);')
+        stop_call = source.index('fw_sound_stop();')
+        self.assertLess(notify_on, stop_call)
+        self.assertIn('z8_media_cburst_sound_notify(0u);', source)
 
 
 if __name__ == '__main__':
