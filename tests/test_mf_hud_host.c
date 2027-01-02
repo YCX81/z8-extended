@@ -752,7 +752,7 @@ static void test_pdaf_sync_hook_f8_exclusivity_and_noncpu_rangefinder_swap(void)
     *(uint32_t *)(fake_cam + Z8_MF_CAM_LENS_TYPE_OFF) = 3u;
     *(int32_t  *)(fake_cam + Z8_MF_CAM_PER_MM_OFF)    = 50000;
     mf_runtime_host_env.f8_reverse_ring = 0u; /* f8 OFF */
-    mf_runtime_host_env.now_ms = 8200u;
+    mf_runtime_host_env.now_ms = 8150u;
     dir_out = Z8_MF_RAW_POS;
     mf_confirm_pdaf_observe_c((uintptr_t)&arg0, (uintptr_t)&dir_out, 1u);
     assert(dir_out == Z8_MF_RAW_POS); /* Untouched for CPU lens! */
@@ -760,11 +760,21 @@ static void test_pdaf_sync_hook_f8_exclusivity_and_noncpu_rangefinder_swap(void)
     assert(z8_mf_confirm_overlay_compose_guide(720u, 480u, sbuf, sizeof(sbuf), r, &bytes) == 1);
     assert(count_orange_side(sbuf, 1) > 20 && count_orange_side(sbuf, 0) == 0); /* LEFT orange (f8=OFF) */
 
-    /* Turn f8 ON with menu ring_dir=0 (N) -> Z AF lens MUST follow f8=ON (RIGHT orange on NEAR) */
+    /* Turn f8 ON with menu ring_dir=0 (N):
+     * - Within 500 ms cache TTL (+100 ms), cached f8=OFF still holds (no redundant ROM call)
+     * - After >= 500 ms TTL (+550 ms), cache refreshes and Z AF lens follows f8=ON (RIGHT orange)! */
     cfg[3] = 0u; /* menu N */
     mf_confirm_apply(cfg);
     mf_runtime_host_env.f8_reverse_ring = 1u; /* f8 ON */
-    mf_runtime_host_env.now_ms = 8300u;
+    mf_runtime_host_env.now_ms = 8250u;
+    dir_out = Z8_MF_RAW_POS;
+    mf_confirm_pdaf_observe_c((uintptr_t)&arg0, (uintptr_t)&dir_out, 1u);
+    assert(dir_out == Z8_MF_RAW_POS);
+    assert(z8_mf_confirm_overlay_poll(720u, 480u, &sharp_st) != 0u);
+    assert(z8_mf_confirm_overlay_compose_guide(720u, 480u, sbuf, sizeof(sbuf), r, &bytes) == 1);
+    assert(count_orange_side(sbuf, 1) > 20 && count_orange_side(sbuf, 0) == 0); /* Cached f8=OFF within 500 ms */
+
+    mf_runtime_host_env.now_ms = 8700u; /* +550 ms >= 500 ms TTL -> refreshes f8=ON */
     dir_out = Z8_MF_RAW_POS;
     mf_confirm_pdaf_observe_c((uintptr_t)&arg0, (uintptr_t)&dir_out, 1u);
     assert(dir_out == Z8_MF_RAW_POS);
@@ -776,7 +786,7 @@ static void test_pdaf_sync_hook_f8_exclusivity_and_noncpu_rangefinder_swap(void)
      *    Do NOT honor f8 -> MUST ignore f8=ON and follow menu ring_dir=0 (N -> LEFT orange)! */
     *(uint32_t *)(fake_cam + Z8_MF_CAM_LENS_TYPE_OFF) = 3u;
     *(int32_t  *)(fake_cam + Z8_MF_CAM_PER_MM_OFF)    = 0; /* mechanical Z CPU */
-    mf_runtime_host_env.now_ms = 8400u;
+    mf_runtime_host_env.now_ms = 8800u;
     dir_out = Z8_MF_RAW_POS;
     mf_confirm_pdaf_observe_c((uintptr_t)&arg0, (uintptr_t)&dir_out, 1u);
     assert(dir_out == Z8_MF_RAW_POS); /* non-CPU swap NOT applied to CPU lens */
@@ -786,7 +796,7 @@ static void test_pdaf_sync_hook_f8_exclusivity_and_noncpu_rangefinder_swap(void)
 
     *(uint32_t *)(fake_cam + Z8_MF_CAM_LENS_TYPE_OFF) = 1u; /* F-mount via FTZ */
     *(int32_t  *)(fake_cam + Z8_MF_CAM_PER_MM_OFF)    = 50000;
-    mf_runtime_host_env.now_ms = 8500u;
+    mf_runtime_host_env.now_ms = 8900u;
     dir_out = Z8_MF_RAW_POS;
     mf_confirm_pdaf_observe_c((uintptr_t)&arg0, (uintptr_t)&dir_out, 1u);
     assert(dir_out == Z8_MF_RAW_POS);
@@ -794,7 +804,7 @@ static void test_pdaf_sync_hook_f8_exclusivity_and_noncpu_rangefinder_swap(void)
     assert(z8_mf_confirm_overlay_compose_guide(720u, 480u, sbuf, sizeof(sbuf), r, &bytes) == 1);
     assert(count_orange_side(sbuf, 1) > 20 && count_orange_side(sbuf, 0) == 0); /* LEFT orange (menu N) */
 
-    /* 4. Static Plane-3 redraw (identical box coords) must NOT trigger fast 8 ms poll! */
+    /* 4. Static Plane-3 redraw (identical box coords) must NOT trigger fast 16 ms poll! */
     uint8_t recs[4 * 16];
     uint8_t af_frame[0x40];
     memset(af_frame, 0, sizeof(af_frame));
@@ -809,7 +819,7 @@ static void test_pdaf_sync_hook_f8_exclusivity_and_noncpu_rangefinder_swap(void)
     put_p3_rec(recs + 2 * 16, 434, 300, 2, 40, 7u);
     put_p3_rec(recs + 3 * 16, 400, 338, 36, 2, 7u);
     mf_confirm_plane3_observe_c(1u, af_frame);
-    mf_runtime_host_env.now_ms = 8600u;
+    mf_runtime_host_env.now_ms = 9000u;
     uint32_t tok_a = z8_mf_confirm_overlay_poll(720u, 480u, &sharp_st);
     assert(tok_a != 0u);
     /* Re-observe same geometry with color flip (7 red -> 2 green), advance +10 ms (< 33 ms),
@@ -820,29 +830,42 @@ static void test_pdaf_sync_hook_f8_exclusivity_and_noncpu_rangefinder_swap(void)
     put_p3_rec(recs + 2 * 16, 434, 300, 2, 40, 2u);
     put_p3_rec(recs + 3 * 16, 400, 338, 36, 2, 2u);
     mf_confirm_plane3_observe_c(1u, af_frame);
-    mf_runtime_host_env.now_ms = 8610u;
+    mf_runtime_host_env.now_ms = 9010u;
     arg0.verdict = 2u; arg0.defocus = 220000; dir_out = Z8_MF_RAW_POS;
     mf_confirm_pdaf_observe_c((uintptr_t)&arg0, (uintptr_t)&dir_out, 1u);
     uint32_t tok_throttled = z8_mf_confirm_overlay_poll(720u, 480u, &sharp_st);
     assert(tok_throttled == tok_a); /* Proves static redraw did NOT bump seq! */
     /* At +35 ms (>= 33 ms), 30 Hz easing advances toward larger spread */
-    mf_runtime_host_env.now_ms = 8635u;
+    mf_runtime_host_env.now_ms = 9035u;
     arg0.verdict = 2u; arg0.defocus = 220000; dir_out = Z8_MF_RAW_POS;
     mf_confirm_pdaf_observe_c((uintptr_t)&arg0, (uintptr_t)&dir_out, 1u);
     uint32_t tok_b = z8_mf_confirm_overlay_poll(720u, 480u, &sharp_st);
     assert(tok_b != 0u && tok_b != tok_a);
 
     /* 5. Stale mf_pdaf_slot (> 350 ms) must NOT leak IN_FOCUS into Trap Focus! */
-    mf_runtime_host_env.now_ms = 8660u;
-    mf_confirm_host_now_ms = 8660u;
+    mf_runtime_host_env.now_ms = 9060u;
+    mf_confirm_host_now_ms = 9060u;
     arg0.verdict = 1u; arg0.defocus = 100; dir_out = Z8_MF_RAW_IN_FOCUS;
     mf_confirm_pdaf_observe_c((uintptr_t)&arg0, (uintptr_t)&dir_out, 1u);
     (void)z8_mf_confirm_overlay_poll(720u, 480u, &sharp_st);
     assert(z8_mf_confirm_get_state(NULL) == MF_TRAP_CONFIRMED);
-    mf_runtime_host_env.now_ms = 9200u; /* +540 ms > 350 ms stale */
-    mf_confirm_host_now_ms = 9200u;
+    mf_runtime_host_env.now_ms = 9600u; /* +540 ms > 350 ms stale */
+    mf_confirm_host_now_ms = 9600u;
     (void)z8_mf_confirm_overlay_poll(720u, 480u, &sharp_st);
     assert(z8_mf_confirm_get_state(NULL) == MF_TRAP_UNKNOWN);
+
+    /* 5b. Zero-overhead all-off early exit (PERF-2): when all ZMF1 cfg bytes are 0,
+     *     mf_confirm_pdaf_observe_c MUST NOT publish to mf_pdaf_slot or swap *arg_x1! */
+    mf_runtime_host_reset_slots();
+    uint8_t all_off[4] = { 0u, 0u, 0u, 0u };
+    mf_confirm_apply(all_off);
+    arg0.verdict = 1u; arg0.defocus = 50; dir_out = Z8_MF_RAW_IN_FOCUS;
+    mf_runtime_host_env.now_ms = 9620u;
+    mf_confirm_host_now_ms = 9620u;
+    mf_confirm_pdaf_observe_c((uintptr_t)&arg0, (uintptr_t)&dir_out, 1u);
+    mf_confirm_apply(cfg);
+    (void)z8_mf_confirm_overlay_poll(720u, 480u, &sharp_st);
+    assert(z8_mf_confirm_get_state(NULL) == MF_TRAP_UNKNOWN); /* slot stayed empty! */
 
     /* 6. Plane-3 Warm Display palette (20 active vs 24 shadow & 23 gray) + upper-16-bit flags */
     memset(recs, 0, sizeof(recs));
@@ -851,7 +874,7 @@ static void test_pdaf_sync_hook_f8_exclusivity_and_noncpu_rangefinder_swap(void)
     put_p3_rec(recs + 2 * 16, 300, 200, 40, 2,  0x00030014u); /* 20 = Warm active top */
     put_p3_rec(recs + 3 * 16, 300, 238, 40, 2,  0x00030014u); /* 20 = Warm active bottom */
     mf_confirm_plane3_observe_c(1u, af_frame);
-    mf_runtime_host_env.now_ms = 9250u;
+    mf_runtime_host_env.now_ms = 9660u;
     assert(z8_mf_confirm_overlay_poll(720u, 480u, &sharp_st) != 0u);
     assert(z8_mf_confirm_overlay_compose_guide(720u, 480u, sbuf, sizeof(sbuf), r, &bytes) == 1);
     /* Union (300,200,40,40) scaled 1024x682 -> 720x480: center ~(224, 154) */

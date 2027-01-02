@@ -77,7 +77,8 @@ void mf_signal_eval_route_b_sync(mf_route_b_filter_t *flt,
                                  uint32_t now_ms,
                                  mf_guide_snapshot_t *out);
 
-/* Convenience wrapper for legacy/unit callers that step one cycle per call. */
+#ifdef V71R7_HOST_TEST
+/* Convenience wrappers for host unit tests only (excluded from firmware ELF). */
 void mf_signal_eval_route_b(mf_route_b_filter_t *flt, uint32_t dir_raw,
                             uint8_t in_focus, int32_t defocus_signed,
                             int32_t thresh, uint32_t now_ms,
@@ -86,5 +87,6 @@ void mf_signal_eval_route_b(mf_route_b_filter_t *flt, uint32_t dir_raw,
 void mf_signal_eval_route_a(uint32_t dir_raw, uint8_t in_focus,
                             uint32_t smooth, uint32_t peak,
                             uint32_t now_ms, mf_guide_snapshot_t *out);
+#endif
 
 #endif /* Z8_MF_SIGNAL_H */

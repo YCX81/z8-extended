@@ -4,9 +4,9 @@
  *    6-px coarse contrast envelope energy (g3^2) + noise floor.
  *  - Live bar fill_q8 is strictly contrast-normalized and never climbs to 100%
  *    on a stationary blurry lens.
- *  - Independent peak_q8 peak-hold tick holds for 2 s then decays downward
- *    toward fill_q8 (~3 s), resetting immediately on focus-box move or >20%
- *    mean-luma scene shift.
+ *  - Independent peak_q8 tracks the 2.5 s sliding time-window maximum and
+ *    glides downward at a bounded rate as older peaks age out, resetting
+ *    immediately on focus-box move (>4 px) or >20% mean-luma scene shift.
  * Strictly scalar C11, <= 576 samples per frame, 64 ms cadence, zero FP/SIMD.
  */
 #include "mf_meter.h"
@@ -151,6 +151,7 @@ uint32_t mf_meter_measure_roi_ex(const uint8_t *y_plane, uint16_t w, uint16_t h,
     return s;
 }
 
+#ifdef V71R7_HOST_TEST
 uint32_t mf_meter_measure_roi(const uint8_t *y_plane, uint16_t w, uint16_t h,
                               uint16_t stride, uint16_t roi_x, uint16_t roi_y,
                               uint16_t roi_w, uint16_t roi_h,
@@ -159,31 +160,19 @@ uint32_t mf_meter_measure_roi(const uint8_t *y_plane, uint16_t w, uint16_t h,
     return mf_meter_measure_roi_ex(y_plane, w, h, stride, roi_x, roi_y, roi_w, roi_h,
                                    out_samples, (uint16_t *)0);
 }
+#endif
 
-int mf_meter_step(mf_meter_state_t *m, const uint8_t *y_plane, uint16_t w,
-                  uint16_t h, uint16_t stride, uint16_t roi_x,
-                  uint16_t roi_y, uint16_t roi_w, uint16_t roi_h,
-                  uint32_t now_ms)
+int mf_meter_commit(mf_meter_state_t *m, uint32_t score, uint32_t samples,
+                    uint16_t mean_luma, uint16_t cx, uint16_t cy,
+                    uint32_t now_ms)
 {
     if (!m) return 0;
-    if (m->valid && meter_elapsed_ms(now_ms, m->last_sample_ms) < MF_METER_CADENCE_MS) {
-        return 0;
-    }
-
-    uint32_t samples = 0u;
-    uint16_t mean_luma = 0u;
-    uint32_t score = mf_meter_measure_roi_ex(y_plane, w, h, stride,
-                                             roi_x, roi_y, roi_w, roi_h,
-                                             &samples, &mean_luma);
     if (samples == 0u) {
         if (m->valid && meter_elapsed_ms(now_ms, m->last_valid_ms) > MF_METER_STALE_MS) {
             mf_meter_reset(m);
         }
         return 0;
     }
-
-    uint16_t cx = (uint16_t)(roi_x + (roi_w >> 1));
-    uint16_t cy = (uint16_t)(roi_y + (roi_h >> 1));
     int32_t dx = (int32_t)cx - (int32_t)m->last_cx;
     int32_t dy = (int32_t)cy - (int32_t)m->last_cy;
     if (dx < 0) dx = -dx;
@@ -260,4 +249,24 @@ int mf_meter_step(mf_meter_state_t *m, const uint8_t *y_plane, uint16_t w,
     m->last_luma_mean = mean_luma;
     m->valid          = 1u;
     return 1;
+}
+
+int mf_meter_step(mf_meter_state_t *m, const uint8_t *y_plane, uint16_t w,
+                  uint16_t h, uint16_t stride, uint16_t roi_x,
+                  uint16_t roi_y, uint16_t roi_w, uint16_t roi_h,
+                  uint32_t now_ms)
+{
+    if (!m) return 0;
+    if (m->valid && meter_elapsed_ms(now_ms, m->last_sample_ms) < MF_METER_CADENCE_MS) {
+        return 0;
+    }
+
+    uint32_t samples = 0u;
+    uint16_t mean_luma = 0u;
+    uint32_t score = mf_meter_measure_roi_ex(y_plane, w, h, stride,
+                                             roi_x, roi_y, roi_w, roi_h,
+                                             &samples, &mean_luma);
+    uint16_t cx = (uint16_t)(roi_x + (roi_w >> 1));
+    uint16_t cy = (uint16_t)(roi_y + (roi_h >> 1));
+    return mf_meter_commit(m, score, samples, mean_luma, cx, cy, now_ms);
 }

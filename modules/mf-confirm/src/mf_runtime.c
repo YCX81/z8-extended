@@ -19,8 +19,9 @@
 #include "z8_features.h"
 #endif
 
-#define MF_HUD_THROTTLE_MS      33u /* <= 30 Hz steady-state & Layer 0 sharpness sampling */
+#define MF_HUD_THROTTLE_MS      33u /* <= 30 Hz steady-state HUD easing */
 #define MF_HUD_MOVE_COALESCE_MS 16u /* <= 60 Hz VSync coalesce cap for live Plane-3 moves */
+#define MF_F8_CACHE_TTL_MS     500u /* Custom Setting f8 ROM query cache TTL */
 #define MF_PDAF_STALE_MS       350u /* Staleness guard for mf_pdaf_slot (ms)              */
 
 /* Lock-free 2-slot Plane-3 AF box observer (slot 0 = LCD, slot 1 = EVF).
@@ -77,6 +78,7 @@ typedef struct {
     uint32_t            last_move_ms;
     uint32_t            last_sharp_ms;
     uint32_t            disp_ease_ms;
+    uint32_t            f8_cache_ms;
     uint32_t            last_p3_seq[2];
     uint32_t            last_guide_tok;
     uint32_t            last_sharp_tok;
@@ -92,6 +94,8 @@ typedef struct {
     uint8_t             last_cam_pose;
     uint8_t             has_poll;
     uint8_t             has_sharp_sample;
+    uint8_t             f8_cache_val;
+    uint8_t             f8_cache_valid;
 } mf_worker_state_t;
 
 static mf_worker_state_t mf_wk;
@@ -179,27 +183,6 @@ static int mf_valid_ram_ptr(uintptr_t va, uint32_t bytes, uint32_t align)
 #endif
 }
 
-static void mf_meter_copy(mf_meter_state_t *dst, const mf_meter_state_t *src)
-{
-    dst->score          = src->score;
-    dst->smooth         = src->smooth;
-    dst->peak           = src->peak;
-    dst->last_sample_ms = src->last_sample_ms;
-    dst->last_valid_ms  = src->last_valid_ms;
-    dst->last_cx        = src->last_cx;
-    dst->last_cy        = src->last_cy;
-    dst->last_luma_mean = src->last_luma_mean;
-    dst->fill_q8        = src->fill_q8;
-    dst->peak_q8        = src->peak_q8;
-    dst->win_head       = src->win_head;
-    dst->win_count      = src->win_count;
-    dst->valid          = src->valid;
-    for (uint32_t i = 0u; i < MF_METER_WIN_CAP; ++i) {
-        dst->win_ms[i]  = src->win_ms[i];
-        dst->win_val[i] = src->win_val[i];
-    }
-}
-
 /* Nikon Z8 prop 0x4000013c (0x0A03B992B0): hardware-verified 1 whenever AF-S/AF-C
  * temporary manual focus ring override (a14) is active, even if a13 Peaking is Off;
  * immediately clears to 0 on AF half-press return. */
@@ -239,10 +222,18 @@ static uint8_t mf_read_stock_f8_reverse_ring(void)
  *   ALWAYS follow Nikon Custom Setting f8 (0x020017F7), ignoring our menu setting.
  * - All lenses that do not honor f8 (non-CPU, F-mount/FTZ, mechanical-ring Z CPU)
  *   follow our Manual Ring Direction menu setting (0=N, 1=R). */
-static uint8_t mf_resolve_effective_ring_dir(uint32_t lens_type, int32_t lens_per_mm)
+static uint8_t mf_resolve_effective_ring_dir(mf_worker_state_t *wk,
+                                             uint32_t lens_type,
+                                             int32_t lens_per_mm,
+                                             uint32_t now_ms)
 {
     if (lens_type >= 2u && lens_per_mm >= 1000) {
-        return mf_read_stock_f8_reverse_ring();
+        if (!wk->f8_cache_valid || mf_elapsed_ms(now_ms, wk->f8_cache_ms) >= MF_F8_CACHE_TTL_MS) {
+            wk->f8_cache_val   = mf_read_stock_f8_reverse_ring();
+            wk->f8_cache_ms    = now_ms;
+            wk->f8_cache_valid = 1u;
+        }
+        return wk->f8_cache_val;
     }
     return mf_confirm_get_cfg(MF_CFG_RING_DIR) ? 1u : 0u;
 }
@@ -429,6 +420,11 @@ void mf_confirm_pdaf_observe_c(uintptr_t arg_x0, uintptr_t arg_x1, uint32_t ret_
 {
     if (ret_w0 != 1u) return;
     if (!mf_rt_system_ready() || mf_confirm_is_shutdown()) return;
+    if ((mf_confirm_get_cfg(MF_CFG_MASTER) |
+         mf_confirm_get_cfg(MF_CFG_GUIDE) |
+         mf_confirm_get_cfg(MF_CFG_SHARP)) == 0u) {
+        return;
+    }
     if (!mf_valid_ram_ptr(arg_x0, 0x10u, 8u) || !mf_valid_ram_ptr(arg_x1, 4u, 4u)) return;
 
     uintptr_t camera = *(const volatile uintptr_t *)arg_x0;
@@ -722,7 +718,7 @@ static void mf_resolve_raw_focus_box(uint16_t vw, uint16_t vh,
     *rdw = dw; *rdh = dh;
 }
 
-static __attribute__((noinline)) void mf_sample_l0_y_plane(uint16_t vw, uint16_t vh, uint32_t now_ms)
+static __attribute__((noinline)) int mf_sample_l0_y_plane(uint16_t vw, uint16_t vh, uint32_t now_ms)
 {
     Z8Layer0YPlane yp;
 #ifndef V71R7_HOST_TEST
@@ -735,10 +731,10 @@ static __attribute__((noinline)) void mf_sample_l0_y_plane(uint16_t vw, uint16_t
         if (mf_wk.meter.valid && mf_elapsed_ms(now_ms, mf_wk.meter.last_valid_ms) > MF_METER_STALE_MS) {
             mf_meter_reset(&mf_wk.meter);
         }
-        return;
+        return 0;
     }
     if (yp.y_va == 0u || yp.width < 16u || yp.height < 16u || yp.y_stride < yp.width) {
-        return;
+        return 0;
     }
 
     /* Project raw landscape sensor-aligned focus box onto Pool 0 Y-plane directly,
@@ -800,19 +796,22 @@ static __attribute__((noinline)) void mf_sample_l0_y_plane(uint16_t vw, uint16_t
     if (rx_i < 0) { rx_i = 0; rw_i = yw; }
     if (ry_i < 0) { ry_i = 0; rh_i = yh; }
 
-    mf_meter_state_t staged;
-    mf_meter_copy(&staged, &mf_wk.meter);
-    /* Correct signature: (m, y_plane, w, h, stride, roi_x, roi_y, roi_w, roi_h, now_ms) */
-    mf_meter_step(&staged, (const uint8_t *)(uintptr_t)yp.y_va,
-                  yp.width, yp.height, yp.y_stride,
-                  (uint16_t)rx_i, (uint16_t)ry_i, (uint16_t)rw_i, (uint16_t)rh_i, now_ms);
+    uint32_t samples = 0u;
+    uint16_t mean_luma = 0u;
+    uint32_t score = mf_meter_measure_roi_ex((const uint8_t *)(uintptr_t)yp.y_va,
+                                             yp.width, yp.height, yp.y_stride,
+                                             (uint16_t)rx_i, (uint16_t)ry_i,
+                                             (uint16_t)rw_i, (uint16_t)rh_i,
+                                             &samples, &mean_luma);
 
 #ifndef V71R7_HOST_TEST
-    if (!z8_layer0_y_plane_still_valid(yp.seq)) return;
+    if (!z8_layer0_y_plane_still_valid(yp.seq)) return 0;
 #else
-    if (!mf_runtime_host_env.y_plane_still_valid) return;
+    if (!mf_runtime_host_env.y_plane_still_valid) return 0;
 #endif
-    mf_meter_copy(&mf_wk.meter, &staged);
+    uint16_t cx = (uint16_t)((uint16_t)rx_i + ((uint16_t)rw_i >> 1));
+    uint16_t cy = (uint16_t)((uint16_t)ry_i + ((uint16_t)rh_i >> 1));
+    return mf_meter_commit(&mf_wk.meter, score, samples, mean_luma, cx, cy, now_ms);
 }
 
 static void mf_reset_worker_cache(void)
@@ -825,6 +824,7 @@ static void mf_reset_worker_cache(void)
     wk->last_sharp_tok = 0u;
     wk->has_poll = 0u;
     wk->has_sharp_sample = 0u;
+    wk->f8_cache_valid = 0u;
     wk->disp_init = 0u;
     wk->disp_theta_q4 = 960u;
     wk->disp_dir = (uint8_t)MF_GUIDE_DIR_NONE;
@@ -1044,9 +1044,9 @@ uint32_t z8_mf_confirm_overlay_poll(uint32_t vw, uint32_t vh, uint32_t *out_shar
         return 0u;
     }
 
-    /* Step 2: Decoupled display cadence — 8 ms coalesce for Plane-3 focus-box moves
+    /* Step 2: Decoupled display cadence — 16 ms coalesce for Plane-3 focus-box moves
      * or direction state changes (instant green lock), steady 30 Hz (33 ms) for angle
-     * easing and Layer 0 sharpness sampling (avoids global GUI mutex contention). */
+     * easing, and 64 ms cadence for Layer 0 sharpness sampling (avoids GUI mutex contention). */
     uint8_t cam_pose = mf_read_cam_pose();
     uint32_t p3_seq0 = __atomic_load_n(&mf_plane3_slots[0].seq, __ATOMIC_ACQUIRE);
     uint32_t p3_seq1 = __atomic_load_n(&mf_plane3_slots[1].seq, __ATOMIC_ACQUIRE);
@@ -1087,18 +1087,19 @@ uint32_t z8_mf_confirm_overlay_poll(uint32_t vw, uint32_t vh, uint32_t *out_shar
     uint16_t bx = 0u, by = 0u, bw = 0u, bh = 0u;
     mf_resolve_focus_box((uint16_t)vw, (uint16_t)vh, cam_pose, &bx, &by, &bw, &bh);
 
-    /* Layer 0 sharpness sampling exclusively feeds the Sharpness Indicator bar. */
+    /* Layer 0 sharpness sampling exclusively feeds the Sharpness Indicator bar (64 ms cadence). */
     if (sharp_on &&
-        (!wk->has_sharp_sample || mf_elapsed_ms(now_ms, wk->last_sharp_ms) >= MF_HUD_THROTTLE_MS)) {
-        mf_sample_l0_y_plane((uint16_t)vw, (uint16_t)vh, now_ms);
-        wk->last_sharp_ms = now_ms;
-        wk->has_sharp_sample = 1u;
+        (!wk->has_sharp_sample || mf_elapsed_ms(now_ms, wk->last_sharp_ms) >= MF_METER_CADENCE_MS)) {
+        if (mf_sample_l0_y_plane((uint16_t)vw, (uint16_t)vh, now_ms)) {
+            wk->last_sharp_ms = now_ms;
+            wk->has_sharp_sample = 1u;
+        }
     }
 
     mf_guide_snapshot_t snap = wk->target_snap;
     snap.theta_q4 = mf_step_display_easing(wk, guide_on, tdir, now_ms);
 
-    uint8_t eff_ring_dir = mf_resolve_effective_ring_dir(wk->last_lens_type, wk->last_lens_per_mm);
+    uint8_t eff_ring_dir = mf_resolve_effective_ring_dir(wk, wk->last_lens_type, wk->last_lens_per_mm, now_ms);
 
     mf_hud_input_t in;
     in.screen_w     = (uint16_t)vw;

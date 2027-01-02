@@ -33,9 +33,6 @@
 #define Z8_DRAM_AF_MANUAL_OVERRIDE_VA UINT64_C(0x0A03B992B0) /* uint32_t: 1=AF+M/A ring active  */
 #define Z8_DRAM_NONCPU_LENS_VA        UINT64_C(0x0A038FBC74) /* uint32_t: 0=non-CPU, 1=F, 2/3=Z */
 #define Z8_DRAM_MF_DIR_RAW_VA         UINT64_C(0x0A038FBEDC) /* uint32_t: 0=NONE,1=OK,2=+,3=-,4=BLINK */
-#define Z8_DRAM_MF_IN_FOCUS_VA        UINT64_C(0x0A037DBED0) /* uint8_t:  1=IN_FOCUS, 0=unlocked */
-#define Z8_DRAM_MF_DEFOCUS_SIGNED_VA  UINT64_C(0x0A037DBED8) /* int32_t:  signed PDAF defocus    */
-#define Z8_DRAM_MF_PDAF_STATE_PTR_VA  UINT64_C(0x0A037DBF00) /* ptr -> PDAF result (+0x1C status, +0x26 conf) */
 #define Z8_DRAM_MF_THRESH_VA          UINT64_C(0x0A037DBCDC) /* int32_t:  stock in-focus thresh (Q8 um) */
 #define Z8_MF_PDAF_DEFAULT_THRESH     8192                   /* 32 um in Q8 um when stock thresh == 0 */
 
@@ -46,7 +43,6 @@
 /* Raw G-sensor orientation (0x0A032B7B40, written by 0x403E2E40: 0=land, 1=CCW90, 2=CW90).
  * Matches pose18 & face-priority; never frozen by video REC or zeroed on mode switch. */
 #define Z8_DRAM_MF_POSE_VA            UINT64_C(0x0A032B7B40)
-#define Z8_FN_MF_UI_ORIENT_VA         UINT64_C(0x4038D59C)
 
 /* Invalid signed PDAF defocus sentinel (initialized at 0x40E11A78) */
 #define Z8_MF_DEFOCUS_INVALID         INT32_C(0x7FFFFFFF)
@@ -101,8 +97,10 @@ extern uint32_t mf_confirm_host_now_ms;
 uint32_t mf_confirm_admit_step(mf_confirm_gate_t *g, uint32_t orig_ret,
                                uint32_t mf_mode, uint32_t lens_type,
                                uint32_t dir_raw, uint32_t now_ms);
+#ifdef V71R7_HOST_TEST
 uint32_t mf_confirm_thresh_should_allow(mf_confirm_gate_t *g, uint32_t w10_lens,
                                         uint32_t x8_mode);
+#endif
 void     mf_confirm_update_trap_state(mf_confirm_gate_t *g, uint8_t in_focus,
                                       uint32_t dir_raw, uint32_t now_ms);
 uint8_t  z8_mf_confirm_get_state(uint32_t *out_age_ms);

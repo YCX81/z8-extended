@@ -2535,9 +2535,13 @@ SECTIONS {
         src = cc_pool.sources.get(o, filmsim_dir)
         object_source[o] = src.relative_to(REPO_ROOT).as_posix() if src.is_relative_to(REPO_ROOT) else ''
     depends = {mid: set(m.get('depends', ())) for mid, m in load_registry()['modules'].items()}
+    zone_core_exports = {
+        'fx_glyph', 'fx_memset', 'fx_memcpy', 'fx_memmove', 'fx_memcmp',
+        'memcpy', 'memmove', 'memset', 'memcmp',
+    }
     if bad := check_references({o: object_owner[o] for o in all_s1_objs}, selected, depends,
                                tables=feature_objs[feature_sources.index(feature_tables)],
-                               core_exports=set(req_s0)):
+                               core_exports=zone_core_exports):
         raise ValueError('; '.join(bad))
     link_map = (s1 / 'payload.map').read_text(encoding='utf-8')
     placed = read_link_map(link_map, object_owner)

@@ -103,10 +103,12 @@ void mf_hud_invalidate_caches(void)
     mf_sharp_cache.valid = 0u;
 }
 
+#ifdef V71R7_HOST_TEST
 void mf_hud_invalidate_guide_cache(void)
 {
     mf_hud_invalidate_caches();
 }
+#endif
 
 static uint16_t clamp_u16(int32_t v, int32_t lo, int32_t hi)
 {
@@ -639,7 +641,6 @@ void mf_hud_compute_layout(const mf_hud_input_t *in, mf_hud_layout_t *out)
     /* Concentric Focus Guide window locked to focus-box center (clipped at edges) */
     compute_guide_window(in, sw, sh, is_evf, 0, 0,
                          &out->guide_x, &out->guide_y, &out->guide_w, &out->guide_h);
-    out->guide_flipped = 0u;
 }
 
 /* Direct Q4 angle mapping (16 = 1.0 deg, zero double-offset):
@@ -1080,6 +1081,7 @@ int mf_hud_compose_sharp_sprite(const mf_hud_input_t *in,
     return 1;
 }
 
+#ifdef V71R7_HOST_TEST
 int mf_hud_build_scene(const mf_hud_input_t *in,
                        const mf_guide_snapshot_t *snap,
                        const mf_meter_state_t *meter,
@@ -1135,3 +1137,4 @@ int mf_hud_build_scene(const mf_hud_input_t *in,
     scene->data_capacity = data_cap;
     return 1;
 }
+#endif

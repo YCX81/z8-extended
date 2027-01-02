@@ -91,6 +91,7 @@ uint8_t mf_confirm_get_cfg(uint32_t idx)
     return __atomic_load_n(&mf_cfg_values[idx], __ATOMIC_ACQUIRE);
 }
 
+#ifdef V71R7_HOST_TEST
 uint32_t mf_confirm_thresh_should_allow(mf_confirm_gate_t *g, uint32_t w10_lens,
                                         uint32_t x8_mode)
 {
@@ -103,6 +104,7 @@ uint32_t mf_confirm_thresh_should_allow(mf_confirm_gate_t *g, uint32_t w10_lens,
     }
     return 0u;
 }
+#endif
 
 uint32_t mf_confirm_admit_step(mf_confirm_gate_t *g, uint32_t orig_ret,
                                uint32_t mf_mode, uint32_t lens_type,
@@ -128,40 +130,51 @@ uint32_t mf_confirm_admit_step(mf_confirm_gate_t *g, uint32_t orig_ret,
         return orig_ret;
     }
 
+    /* Atomic CAS loop on qualify_state: sites 0x40DAC0C8/0x40DAC0D0 run in task 0x40DAAE78
+     * while 0x40DAC6A4 runs in callback 0x40DAC654 (registered to 0x40E2B638/0x40DC3954),
+     * and sync_enable_flags(0) clears qualify_state from config/shutdown threads. */
     uint32_t candidate = ((mf_mode | lens_type) == 0u) ? 1u : 0u;
-    uint32_t q = __atomic_load_n(&g->qualify_state, __ATOMIC_RELAXED);
-    uint32_t latched = q & 0x20u;
-
-    if (candidate) {
-        /* 1st candidate observation arms bit 5 (0x20); 2nd+ returns admitted (1). */
-        __atomic_store_n(&g->qualify_state, 0x20u, __ATOMIC_RELEASE);
-        if (latched != 0u) {
-            __atomic_fetch_add(&g->gate_accept, 1u, __ATOMIC_RELAXED);
-            return 1u;
+    uint32_t q = __atomic_load_n(&g->qualify_state, __ATOMIC_ACQUIRE);
+    for (;;) {
+        if (__atomic_load_n(&g->enabled, __ATOMIC_ACQUIRE) == 0u) {
+            return orig_ret;
         }
-        return orig_ret;
-    }
+        uint32_t latched = q & 0x20u;
+        uint32_t next_q;
+        uint32_t admit = 0u;
 
-    uint32_t q_cleared = q & ~3u;
-    __atomic_store_n(&g->qualify_state, q_cleared, __ATOMIC_RELEASE);
-    if (latched == 0u) {
-        return orig_ret;
-    }
+        if (candidate) {
+            /* 1st candidate observation arms bit 5 (0x20); 2nd+ returns admitted (1). */
+            next_q = 0x20u;
+            admit  = (latched != 0u) ? 1u : 0u;
+        } else {
+            uint32_t q_cleared = q & ~3u;
+            if (latched == 0u) {
+                next_q = q_cleared;
+                admit  = 0u;
+            } else {
+                /* Bridge up to 3 short AF-producer publication gaps via bits 2..4 (0x04..0x1C). */
+                uint32_t gap = (q >> 2) & 7u;
+                if ((q & 0x18u) != 0u) {
+                    /* Third gap: clear latch bit 5 (0x20) so the next non-candidate drops out. */
+                    next_q = (q & ~0x23u) | (gap << 2);
+                } else {
+                    gap += 1u;
+                    next_q = (q_cleared & ~0x1Cu) | (gap << 2);
+                }
+                admit = 1u;
+            }
+        }
 
-    /* Bridge up to 3 short AF-producer publication gaps via bits 2..4 (0x04..0x1C). */
-    uint32_t gap = (q >> 2) & 7u;
-    if ((q & 0x18u) != 0u) {
-        /* Third gap: clear latch bit 5 (0x20) so the next non-candidate drops out. */
-        q_cleared = (q & ~0x23u) | (gap << 2);
-        __atomic_store_n(&g->qualify_state, q_cleared, __ATOMIC_RELEASE);
-    } else {
-        gap += 1u;
-        q_cleared = (q_cleared & ~0x1Cu) | (gap << 2);
-        __atomic_store_n(&g->qualify_state, q_cleared, __ATOMIC_RELEASE);
+        if (__atomic_compare_exchange_n(&g->qualify_state, &q, next_q, 0,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            if (admit) {
+                __atomic_fetch_add(&g->gate_accept, 1u, __ATOMIC_RELAXED);
+                return 1u;
+            }
+            return orig_ret;
+        }
     }
-
-    __atomic_fetch_add(&g->gate_accept, 1u, __ATOMIC_RELAXED);
-    return 1u;
 }
 
 void mf_confirm_update_trap_state(mf_confirm_gate_t *g, uint8_t in_focus,

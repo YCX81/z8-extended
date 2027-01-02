@@ -458,6 +458,7 @@ void mf_signal_eval_route_b_sync(mf_route_b_filter_t *flt,
     emit_cached(flt, now_ms, out);
 }
 
+#ifdef V71R7_HOST_TEST
 void mf_signal_eval_route_b(mf_route_b_filter_t *flt, uint32_t dir_raw,
                             uint8_t in_focus, int32_t defocus_signed,
                             int32_t thresh, uint32_t now_ms,
@@ -504,3 +505,4 @@ void mf_signal_eval_route_a(uint32_t dir_raw, uint8_t in_focus,
     out->spread_q12 = sp_q12;
     out->spread_q8  = spread_q12_to_q8(sp_q12);
 }
+#endif

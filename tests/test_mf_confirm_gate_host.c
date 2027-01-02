@@ -143,11 +143,15 @@ static void *tsan_writer_thread(void *arg)
             uint8_t cfg[4] = { (uint8_t)(i & 1u), 1u, 1u, (uint8_t)((i >> 1) & 1u) };
             mf_confirm_apply(cfg);
             mf_confirm_set_shutdown((i & 15u) == 0u ? 1u : 0u);
-        } else {
+        } else if (tid == 1u) {
             __atomic_store_n(&mf_confirm_host_now_ms, 1000u + i, __ATOMIC_RELEASE);
             (void)mf_confirm_admit_step(&mf_confirm_gate_state, (i & 7u) == 0u ? 2u : 0u,
                                         0u, 0u, (i % 4u), 1000u + i);
             mf_confirm_update_trap_state(&mf_confirm_gate_state, 0u, (i % 5u), 1000u + i);
+        } else {
+            /* Concurrent 2nd admit caller (models 0x40DAC6A4 racing with 0x40DAC0C8/0x40DAC0D0) */
+            (void)mf_confirm_admit_step(&mf_confirm_gate_state, 0u,
+                                        (i & 3u) == 0u ? 1u : 0u, 0u, (i % 4u), 1000u + i);
         }
     }
     return NULL;
@@ -169,13 +173,15 @@ static void *tsan_reader_thread(void *arg)
 
 static void test_tsan_concurrent_gate_and_export(void)
 {
-    pthread_t w0, w1, r0, r1;
+    pthread_t w0, w1, w2, r0, r1;
     assert(pthread_create(&w0, NULL, tsan_writer_thread, (void *)(uintptr_t)0u) == 0);
     assert(pthread_create(&w1, NULL, tsan_writer_thread, (void *)(uintptr_t)1u) == 0);
+    assert(pthread_create(&w2, NULL, tsan_writer_thread, (void *)(uintptr_t)2u) == 0);
     assert(pthread_create(&r0, NULL, tsan_reader_thread, NULL) == 0);
     assert(pthread_create(&r1, NULL, tsan_reader_thread, NULL) == 0);
     pthread_join(w0, NULL);
     pthread_join(w1, NULL);
+    pthread_join(w2, NULL);
     pthread_join(r0, NULL);
     pthread_join(r1, NULL);
     mf_confirm_set_shutdown(0u);

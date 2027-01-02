@@ -47,7 +47,6 @@ typedef struct {
     uint16_t guide_y;
     uint16_t guide_w;
     uint16_t guide_h;
-    uint8_t  guide_flipped;
     uint16_t sharp_x;
     uint16_t sharp_y;
     uint16_t sharp_w;
@@ -57,7 +56,9 @@ typedef struct {
     uint16_t sharp_icon_w;
     uint16_t sharp_icon_gap;
 } mf_hud_layout_t;
+#ifdef V71R7_HOST_TEST
 void     mf_hud_invalidate_guide_cache(void);
+#endif
 void     mf_hud_invalidate_caches(void);
 uint16_t mf_hud_spread_to_theta_q4(uint8_t style, uint8_t dir, uint16_t spread_q12);
 void     mf_hud_project_af_box(int16_t cx_q12, int16_t cy_q12, int16_t w_q12, int16_t h_q12,
@@ -76,11 +77,13 @@ int      mf_hud_compose_sharp_sprite(const mf_hud_input_t *in,
                                      const mf_meter_state_t *meter,
                                      uint8_t *buf, uint32_t cap,
                                      uint16_t out_rect[4], uint32_t *out_bytes);
+#ifdef V71R7_HOST_TEST
 int      mf_hud_build_scene(const mf_hud_input_t *in,
                             const mf_guide_snapshot_t *snap,
                             const mf_meter_state_t *meter,
                             FxScene *scene,
                             FxSceneCommand *cmds, uint32_t cmd_cap,
                             uint8_t *data_buf, uint32_t data_cap);
+#endif
 
 #endif /* Z8_MF_HUD_H */

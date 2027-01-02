@@ -40,10 +40,15 @@ uint32_t mf_meter_measure_roi_ex(const uint8_t *y_plane, uint16_t w, uint16_t h,
                                  uint16_t stride, uint16_t roi_x, uint16_t roi_y,
                                  uint16_t roi_w, uint16_t roi_h,
                                  uint32_t *out_samples, uint16_t *out_mean_luma);
+#ifdef V71R7_HOST_TEST
 uint32_t mf_meter_measure_roi(const uint8_t *y_plane, uint16_t w, uint16_t h,
                               uint16_t stride, uint16_t roi_x, uint16_t roi_y,
                               uint16_t roi_w, uint16_t roi_h,
                               uint32_t *out_samples);
+#endif
+int      mf_meter_commit(mf_meter_state_t *m, uint32_t score, uint32_t samples,
+                         uint16_t mean_luma, uint16_t cx, uint16_t cy,
+                         uint32_t now_ms);
 int      mf_meter_step(mf_meter_state_t *m, const uint8_t *y_plane, uint16_t w,
                        uint16_t h, uint16_t stride, uint16_t roi_x,
                        uint16_t roi_y, uint16_t roi_w, uint16_t roi_h,

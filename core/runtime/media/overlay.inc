@@ -66,7 +66,7 @@ extern int z8_mf_confirm_overlay_compose_sharp(uint32_t vw, uint32_t vh, uint8_t
 #define SKEL_BUF_CAP     (uint32_t)(sizeof(FxSceneImage) + 320u * 480u * 4u)
 #define EXT_LAYER_COUNT  2u
 #define EXT_GUIDE_CAP    (uint32_t)(sizeof(FxSceneImage) + 204u * 172u * 4u)
-#define EXT_SHARP_CAP    (uint32_t)(sizeof(FxSceneImage) + 320u * 36u * 4u)
+#define EXT_SHARP_CAP    (uint32_t)(sizeof(FxSceneImage) + 256u * 24u * 4u)
 typedef struct {
     FxDemoScene scene;
     FxSceneCommand commands[4];
@@ -128,9 +128,6 @@ typedef struct {
     uintptr_t aux_backing;
     uint64_t lv_settle_us; /* pure-0x5D7 re-attach settle hysteresis after leaving menu/i-menu */
     _Atomic uint32_t submit_deferred; /* 1 when live_ui_evf_submit skipped while compositor blit busy */
-    _Atomic uint32_t gui_submit_req;  /* 1 when overlay worker wants GuiTask to run 0x403efed8 */
-    _Atomic uint32_t gui_in_wait;     /* 1 while GuiTask is inside live_ui_gui_wait_hook */
-    _Atomic uint64_t gui_wait_last_us;/* cntpct_el0 us timestamp of last GuiTask wait loop visit */
 #ifdef Z8_NO_LIVE_PHOTO
     /* No capture engine. Only the shared time and file observers are needed. */
     uint64_t irq_seq,irq_timestamp,dcf_last_act_us,dcf_open_mask;
@@ -152,8 +149,12 @@ typedef struct {
     uint32_t skel_active,skel_need_erase,skel_has_prev,skel_status;
     uint16_t skel_prev_rect[4];
     uintptr_t skel_backing;
-    /* Bounded-sprite layers for mf-confirm (guide, sharp/NR) (appended: 0 ABI change). */
+    /* Bounded-sprite layers for mf-confirm (guide, sharpness peak) (appended: 0 ABI change). */
     UiOverlayLayer ext_layers[EXT_LAYER_COUNT];
+    _Atomic uint32_t gui_submit_req;  /* 1 when overlay worker wants GuiTask to run 0x403efed8 */
+    _Atomic uint32_t gui_in_wait;     /* 1 while GuiTask is inside live_ui_gui_wait_hook */
+    _Atomic uint32_t ext_erased_mask; /* Bit li set when icon32_paint_scene_pair erased re but rd was blocked */
+    _Atomic uint64_t gui_wait_last_us;/* cntpct_el0 us timestamp of last GuiTask wait loop visit */
 } UiState;
 _Static_assert(sizeof(FxSceneImage)==24u,"image ABI");
 _Static_assert(offsetof(UiState,badge_data)%4u==0u,"pixel alignment");
@@ -351,6 +352,7 @@ static __attribute__((section(".reserve_slot_a"),noinline,minsize)) uint32_t ico
             if(r2==2u)blocked=1u;
             else if(r2==0u)result=0u;
         }
+        uint32_t erased_only=0u;
         for(uint32_t li=0u;result!=0u && li<EXT_LAYER_COUNT;++li) {
             UiOverlayLayer *L=&u->ext_layers[li];
             if(L->need_erase && L->active) {
@@ -358,6 +360,7 @@ static __attribute__((section(".reserve_slot_a"),noinline,minsize)) uint32_t ico
                 uint32_t rp=icon32_paint_scene_pair(d,&fx_native_display_profile,&L->backing,&L->erase_scene,&L->scene);
                 d->callbacks=cb_save;
                 if(rp==2u)blocked=1u;
+                else if(rp==3u){blocked=1u;erased_only|=(1u<<li);}
                 else if(rp==0u){result=0u;break;}
             } else if(L->need_erase) {
                 uintptr_t eb=0;
@@ -375,6 +378,7 @@ static __attribute__((section(".reserve_slot_a"),noinline,minsize)) uint32_t ico
             }
         }
         atomic_store_explicit(&u->evf_diag.result,result,memory_order_relaxed);
+        atomic_store_explicit(&u->ext_erased_mask,erased_only,memory_order_release);
         atomic_store_explicit(&u->icon_blocked,blocked,memory_order_release);
         if(result==2u){d->callbacks++;result=1;}
     }
@@ -728,6 +732,7 @@ static __attribute__((section(".reserve_slot_a"),noinline,minsize)) void icon32_
             for(uint32_t li=0u;li<EXT_LAYER_COUNT;++li) {
                 u->ext_layers[li].backing=0;u->ext_layers[li].has_prev=0u;u->ext_layers[li].need_erase=0u;
             }
+            atomic_store_explicit(&u->ext_erased_mask,0u,memory_order_release);
             atomic_store_explicit(&d->attached,0u,memory_order_release);
         }
     }
@@ -936,6 +941,13 @@ static __attribute__((noinline,minsize)) void indicator(UiState *u,uint32_t stat
     }
     u->last_present_us=t;
     if(r==FX_OK&&!u->display.error) {
+        uint32_t ext_erased=atomic_exchange_explicit(&u->ext_erased_mask,0u,memory_order_acq_rel);
+        for(uint32_t li=0u;li<EXT_LAYER_COUNT;++li) {
+            if(ext_erased & (1u<<li)) {
+                u->ext_layers[li].has_prev=0u;
+                u->ext_layers[li].need_erase=0u;
+            }
+        }
         if(atomic_exchange_explicit(&u->submit_deferred,0u,memory_order_acq_rel)) {
             /* Compositor blit was momentarily busy; retry cleanly without advancing
              * display_status or tripping the stale-attachment heal counter. */
@@ -1048,6 +1060,7 @@ uint32_t live_ui_gui_wait_hook(void *ev1,uint32_t mask,uint32_t timeout_ms) {
                     (void *)(uintptr_t)UINT64_C(0x403efe74),3u,7u);
                 if(FN(0x403efe74,uint32_t (*)(void))()!=0u) {
                     atomic_store_explicit(&u->gui_submit_req,1u,memory_order_release);
+                    atomic_store_explicit(&u->submit_deferred,1u,memory_order_release);
                 }
             } else {
                 /* Re-arm without asserting Bit 28 so GuiTask sleeps cleanly; the worker
