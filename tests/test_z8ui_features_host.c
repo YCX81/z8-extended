@@ -69,6 +69,8 @@ void z8_gf_card(void) {}
 void z8_gf_tick(void) {}
 void dx_fx_sim_apply(const uint8_t *v) { memcpy(g_applied[4], v, 1); }
 void z8_extra_demo_apply(const uint8_t *v) { memcpy(g_applied[5], v, 1); }
+static uint8_t g_bp_applied[13];
+void bp_config_apply(const uint8_t *v) { memcpy(g_bp_applied, v, sizeof(g_bp_applied)); }
 
 void z8_hs_rate_show_speeds(const uint8_t *v, char out[Z8_FEATURE_TEXT]) {
     memcpy(out, "C30/C120 ", 10);
@@ -142,7 +144,104 @@ static const unsigned k_langs[4] = { EXT_LANG_EN, EXT_LANG_ZH_CN, EXT_LANG_ZH_TW
 #define TEST_Z8UI_EXPECT_MENUS 6u
 #endif
 
+#ifdef TEST_Z8UI_BURST_SUBPAGE
+static void test_burst_subpage_model(void) {
+    assert(z8_feature_menus == 1u);
+    card_format();
+    z8_features_load();
+    memset(&g_snap, 0, sizeof(g_snap));
+
+    ExtUiCtx u;
+    Z8UiAbiPageModel m;
+    memset(&u, 0, sizeof(u));
+    u.z8ui_strip_back = 1u;
+
+    /* Root row: burst-precapture shows Link + Stock */
+    u.view = VIEW_ROOT;
+    g_test_lang = EXT_LANG_EN;
+    memset(&m, 0, sizeof(m));
+    assert(ext_z8ui_build_model(&u, &m) == 0);
+    assert(m.rows[8].kind == Z8UI_KIND_LINK);
+    assert(strcmp(m.rows[8].label, "CL/CH Pre-Capture") == 0);
+    assert(strcmp(m.rows[8].value, "Stock") == 0);
+
+    /* Top feature page (feature_sub == 0): 3 rows (Master Toggle, CH Speeds Link, CL Speeds Link) */
+    u.view = VIEW_FEATURE;
+    u.feature = 0u;
+    u.feature_sub = 0u;
+    memset(&m, 0, sizeof(m));
+    assert(ext_z8ui_build_model(&u, &m) == 0);
+    assert(m.page_id == 0x100u);
+    assert(strcmp(m.title, "CL/CH Pre-Capture") == 0);
+    assert(m.count == 3u);
+    assert(m.rows[0].kind == Z8UI_KIND_TOGGLE && m.rows[0].checked == 0u);
+    assert(m.rows[1].kind == Z8UI_KIND_LINK && strcmp(m.rows[1].label, "CH Speeds") == 0 && strcmp(m.rows[1].value, "Stock") == 0);
+    assert(m.rows[2].kind == Z8UI_KIND_LINK && strcmp(m.rows[2].label, "CL Speeds") == 0 && strcmp(m.rows[2].value, "Stock") == 0);
+    for (unsigned i = 0u; i < 3u; ++i) assert(m.rows[i].help[0] != '\0');
+
+    /* Save parent focus (row 1 = CH Speeds), enter CH Speeds sub-page (feature_sub == 2 -> 1-based row index) */
+    ext_z8ui_set_focus_mem(&u, 1u);
+    u.feature_sub = 2u;
+    memset(&m, 0, sizeof(m));
+    assert(ext_z8ui_build_model(&u, &m) == 0);
+    assert(m.page_id == 0x202u);
+    assert(strcmp(m.title, "CH Speeds") == 0);
+    assert(m.count == 4u);
+    assert(strcmp(m.rows[0].label, "CH 20 fps") == 0 && m.rows[0].kind == Z8UI_KIND_TOGGLE && m.rows[0].checked == 0u);
+    assert(strcmp(m.rows[3].label, "CH 10 fps") == 0 && m.rows[3].kind == Z8UI_KIND_TOGGLE && m.rows[3].checked == 0u);
+    /* Focus memory on sub-page starts at 0 and does not clobber parent focus memory */
+    assert(ext_z8ui_get_focus_mem(&u) == 0u);
+    ext_z8ui_set_focus_mem(&u, 3u);
+
+    /* Toggle CH 20 fps -> CH Speeds shows Custom, CL Speeds remains Stock */
+    z8_features_press(0u, &z8_features[0].rows[1].rows[0]);
+    assert(g_bp_applied[1] == 1u);
+    memset(&m, 0, sizeof(m));
+    assert(ext_z8ui_build_model(&u, &m) == 0);
+    assert(m.rows[0].checked == 1u);
+
+    /* Return to parent feature page: focus memory preserved (1), CH = Custom, CL = Stock */
+    u.feature_sub = 0u;
+    assert(ext_z8ui_get_focus_mem(&u) == 1u);
+    memset(&m, 0, sizeof(m));
+    assert(ext_z8ui_build_model(&u, &m) == 0);
+    assert(strcmp(m.rows[1].value, "Custom") == 0);
+    assert(strcmp(m.rows[2].value, "Stock") == 0);
+
+    /* Enter CL Speeds sub-page (feature_sub == 3): 8 CL toggles, localized zh-CN */
+    u.feature_sub = 3u;
+    g_test_lang = EXT_LANG_ZH_CN;
+    memset(&m, 0, sizeof(m));
+    assert(ext_z8ui_build_model(&u, &m) == 0);
+    assert(m.page_id == 0x203u);
+    assert(strcmp(m.title, "CL \xe6\xa1\xa3\xe4\xbd\x8d") == 0);
+    assert(m.count == 8u);
+    assert(strcmp(m.rows[0].label, "CL 10 \xe5\xbc\xa0/\xe7\xa7\x92") == 0);
+    assert(strcmp(m.rows[7].label, "CL 1 \xe5\xbc\xa0/\xe7\xa7\x92") == 0);
+    for (unsigned i = 0u; i < 8u; ++i) {
+        assert(m.rows[i].kind == Z8UI_KIND_TOGGLE && m.rows[i].checked == 0u);
+        assert(m.rows[i].help[0] != '\0');
+    }
+
+    /* Toggle CL 10 fps -> CL Speeds becomes Custom independently */
+    z8_features_press(0u, &z8_features[0].rows[2].rows[0]);
+    assert(g_bp_applied[5] == 1u);
+    u.feature_sub = 0u;
+    g_test_lang = EXT_LANG_EN;
+    memset(&m, 0, sizeof(m));
+    assert(ext_z8ui_build_model(&u, &m) == 0);
+    assert(strcmp(m.rows[1].value, "Custom") == 0);
+    assert(strcmp(m.rows[2].value, "Custom") == 0);
+
+    printf("PASS: Z8UI nested burst-precapture sub-pages (CH/CL Speeds)\n");
+}
+#endif
+
 int main(void) {
+#ifdef TEST_Z8UI_BURST_SUBPAGE
+    test_burst_subpage_model();
+    return 0;
+#endif
     assert(z8_feature_menus == TEST_Z8UI_EXPECT_MENUS);
     card_format();
     z8_features_load();

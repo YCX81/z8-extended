@@ -188,7 +188,7 @@
       "default_enabled": false,
       "depends": ["core"],
       "banks": [],
-      "summary": "RAW pre-capture in CL and CH at every speed, switched by the d3 setting (0.3 / 0.5 / 1 s, 0.5 s at most at 20 frames per second); with d3 off CL and CH are stock. Photos of a half-press wait in front of the image processing and leave through the stock abort path unless a full press covers them, so the half-press has no time limit. Opt in via --enable burst-precapture."
+      "summary": "RAW pre-capture in CL and CH with per-speed menu toggles (master switch, 4 CH speeds and 8 CL speeds, all default Off) gated alongside stock d3 (0.3 / 0.5 / 1 s, 0.5 s at most at 20 frames per second) so CL/CH stay decoupled from C15/C30 pre-capture. Photos of a half-press wait in front of the image processing and leave through the stock abort path unless a full press covers them, so the half-press has no time limit. Opt in via --enable burst-precapture."
     },
     "c-burst": {
       "name": "C-Mode Bursts That Slow Down Instead of Stopping (Default OFF)",

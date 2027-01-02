@@ -56,8 +56,9 @@ uint32_t bp_icon(void)
 {
     static const uint8_t icon[3] = { 2, 3, 0 };
     uint32_t v = fw_pre_icon();
+    uint32_t phase = bp_phase();
 
-    return v || !bp_pre_ms(0) ? v : icon[bp_phase()];
+    return v || (!phase && !bp_pre_ms(0)) ? v : icon[phase];
 }
 
 /* The hand-off of the AF area by a button stays possible during the pre-capture;

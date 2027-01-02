@@ -521,13 +521,43 @@ static uint32_t view_row_count(uint32_t view, uint32_t feature, const ExtSnapsho
 #endif
     case VIEW_AF_OPT:      return af_count(s);
     case VIEW_AF_MORE:     return sizeof(af_advanced);
-    case VIEW_FEATURE:     return z8_features[feature].row_count;
+    case VIEW_FEATURE:     return feature < z8_feature_menus ? z8_features[feature].row_count : 0u;
     case VIEW_DIAG:        return s->safe_bypass ? 4u : sizeof(diagnostics);
     default:               return 0u;
     }
 }
 
+static const Z8FeatureRow *feature_rows(uint32_t feature, uint32_t sub, uint32_t *count) {
+    if (feature >= z8_feature_menus) {
+        if (count) *count = 0u;
+        return NULL;
+    }
+    const Z8Feature *f = &z8_features[feature];
+    if (sub && sub <= f->row_count && f->rows[sub - 1u].row_count) {
+        if (count) *count = f->rows[sub - 1u].row_count;
+        return f->rows[sub - 1u].rows;
+    }
+    if (count) *count = f->row_count;
+    return f->rows;
+}
+
+static const ExtLabel4 *feature_title(uint32_t feature, uint32_t sub) {
+    if (feature >= z8_feature_menus) return &k_title;
+    const Z8Feature *f = &z8_features[feature];
+    if (sub && sub <= f->row_count && f->rows[sub - 1u].row_count)
+        return &f->rows[sub - 1u].title;
+    return &f->root.title;
+}
+
+static const ExtLabel4 *help_for_feature(uint32_t feature, uint32_t sub, uint32_t row);
+
 #include "ext_help.h"
+
+static const ExtLabel4 *help_for_feature(uint32_t feature, uint32_t sub, uint32_t row) {
+    uint32_t count = 0u;
+    const Z8FeatureRow *rows = feature_rows(feature, sub, &count);
+    return !row ? &help_labels[H_back] : (rows && row <= count) ? &rows[row - 1u].help : &k_help;
+}
 
 static const uint16_t *pick4(const ExtLabel4 *l, uint32_t lang) {
     if (lang == EXT_LANG_ZH_CN) return l->sc;
@@ -633,6 +663,9 @@ typedef struct {
     uint32_t c64_del_count;
     ExtC64SlotSummary c64_del_items[110];
     uint32_t feature; /* of VIEW_FEATURE */
+    uint32_t feature_sub; /* 0 = module page, 1..row_count = child sub-page */
+    uint32_t option_feature_sub;
+    ExtPosition feature_sub_pos;
     ExtOptions options;
 #ifdef EXT_PRESENT_TABLES
     ExtPosition positions[Z8UI_VIEW_COUNT];
@@ -809,8 +842,13 @@ static const ExtLabel4 *current_help(void) {
         const Z8UiRow *entry = present_row(u->view, u->keys[row]);
         if (entry) return entry->help ? entry->help : &k_help;
 #endif
-        if (u->view == VIEW_OPTIONS)
+        if (u->view == VIEW_OPTIONS) {
+            if (u->option_parent == VIEW_FEATURE)
+                return help_for_feature(u->option_feature, u->option_feature_sub, u->option_key);
             return help_for_row(u->option_parent, u->option_feature, u->option_key, 0, 0);
+        }
+        if (u->view == VIEW_FEATURE)
+            return help_for_feature(u->feature, u->feature_sub, u->keys[row]);
         return help_for_row(u->view, u->feature, u->keys[row], u->help_safe, u->help_empty);
     }
     if (u->help_pending && u->help_tip) return u->help_tip;
@@ -964,8 +1002,12 @@ void ext_menu_relayout_end_bar(void *page) {
     ROM_END_BAR_LAYOUT(page);
 }
 
+static ExtPosition *view_position(ExtUiCtx *u) {
+    return (u->view == VIEW_FEATURE && u->feature_sub) ? &u->feature_sub_pos : &u->positions[u->view];
+}
+
 static void remember(ExtUiCtx *u) {
-    ExtPosition *p = &u->positions[u->view];
+    ExtPosition *p = view_position(u);
     p->row = (uint16_t)ld_u16(u->page + 0x32u);
     p->scroll = (uint16_t)ld_u16(u->page + 0x58u);
     ROM_VIEW_RECT(ROM_VIEW_ID(2u), p->rect);
@@ -982,7 +1024,7 @@ static void apply_layout(ExtUiCtx *u, uint8_t *page, uint32_t count, int restore
     }
     uint32_t rc = ROM_ROW_COUNT(page);
     ExtPosition pos = {0};
-    if (restore) pos = u->positions[u->view];
+    if (restore) pos = *view_position(u);
     if (pos.row + pos.scroll >= count) pos = (ExtPosition){0};
     if (!restore && u->view == VIEW_OPTIONS) {
         uint32_t selected = u->options.selected;
@@ -1040,7 +1082,7 @@ static unsigned ordinal(const uint8_t *values, unsigned count, uint32_t value) {
 } while (0)
 
 __attribute__((noinline, section(".reserve_font_a.options")))
-static int row_options(uint32_t view, uint32_t feature, uint32_t row,
+static int row_options(uint32_t view, uint32_t feature, uint32_t feature_sub, uint32_t row,
                        const ExtSnapshot *s, ExtOptions *out) {
 #ifdef Z8_INTERNAL_FWEXT
     if (view == VIEW_DIAG && row == 12) OPTIONS(&k_source, fx_source(), &k_card_src, &k_body_src);
@@ -1072,10 +1114,16 @@ static int row_options(uint32_t view, uint32_t feature, uint32_t row,
         if (row == 12) OPTIONS(&k_af_c2hd, ordinal(c2_modes, 4, s->af_c2_hd_mode),
                                &k_af_c2_modes[0], &k_af_c2_modes[1], &k_af_c2_modes[3], &k_af_c2_modes[4]);
     } else if (view == VIEW_FEATURE || (module_list(view) && row >= EXT_ROOT_FEATURES && row < EXT_ROOT_DIAG_ROW)) {
-        if (module_list(view)) feature = row - EXT_ROOT_FEATURES;
-        const Z8Feature *f = &z8_features[feature];
-        const Z8FeatureRow *r = module_list(view) ? &f->root : &f->rows[row-1u];
-        if (r->count && !r->toggle) {
+        const Z8FeatureRow *r = NULL;
+        if (module_list(view)) {
+            feature = row - EXT_ROOT_FEATURES;
+            r = &z8_features[feature].root;
+        } else {
+            uint32_t count = 0u;
+            const Z8FeatureRow *rows = feature_rows(feature, feature_sub, &count);
+            if (rows && row >= 1u && row <= count) r = &rows[row - 1u];
+        }
+        if (r && r->count && !r->toggle) {
             uint8_t values[Z8_FEATURE_VALUES];
             z8_features_get(feature, values);
             *out = (ExtOptions){&r->title, NULL, r, r->count, z8_features_choice(r, values)};
@@ -1152,7 +1200,7 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
     }
 #endif
     ExtOptions opts;
-    if (row_options(u->view, u->feature, row, s, &opts)) {
+    if (row_options(u->view, u->feature, u->feature_sub, row, s, &opts)) {
         const ExtLabel4 *value = option_label(&opts, opts.selected);
         if (value == &k_apple) value = &k_apple_short;
         if (value == &k_android) value = &k_android_short;
@@ -1463,9 +1511,16 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
         }
         break;
 
-    case VIEW_FEATURE:
-        format_feature(u->feature, &z8_features[u->feature].rows[row - 1u], lang, b);
+    case VIEW_FEATURE: {
+        uint32_t count = 0u;
+        const Z8FeatureRow *rows = feature_rows(u->feature, u->feature_sub, &count);
+        if (rows && row >= 1u && row <= count) {
+            const Z8FeatureRow *r = &rows[row - 1u];
+            format_feature(u->feature, r, lang, b);
+            if (r->row_count) b->arrow = 1;
+        }
         break;
+    }
 
     case VIEW_DIAG:
         if (row == 1u) {
@@ -1574,7 +1629,7 @@ static const ExtLabel4 *view_title(const ExtUiCtx *u) {
     if (u->view == VIEW_LIVE_FORMAT) return &k_r_live;
 #endif
     if (u->view == VIEW_MORE) return &k_more;
-    if (u->view == VIEW_FEATURE) return &z8_features[u->feature].root.title;
+    if (u->view == VIEW_FEATURE) return feature_title(u->feature, u->feature_sub);
     if (u->view == VIEW_OPTIONS) return u->options.title;
     return u->view < sizeof titles / sizeof titles[0] ? titles[u->view] : &k_title;
 }
@@ -1691,9 +1746,12 @@ static void render_view(ExtUiCtx *u, uint8_t *page, int relayout, int restore_po
     if ((snap.safe_bypass && u->view != VIEW_ROOT && u->view != VIEW_DIAG) ||
         (u->view == VIEW_AF_MORE && (snap.af_birds || !snap.af_master_on))) {
         u->view = snap.safe_bypass ? VIEW_ROOT : VIEW_AF_OPT;
+        u->feature_sub = 0u;
         relayout = 1;
     }
     uint32_t cnt = view_row_count(u->view, u->feature, &snap);
+    if (u->view == VIEW_FEATURE)
+        (void)feature_rows(u->feature, u->feature_sub, &cnt);
     if (u->view == VIEW_OPTIONS) {
         unsigned n = option_items(u);
         cnt = n + (u->option_first != 0) + (u->option_first + n < u->options.count);
@@ -1736,7 +1794,8 @@ static void render_view(ExtUiCtx *u, uint8_t *page, int relayout, int restore_po
 #endif
         h = (h * 16777619u) ^ ext_crc32_ieee((const uint8_t *)row.buf, (row.len+1u)*2u);
     }
-    h ^= (u->view << 24u) ^ (lang << 16u) ^ (u->reset_armed << 8u) ^
+    h = (h * 16777619u) ^ u->feature_sub;
+    h ^= (u->view << 24u) ^ (u->feature << 20u) ^ (lang << 16u) ^ (u->reset_armed << 8u) ^
          (u->face_sel_slot << 4u) ^ (u->face_video_warn << 3u) ^ (u->face_del_armed << 2u) ^ u->reset_done ^
          (u->c64_del_page << 12u) ^ (u->c64_del_armed_idx << 5u);
 
@@ -1798,7 +1857,11 @@ int ext_menu_entry(void *page) {
         u->help_pending = 0u;
         restore_help = hp;
         u->bound = 0u;
-        if (!hp) memset(u->positions, 0, sizeof u->positions);
+        if (!hp) {
+            u->feature_sub = 0u;
+            memset(u->positions, 0, sizeof u->positions);
+            memset(&u->feature_sub_pos, 0, sizeof u->feature_sub_pos);
+        }
         u->reset_armed = 0u;
         u->reset_done = 0u;
         u->language = UINT32_MAX;
@@ -1864,7 +1927,10 @@ static void leave_subview(ExtUiCtx *u) {
 #endif
 #endif
     case VIEW_OPTIONS: u->view = u->option_parent; break;
-    case VIEW_FEATURE: u->view = module_parent(u->feature); break;
+    case VIEW_FEATURE:
+        if (u->feature_sub) u->feature_sub = 0u;
+        else u->view = module_parent(u->feature);
+        break;
     case VIEW_C64_DEL: u->view = VIEW_C64; break;
     case VIEW_BIRD:
     case VIEW_AF_MORE: u->view = VIEW_AF_OPT; break;
@@ -1996,10 +2062,11 @@ int ext_menu_activate(void *action_arg) {
 #ifndef Z8_ALL_CONFIGS_PERSIST
         u->option_epoch = z8_features_session_epoch();
 #endif
-        if (!s.safe_bypass && row_options(u->view, u->feature, row, &s, &u->options)) {
+        if (!s.safe_bypass && row_options(u->view, u->feature, u->feature_sub, row, &s, &u->options)) {
             u->option_key = row;
             u->option_parent = u->view;
             u->option_feature = module_list(u->view) ? row - EXT_ROOT_FEATURES : u->feature;
+            u->option_feature_sub = module_list(u->view) ? 0u : u->feature_sub;
             u->option_first = (u->options.selected / OPTION_BATCH) * OPTION_BATCH;
             u->view = VIEW_OPTIONS;
             render_view(u, u->page, 1, 0);
@@ -2040,6 +2107,7 @@ int ext_menu_activate(void *action_arg) {
                       is_feature ? VIEW_FEATURE :
                       VIEW_DIAG;
             u->feature = is_feature ? feature : 0u;
+            u->feature_sub = 0u;
             u->reset_armed = 0u;
             u->reset_done = 0u;
             u->face_del_armed = 0u;
@@ -2346,9 +2414,20 @@ int ext_menu_activate(void *action_arg) {
         }
         break;
 
-    case VIEW_FEATURE:
-        z8_features_press(u->feature, &z8_features[u->feature].rows[row - 1u]);
+    case VIEW_FEATURE: {
+        uint32_t count = 0u;
+        const Z8FeatureRow *rows = feature_rows(u->feature, u->feature_sub, &count);
+        if (rows && row >= 1u && row <= count) {
+            const Z8FeatureRow *r = &rows[row - 1u];
+            if (!u->feature_sub && r->row_count) {
+                u->feature_sub = row;
+                render_view(u, u->page, 1, 0);
+                return 0;
+            }
+            z8_features_press(u->feature, r);
+        }
         break;
+    }
 
     case VIEW_DIAG:
 #ifdef Z8_INTERNAL_FWEXT

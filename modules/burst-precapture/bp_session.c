@@ -210,7 +210,7 @@ static void from_screen(uint64_t now)
 {
     int on;
 
-    if (marked(S->state) || since(now, S->t_screen) < -CLOCK_SLACK || !(R32(LINES) >> 4 & 1u) || !(R32(CSC_HALF) & 1u) || (R32(CSC_FULL) & 1u)) {
+    if (marked(S->state) || bp_cfg_known_off() || since(now, S->t_screen) < -CLOCK_SLACK || !(R32(LINES) >> 4 & 1u) || !(R32(CSC_HALF) & 1u) || (R32(CSC_FULL) & 1u)) {
         S->t_screen = 0;
         return;
     }
@@ -264,7 +264,7 @@ void bp_event(uint32_t event)
     if (event == EV_HALF_ON) {
         if (marked(S->state) && !ours(now_ticks())) S->state = 0;
         S->t_screen = 0;
-        if (marked(S->state)) return;
+        if (marked(S->state) || bp_cfg_known_off()) return;
         if (!bp_too_early()) {
             if (!bp_pre_ms(0)) return;
             if (screen() == SCREEN_SHOOTING) { start(); return; }

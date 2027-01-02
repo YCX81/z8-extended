@@ -78,7 +78,16 @@ def check(data: dict) -> list[str]:
             return [*problems, f'a menu page has 1 to {MAX_ROWS} rows']
         problems += _row_problems('menu', {k: v for k, v in menu.items() if k != 'rows'}, limits, page=True)
         for i, row in enumerate(rows, 1):
-            problems += _row_problems(f'row {i}', row, limits)
+            if isinstance(row, dict) and 'rows' in row:
+                sub = row['rows']
+                if not isinstance(sub, list) or not 1 <= len(sub) <= MAX_ROWS:
+                    problems.append(f'row {i}: a menu sub-page has 1 to {MAX_ROWS} rows')
+                    continue
+                problems += _row_problems(f'row {i}', {k: v for k, v in row.items() if k != 'rows'}, limits, page=True)
+                for j, subrow in enumerate(sub, 1):
+                    problems += _row_problems(f'row {i}.{j}', subrow, limits)
+            else:
+                problems += _row_problems(f'row {i}', row, limits)
     elif menu is not None:
         problems += _row_problems('menu', menu, limits)
     if not isinstance(events, dict) or not set(events) <= set(EVENTS) or not all(map(is_c_name, events.values())):
@@ -133,17 +142,26 @@ def check_all(manifests: dict[str, dict]) -> list[str]:
     return problems
 
 
+def _menu_rows(menu: dict | None) -> list[dict]:
+    if not menu:
+        return []
+    out = [menu]
+    for r in menu.get('rows', ()):
+        out.append(r)
+        out.extend(r.get('rows', ()))
+    return out
+
+
 def functions(manifest: dict) -> list[str]:
     """The functions of a module that the generated tables call."""
-    menu = manifest.get('menu', {})
+    menu = manifest.get('menu')
     names = [manifest['config']['apply']] if 'config' in manifest else []
-    names += [r['show'] for r in (menu, *menu.get('rows', ())) if 'show' in r]
+    names += [r['show'] for r in _menu_rows(menu) if 'show' in r]
     return sorted({*names, *manifest.get('events', {}).values()})
 
 
 def texts(manifest: dict) -> list[dict[str, str]]:
-    menu = manifest.get('menu')
-    rows = [menu, *menu.get('rows', ())] if menu else []
+    rows = _menu_rows(manifest.get('menu'))
     return [text(t) for r in rows for t in (r['title'], r['help'], *r.get('choices', ()))] + [text(t) for t in manifest.get('texts', {}).values()]
 
 
@@ -268,32 +286,46 @@ def generate_c(modules: list[str], manifests: dict[str, dict], icons: dict[str, 
     if menus > max_root_rows:
         raise ValueError(f'The main list has room for {max_root_rows} modules, but {menus} are selected: {", ".join(chosen[:menus])}')
     strings: dict[str, str] = {}
+    choice_tables: dict[str, str] = {}
     out: list[str] = []
 
     def label(value: object) -> str:
         names = [strings.setdefault(t, f't{len(strings)}') for t in (text(value)[n] for n in LANGUAGES)]
         return '{' + ', '.join(names) + '}'
 
-    def row(entry: dict, keys: list[str], page: bool = False) -> str:
+    def row(entry: dict, keys: list[str], page: bool = False, sub_rows: str = 'NULL', sub_count: int = 0) -> str:
         count, value, choices = 0, 0, 'NULL'
         if 'key' in entry or (page and 'show' not in entry):
             table = entry.get('choices', OFF_ON) if 'key' in entry else STOCK_CUSTOM
-            choices = f'c{len(out)}'
-            out.append(f'static const Z8Text {choices}[] = {{{", ".join(map(label, table))}}};')
+            init = ', '.join(map(label, table))
+            choices = choice_tables.get(init)
+            if choices is None:
+                choices = f'c{len(out)}'
+                choice_tables[init] = choices
+                out.append(f'static const Z8Text {choices}[] = {{{init}}};')
             value, count = (keys.index(entry['key']), len(table)) if 'key' in entry else (255, 0)
-        return f'{{{label(entry["title"])}, {label(entry["help"])}, {choices}, {entry.get("show", "NULL")}, {value}, {count}, {int("key" in entry and entry.get("choices", OFF_ON) == OFF_ON)}}}'
+        return f'{{{label(entry["title"])}, {label(entry["help"])}, {choices}, {entry.get("show", "NULL")}, {sub_rows}, {sub_count}, {value}, {count}, {int("key" in entry and entry.get("choices", OFF_ON) == OFF_ON)}}}'
 
     features, declared = [], []
     for mid in chosen:
         m = manifests[mid]
         config, menu = m.get('config'), m.get('menu')
         keys = [v['key'] for v in config['values']] if config else []
-        shows = {r['show'] for r in ((menu, *menu.get('rows', ())) if menu else ()) if 'show' in r}
+        shows = {r['show'] for r in _menu_rows(menu) if 'show' in r}
         declared += [f'void {n}(const uint8_t *values, char out[Z8_FEATURE_TEXT]);' for n in sorted(shows)]
-        rows, root = 'NULL', '{{NULL, NULL, NULL, NULL}, {NULL, NULL, NULL, NULL}, NULL, NULL, 0, 0, 0}'
+        rows, root = 'NULL', '{{NULL, NULL, NULL, NULL}, {NULL, NULL, NULL, NULL}, NULL, NULL, NULL, 0, 0, 0, 0}'
         page = menu.get('rows', []) if menu else []
         if page:
-            entries = [row(r, keys) for r in page]
+            entries = []
+            for r in page:
+                sub = r.get('rows', [])
+                if sub:
+                    sub_entries = [row(sr, keys) for sr in sub]
+                    sub_name = f's{len(out)}'
+                    out.append(f'static const Z8FeatureRow {sub_name}[] = {{\n    ' + ',\n    '.join(sub_entries) + '\n};')
+                    entries.append(row(r, keys, True, sub_name, len(sub)))
+                else:
+                    entries.append(row(r, keys))
             rows = f'r{len(out)}'
             out.append(f'static const Z8FeatureRow {rows}[] = {{\n    ' + ',\n    '.join(entries) + '\n};')
         if menu:

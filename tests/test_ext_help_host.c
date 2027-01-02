@@ -122,7 +122,7 @@ static void test_setting_lists(void) {
                 assert(!!(mask & (1u << 2)) == (!birds && master && !link));
                 assert(!!(mask & (1u << 12)) == !birds);
             }
-    assert(row_options(VIEW_AF_OPT, 0, 12, &s, &options));
+    assert(row_options(VIEW_AF_OPT, 0, 0, 12, &s, &options));
     assert(options.count == 4 && options.selected == 2 && c2_modes[2] == Z8_AF_C2_PEOPLE);
     for (unsigned i = 0; i < options.count; i++) assert(c2_modes[i] != Z8_AF_C2_RETIRED);
     assert(view_row_count(VIEW_FILMSIM, 0, &s) == 8);
@@ -136,7 +136,7 @@ static void test_setting_lists(void) {
     for (unsigned view = 0; view < VIEW_OPTIONS; ++view) {
         for (unsigned i = 0; i < view_row_count(view, 0, &s); ++i) {
             unsigned id = menu_key(view, i, &s);
-            if (!row_options(view, 0, id, &s, &options)) continue;
+            if (!row_options(view, 0, 0, id, &s, &options)) continue;
             assert(options.selected < options.count && options.count >= 2);
             u.view = VIEW_OPTIONS;
             u.options = options;
@@ -155,7 +155,7 @@ static void test_row_summaries(void) {
     ExtUiCtx u = {.view = VIEW_LIVE};
     WBuf b;
     ExtOptions options;
-    assert(row_options(VIEW_LIVE, 0, 2, &snap, &options));
+    assert(row_options(VIEW_LIVE, 0, 0, 2, &snap, &options));
     assert(same(pick4(option_label(&options, 1), EXT_LANG_EN), u"Android Motion Photo"));
     for (unsigned l = 0; l < 4; ++l) {
         u.view = VIEW_LIVE;
@@ -249,13 +249,13 @@ static void test_modules(void) {
             u.view = VIEW_FEATURE;
             u.feature = i;
             assert(view_title(&u) == &z8_features[i].root.title);
-            assert(row_options(u.view, u.feature, 1, &snap, &o));
+            assert(row_options(u.view, u.feature, 0, 1, &snap, &o));
             assert(o.module == &z8_features[i].rows[0]);
         } else if (i % 3 == 2) {
-            assert(row_options(VIEW_MORE, 0, key, &snap, &o));
+            assert(row_options(VIEW_MORE, 0, 0, key, &snap, &o));
             assert(o.module == &z8_features[i].root);
         } else {
-            assert(!row_options(VIEW_MORE, 0, key, &snap, &o));
+            assert(!row_options(VIEW_MORE, 0, 0, key, &snap, &o));
             assert(z8_features[i].root.toggle);
         }
     }
@@ -275,7 +275,7 @@ static void test_modules(void) {
 
 #else
 
-/* The order in the runner. Burst pre-capture has no menu. */
+/* The order in the runner. c-burst has no menu. */
 enum { HS_RATE, VIDEO_DUAL, DX_FX, DX_FX_SIM, GYROFLOW, AIRDROP, MENU_MODULES };
 
 static uint8_t applied[MENU_MODULES][2];
@@ -334,14 +334,14 @@ static void test_last_settings(void) {
     assert(card_reads == 2 * MENU_MODULES && !card_writes);
     assert(!applied[AIRDROP][0] && !applied[GYROFLOW][0]);
     assert(airdrop->toggle && airdrop->count == 2);
-    assert(!row_options(VIEW_ROOT, 0, ad_row, &snap, &options));
+    assert(!row_options(VIEW_ROOT, 0, 0, ad_row, &snap, &options));
     format_row(&u, &snap, ad_row, EXT_LANG_EN, &b);
     assert(b.toggle == 1 && !b.arrow && same(b.buf, u"AirDrop: Off"));
     z8_features_select(AIRDROP, airdrop, 2);
     assert(!applied[AIRDROP][0] && z8_features_save() == 0);
 
     /* Gyroflow opens a three-choice list. AirDrop switches directly in the root. */
-    assert(row_options(VIEW_ROOT, 0, gyro_row, &snap, &options));
+    assert(row_options(VIEW_ROOT, 0, 0, gyro_row, &snap, &options));
     assert(options.module == &z8_features[GYROFLOW].root && options.count == 3 && !options.selected);
     assert(same(pick4(option_label(&options, 2), EXT_LANG_EN), u"Raw gyro"));
     z8_features_select(GYROFLOW, options.module, 2);
@@ -358,7 +358,7 @@ static void test_last_settings(void) {
     z8_features_off();
     assert(!applied[GYROFLOW][0] && !applied[AIRDROP][0]);
     z8_features_load();
-    assert(row_options(VIEW_ROOT, 0, gyro_row, &snap, &options) && options.selected == 2);
+    assert(row_options(VIEW_ROOT, 0, 0, gyro_row, &snap, &options) && options.selected == 2);
     assert(applied[GYROFLOW][0] == 2 && applied[AIRDROP][0] == 1);
     z8_features_press(AIRDROP, airdrop);
     assert(z8_features_save() == 1 && !strcmp(card_last, "AIRDROP0.CFG"));
@@ -441,10 +441,10 @@ static void test_modules(void) {
 
     const Z8FeatureRow *proxy = &z8_features[VIDEO_DUAL].rows[0];
     ExtOptions options;
-    assert(row_options(VIEW_FEATURE, VIDEO_DUAL, 1, &snap, &options));
+    assert(row_options(VIEW_FEATURE, VIDEO_DUAL, 0, 1, &snap, &options));
     assert(options.module == proxy && options.count == 4);
-    assert(row_options(VIEW_FEATURE, VIDEO_DUAL, 2, &snap, &options));
-    assert(!row_options(VIEW_ROOT, 0, 8 + DX_FX, &snap, &options));
+    assert(row_options(VIEW_FEATURE, VIDEO_DUAL, 0, 2, &snap, &options));
+    assert(!row_options(VIEW_ROOT, 0, 0, 8 + DX_FX, &snap, &options));
     z8_features_select(VIDEO_DUAL, proxy, 3);
     assert(applied[VIDEO_DUAL][0] == 3);
     z8_features_select(VIDEO_DUAL, proxy, 4);
@@ -457,12 +457,96 @@ static void test_modules(void) {
 
 #endif
 
+#ifdef BP_SUBPAGE
+static uint8_t bp_applied[13];
+void bp_config_apply(const uint8_t *v) { memcpy(bp_applied, v, sizeof bp_applied); }
+
+static void test_bp_subpage_native(void) {
+    ExtSnapshot snap = {0};
+    ExtUiCtx u = {0};
+    ExtOptions options;
+    WBuf b;
+    uint32_t cnt = 0u;
+
+    assert(z8_feature_menus == 1u);
+    card_format();
+    z8_features_load();
+
+    /* Bounds defense in view_row_count() and help_for_row() / help_for_feature(). */
+    assert(view_row_count(VIEW_FEATURE, 0, &snap) == 3u);
+    assert(view_row_count(VIEW_FEATURE, 99, &snap) == 0u);
+    assert(help_for_row(VIEW_FEATURE, 99, 1, 0, 0) == &k_help);
+    assert(help_for_feature(0, 0, 0) == &help_labels[H_back]);
+    assert(help_for_feature(0, 0, 4) == &k_help);
+    assert(help_for_feature(99, 0, 1) == &k_help);
+
+    /* Top feature page (feature_sub == 0): Master toggle + CH Speeds link + CL Speeds link. */
+    u.view = VIEW_FEATURE;
+    u.feature = 0u;
+    u.feature_sub = 0u;
+    assert(view_position(&u) == &u.positions[VIEW_FEATURE]);
+    assert(feature_rows(0, 0, &cnt) == z8_features[0].rows && cnt == 3u);
+    assert(same(pick4(view_title(&u), EXT_LANG_EN), u"CL/CH Pre-Capture"));
+    assert(help_for_feature(0, 0, 1) == &z8_features[0].rows[0].help);
+    assert(help_for_feature(0, 0, 2) == &z8_features[0].rows[1].help);
+    assert(help_for_feature(0, 0, 3) == &z8_features[0].rows[2].help);
+
+    format_row(&u, &snap, 1, EXT_LANG_EN, &b);
+    assert(b.toggle == 1 && !b.arrow && same(b.buf, u"CL/CH Pre-Capture: Off"));
+    format_row(&u, &snap, 2, EXT_LANG_EN, &b);
+    assert(!b.toggle && b.arrow == 1 && same(b.buf, u"CH Speeds: Stock"));
+    format_row(&u, &snap, 3, EXT_LANG_EN, &b);
+    assert(!b.toggle && b.arrow == 1 && same(b.buf, u"CL Speeds: Stock"));
+
+    /* Enter CH Speeds sub-page (feature_sub == 2): 4 CH toggle rows. */
+    u.feature_sub = 2u;
+    assert(view_position(&u) == &u.feature_sub_pos);
+    assert(feature_rows(0, 2, &cnt) == z8_features[0].rows[1].rows && cnt == 4u);
+    assert(same(pick4(view_title(&u), EXT_LANG_EN), u"CH Speeds"));
+    assert(help_for_feature(0, 2, 0) == &help_labels[H_back]);
+    assert(help_for_feature(0, 2, 1) == &z8_features[0].rows[1].rows[0].help);
+    assert(help_for_feature(0, 2, 4) == &z8_features[0].rows[1].rows[3].help);
+    assert(help_for_feature(0, 2, 5) == &k_help);
+    assert(!row_options(VIEW_FEATURE, 0, 2, 1, &snap, &options));
+    format_row(&u, &snap, 1, EXT_LANG_EN, &b);
+    assert(b.toggle == 1 && !b.arrow && same(b.buf, u"CH 20 fps: Off"));
+
+    /* Toggle CH 20 fps -> CH Speeds shows Custom, CL Speeds remains Stock. */
+    z8_features_press(0, &z8_features[0].rows[1].rows[0]);
+    assert(bp_applied[1] == 1u);
+    format_row(&u, &snap, 1, EXT_LANG_EN, &b);
+    assert(b.toggle == 2 && !b.arrow && same(b.buf, u"CH 20 fps: On"));
+
+    u.feature_sub = 0u;
+    format_row(&u, &snap, 2, EXT_LANG_EN, &b);
+    assert(b.arrow == 1 && same(b.buf, u"CH Speeds: Custom"));
+    format_row(&u, &snap, 3, EXT_LANG_EN, &b);
+    assert(b.arrow == 1 && same(b.buf, u"CL Speeds: Stock"));
+
+    /* Enter CL Speeds sub-page (feature_sub == 3): 8 CL toggle rows. */
+    u.feature_sub = 3u;
+    assert(feature_rows(0, 3, &cnt) == z8_features[0].rows[2].rows && cnt == 8u);
+    assert(same(pick4(view_title(&u), EXT_LANG_ZH_CN), u"CL 档位"));
+    assert(help_for_feature(0, 3, 1) == &z8_features[0].rows[2].rows[0].help);
+    assert(help_for_feature(0, 3, 8) == &z8_features[0].rows[2].rows[7].help);
+    assert(help_for_feature(0, 3, 9) == &k_help);
+    format_row(&u, &snap, 1, EXT_LANG_EN, &b);
+    assert(b.toggle == 1 && !b.arrow && same(b.buf, u"CL 10 fps: Off"));
+    format_row(&u, &snap, 8, EXT_LANG_EN, &b);
+    assert(b.toggle == 1 && !b.arrow && same(b.buf, u"CL 1 fps: Off"));
+}
+#endif
+
 int main(void) {
     test_help();
     test_setting_lists();
     test_row_summaries();
     test_main_list();
+#ifdef BP_SUBPAGE
+    test_bp_subpage_native();
+#else
     test_modules();
+#endif
     printf("PASS: menu rows, help and row texts with %u modules\n", (unsigned)z8_feature_menus);
     return 0;
 }

@@ -37,6 +37,10 @@ D3 = {1: 300, 2: 500, 3: 1000}
 JOB_SIZE, JOB_COUNT = 0x4000, 200                       # a job's memory is used again, as in the camera
 
 SAVED = [A.UC_ARM64_REG_X18, *range(A.UC_ARM64_REG_X19, A.UC_ARM64_REG_X28 + 1), A.UC_ARM64_REG_X29, A.UC_ARM64_REG_LR, A.UC_ARM64_REG_SP]
+CFG_BUF = TABLE + 0xF00
+CFG_COUNT = 13
+ALL_ON = bytes([1] * CFG_COUNT)
+ALL_OFF = bytes([0] * CFG_COUNT)
 
 
 def load(build, cache={}):
@@ -54,7 +58,7 @@ def load(build, cache={}):
 
 
 class Camera:
-    def __init__(self, build, pre, speed=20, kind=1):
+    def __init__(self, build, pre, speed=20, kind=1, cfg=ALL_ON):
         self.sym, main, (lo, hi) = load(build)
         self.state, self.system = self.sym['bp_session_state'], self.sym['g_system']
         self.cpu = cpu = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
@@ -107,6 +111,12 @@ class Camera:
         self.write(0xA02850000, struct.pack('<I4xI4xQ', 8, 1, 0xA02850100))
         self.write(0xA02850100, struct.pack('<Q', 0xA02850200))
         self.screen()
+        if cfg is not None:
+            self.apply_config(cfg)
+
+    def apply_config(self, values):
+        self.write(CFG_BUF, bytes(values))
+        self.call(self.sym['bp_config_apply'], CFG_BUF)
 
     def screen(self, view=3, page=LIVE_VIEW, ready=1, playback=0):
         self.poke(0xA02842828 + 0x54, view)
@@ -495,7 +505,7 @@ def shutter(build):
         assert started(cam, 3000) is None
         release(cam)
     # It gets dark during the half-press: the last exposure of a press is still kept.
-    cam = Camera(build, 2, 8)
+    cam = Camera(build, 2, 8, 0)
     cam.half_line(1)
     run(cam, 1000)
     cam.shutter = (24, 72)
@@ -628,8 +638,91 @@ def surface(build):
     print('sound, release indicator, icon, buttons: ok')
 
 
+def config_menu(build):
+    """Runtime menu switches: default off, per-(kind, speed) gating, fail-closed, and mid-session stability."""
+    # Boot default (without calling bp_config_apply): stock behaviour, no icon, no PIN_FULL.
+    cam = Camera(build, 2, 20, 1, cfg=None)
+    assert cam.call(cam.sym['bp_pre_ms'], 0) == 0
+    cam.half_line(1)
+    assert cam.lines == STOCK and not cam.timer and cam.peek(cam.state) == 0
+    cam.half_line(0)
+
+    # Master off with all speed toggles on: stays stock, and even un-metered half-press starts no timer.
+    cam = Camera(build, 2, 20, 1, cfg=bytes([0] + [1] * (CFG_COUNT - 1)))
+    assert cam.call(cam.sym['bp_pre_ms'], 0) == 0
+    cam.half_line(1)
+    assert cam.lines == STOCK and not cam.timer and cam.peek(cam.state) == 0
+    cam.half_line(0)
+    cam.lines.clear()
+    cam.shutter = (0, 0)
+    cam.half_line(1)
+    assert cam.lines == STOCK and not cam.timer and cam.peek(cam.state) == 0
+    cam.half_line(0)
+
+    # Boot-race safety: before bp_config_apply() runs, un-metered half-press waits for config rather than dropping.
+    cam = Camera(build, 2, 20, 1, cfg=None)
+    cam.shutter = (0, 0)
+    cam.half_line(1)
+    assert cam.timer
+    cam.apply_config(ALL_ON)
+    cam.shutter = (24, 240)
+    assert started(cam, 600) is not None
+    release(cam)
+
+    # Master on + all speeds on except CH 20: CH 20 stays stock, CH 15 pre-captures.
+    no_ch20 = bytearray(ALL_ON)
+    no_ch20[1] = 0
+    cam = Camera(build, 2, 20, 1, cfg=no_ch20)
+    assert cam.call(cam.sym['bp_pre_ms'], 0) == 0
+    cam.half_line(1)
+    assert cam.lines == STOCK and not cam.timer and cam.peek(cam.state) == 0
+    cam.half_line(0)
+    cam = Camera(build, 2, 15, 1, cfg=no_ch20)
+    assert cam.call(cam.sym['bp_pre_ms'], 0) == 500
+    cam.half_line(1)
+    assert started(cam, 0) == 0
+    release(cam)
+
+    # CL 10 and CH 10 are independent.
+    cl10_only = bytearray(ALL_OFF); cl10_only[0] = 1; cl10_only[5] = 1
+    ch10_only = bytearray(ALL_OFF); ch10_only[0] = 1; ch10_only[4] = 1
+    assert Camera(build, 2, 10, 0, cfg=cl10_only).call(load(build)[0]['bp_pre_ms'], 0) == 500
+    assert Camera(build, 2, 10, 1, cfg=cl10_only).call(load(build)[0]['bp_pre_ms'], 0) == 0
+    assert Camera(build, 2, 10, 0, cfg=ch10_only).call(load(build)[0]['bp_pre_ms'], 0) == 0
+    assert Camera(build, 2, 10, 1, cfg=ch10_only).call(load(build)[0]['bp_pre_ms'], 0) == 500
+
+    # Unlisted (kind, speed) and invalid config byte fail closed to 0.
+    assert Camera(build, 2, 8, 1, cfg=ALL_ON).call(load(build)[0]['bp_pre_ms'], 0) == 0
+    assert Camera(build, 2, 7, 0, cfg=ALL_ON).call(load(build)[0]['bp_pre_ms'], 0) == 0
+    bad = bytearray(ALL_ON); bad[1] = 2
+    assert Camera(build, 2, 20, 1, cfg=bad).call(load(build)[0]['bp_pre_ms'], 0) == 0
+
+    # Mid-session config disable keeps active session and green-dot PRE icon; next half-press stays stock.
+    cam = Camera(build, 2, 20, 1, cfg=ALL_ON)
+    cam.cpu.hook_add(UC_HOOK_CODE, cam.native, lambda *_: 0, 0x40F7AFEC, 0x40F7AFEC)
+    cam.half_line(1)
+    assert cam.lines == BURST and cam.peek(cam.state) == 0x42500001
+    assert cam.call(cam.sym['bp_icon']) == 3
+    cam.apply_config(ALL_OFF)
+    assert cam.call(cam.sym['bp_icon']) == 3             # active session keeps green-dot PRE icon
+    cam.time += 100 * MS; cam.tick(); cam.shoot(0, 0); cam.engine()
+    run(cam, 700); cam.engine()                          # photo 0 ages out past 500 ms window
+    cam.full_line(1)
+    cam.time += 100 * MS; cam.tick(); cam.shoot(1, 1); cam.engine()
+    cam.full_line(0)
+    cam.time += 100 * MS; cam.tick(); cam.shoot(2, 2); cam.engine()
+    release(cam)
+    run(cam, 600); cam.engine()
+    assert cam.developed == [1] and cam.dropped == [0, 2], (cam.developed, cam.dropped)
+    assert cam.call(cam.sym['bp_icon']) == 0             # idle with config off hides PRE icon
+    cam.lines.clear()
+    cam.half_line(1)
+    assert cam.lines == STOCK and not cam.timer and cam.peek(cam.state) == 0
+    print('config menu switches: default off, per-speed gating, fail-closed, mid-session stability: ok')
+
+
 def check(build, seconds):
-    for part in (contact, gui_waits, cores, shutter, screens, power_on, one_start, picture, surface):
+    for part in (config_menu, contact, gui_waits, cores, shutter, screens, power_on, one_start, picture, surface):
         part(build)
     for d3 in D3:
         long_and_short(build, seconds if d3 == 2 else 60, d3, 20, 1)
@@ -703,7 +796,7 @@ def check(build, seconds):
     print('photos submitted after the release: dropped until the next press')
 
     # 1/8 s: the photo that is being exposed when the button is let go is kept.
-    cam = Camera(build, 2, 8)
+    cam = Camera(build, 2, 8, 0)
     cam.shutter = (24, 72)
     cam.half_line(1)
     start = cam.time

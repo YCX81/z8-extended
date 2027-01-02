@@ -4,6 +4,307 @@
   "units": ["bp_mode.c", "bp_session.c", "bp_ui.c", "bp_hooks.S"],
   "include": ["."],
   "exports": [],
+  "config": {
+    "magic": "ZBP1",
+    "apply": "bp_config_apply",
+    "values": [
+      {
+        "key": "enable",
+        "max": 1
+      },
+      {
+        "key": "ch_20",
+        "max": 1
+      },
+      {
+        "key": "ch_15",
+        "max": 1
+      },
+      {
+        "key": "ch_12",
+        "max": 1
+      },
+      {
+        "key": "ch_10",
+        "max": 1
+      },
+      {
+        "key": "cl_10",
+        "max": 1
+      },
+      {
+        "key": "cl_8",
+        "max": 1
+      },
+      {
+        "key": "cl_6",
+        "max": 1
+      },
+      {
+        "key": "cl_5",
+        "max": 1
+      },
+      {
+        "key": "cl_4",
+        "max": 1
+      },
+      {
+        "key": "cl_3",
+        "max": 1
+      },
+      {
+        "key": "cl_2",
+        "max": 1
+      },
+      {
+        "key": "cl_1",
+        "max": 1
+      }
+    ]
+  },
+  "menu": {
+    "title": {
+      "en": "CL/CH Pre-Capture",
+      "sc": "CL/CH 预拍摄",
+      "tc": "CL/CH 預拍攝",
+      "ja": "CL/CH プリキャプチャ"
+    },
+    "help": {
+      "en": "Configure CL/CH RAW pre-capture.\nRequires stock d3 and master\nswitch both On. C15/C30 stay\ncontrolled by stock d3.",
+      "sc": "配置 CL/CH RAW 预拍摄档位。\n需同时开启原厂 d3 与总开关。\nC15/C30 仍只受原厂 d3 控制。",
+      "tc": "設定 CL/CH RAW 預拍攝檔位。\n需同時開啟原廠 d3 與總開關。\nC15/C30 仍只受原廠 d3 控制。",
+      "ja": "CL/CH RAW プリキャプチャ設定。\n純正 d3 と全体スイッチの両方が\nON のとき有効。C15/C30 は\n純正 d3 のまま動作します。"
+    },
+    "rows": [
+      {
+        "key": "enable",
+        "title": {
+          "en": "CL/CH Pre-Capture",
+          "sc": "CL/CH 预拍总开关",
+          "tc": "CL/CH 預拍總開關",
+          "ja": "CL/CH プリキャプチャ有効"
+        },
+        "help": {
+          "en": "Master switch for CL/CH RAW\npre-capture. Needs stock d3 On\nand current speed row On.\nOff returns CL/CH to stock.",
+          "sc": "CL/CH RAW 预拍摄总开关。\n需同时开启原厂 d3 与当前速度\n档位才生效。关闭时 CL/CH 回退\n原厂普通连拍。",
+          "tc": "CL/CH RAW 預拍攝總開關。\n需同時開啟原廠 d3 與目前速度\n檔位才生效。關閉時 CL/CH 回退\n原廠普通連拍。",
+          "ja": "CL/CH RAW プリキャプチャの\n全体スイッチ。純正 d3 と現在の\n速度項目の両方が ON で有効。\nOFF で純正連写に戻ります。"
+        }
+      },
+      {
+        "title": {
+          "en": "CH Speeds",
+          "sc": "CH 档位",
+          "tc": "CH 檔位",
+          "ja": "CH 速度"
+        },
+        "help": {
+          "en": "Choose which CH speeds allow\npre-capture (20 / 15 / 12 / 10\nfps). Needs stock d3 and master\nswitch both On.",
+          "sc": "选择允许预拍的 CH 速度档位\n（20 / 15 / 12 / 10 张/秒）。\n需同时开启原厂 d3 与总开关。",
+          "tc": "選擇允許預拍的 CH 速度檔位\n（20 / 15 / 12 / 10 張/秒）。\n需同時開啟原廠 d3 與總開關。",
+          "ja": "プリキャプチャを許可する CH\n速度（20/15/12/10 コマ/秒）\nを選択。純正 d3 と全体 ON が\n必要です。"
+        },
+        "rows": [
+          {
+            "key": "ch_20",
+            "title": {
+              "en": "CH 20 fps",
+              "sc": "CH 20 张/秒",
+              "tc": "CH 20 張/秒",
+              "ja": "CH 20 コマ/秒"
+            },
+            "help": {
+              "en": "Allow pre-capture at CH 20 fps.\nNeeds stock d3 and master On.\nPre-capture is 0.5 s max here,\neven with d3 at 1 s.",
+              "sc": "在 CH 20 张/秒档启用预拍。\n需同时开启原厂 d3 与总开关。\n此档预拍上限为 0.5 秒（d3 选\n1 秒时亦同）。",
+              "tc": "在 CH 20 張/秒檔啟用預拍。\n需同時開啟原廠 d3 與總開關。\n此檔預拍上限為 0.5 秒（d3 選\n1 秒時亦同）。",
+              "ja": "CH 20 コマ/秒でプリキャプチャ\nを許可。純正 d3 と全体 ON が\n必要。この速度は d3 が 1 秒で\nも最大 0.5 秒です。"
+            }
+          },
+          {
+            "key": "ch_15",
+            "title": {
+              "en": "CH 15 fps",
+              "sc": "CH 15 张/秒",
+              "tc": "CH 15 張/秒",
+              "ja": "CH 15 コマ/秒"
+            },
+            "help": {
+              "en": "Allow pre-capture at CH 15 fps.\nNeeds stock d3 and master On.\nOff uses stock CH burst.",
+              "sc": "在 CH 15 张/秒档启用预拍。\n需同时开启原厂 d3 与总开关。\n关闭时此档回退原厂普通连拍。",
+              "tc": "在 CH 15 張/秒檔啟用預拍。\n需同時開啟原廠 d3 與總開關。\n關閉時此檔回退原廠普通連拍。",
+              "ja": "CH 15 コマ/秒でプリキャプチャ\nを許可。純正 d3 と全体 ON が\n必要。OFF は純正 CH 連写です。"
+            }
+          },
+          {
+            "key": "ch_12",
+            "title": {
+              "en": "CH 12 fps",
+              "sc": "CH 12 张/秒",
+              "tc": "CH 12 張/秒",
+              "ja": "CH 12 コマ/秒"
+            },
+            "help": {
+              "en": "Allow pre-capture at CH 12 fps.\nNeeds stock d3 and master On.\nOff uses stock CH burst.",
+              "sc": "在 CH 12 张/秒档启用预拍。\n需同时开启原厂 d3 与总开关。\n关闭时此档回退原厂普通连拍。",
+              "tc": "在 CH 12 張/秒檔啟用預拍。\n需同時開啟原廠 d3 與總開關。\n關閉時此檔回退原廠普通連拍。",
+              "ja": "CH 12 コマ/秒でプリキャプチャ\nを許可。純正 d3 と全体 ON が\n必要。OFF は純正 CH 連写です。"
+            }
+          },
+          {
+            "key": "ch_10",
+            "title": {
+              "en": "CH 10 fps",
+              "sc": "CH 10 张/秒",
+              "tc": "CH 10 張/秒",
+              "ja": "CH 10 コマ/秒"
+            },
+            "help": {
+              "en": "Allow pre-capture at CH 10 fps.\nIndependent from CL 10 fps.\nNeeds stock d3 and master On.\nOff uses stock CH burst.",
+              "sc": "在 CH 10 张/秒档启用预拍\n（与 CL 10 独立）。\n需同时开启原厂 d3 与总开关。",
+              "tc": "在 CH 10 張/秒檔啟用預拍\n（與 CL 10 獨立）。\n需同時開啟原廠 d3 與總開關。",
+              "ja": "CH 10 コマ/秒のプリキャプチャ\n（CL 10 とは独立）。\n純正 d3 と全体 ON が必要です。"
+            }
+          }
+        ]
+      },
+      {
+        "title": {
+          "en": "CL Speeds",
+          "sc": "CL 档位",
+          "tc": "CL 檔位",
+          "ja": "CL 速度"
+        },
+        "help": {
+          "en": "Choose which CL speeds allow\npre-capture (10 / 8 / 6 / 5 /\n4 / 3 / 2 / 1 fps). Needs stock\nd3 and master switch both On.",
+          "sc": "选择允许预拍的 CL 速度档位\n（10 / 8 / 6 / 5 / 4 / 3 / 2 /\n1 张/秒）。需同时开启原厂 d3\n与总开关。",
+          "tc": "選擇允許預拍的 CL 速度檔位\n（10 / 8 / 6 / 5 / 4 / 3 / 2 /\n1 張/秒）。需同時開啟原廠 d3\n與總開關。",
+          "ja": "プリキャプチャを許可する CL\n速度（10/8/6/5/4/3/2/1 コマ/\n秒）を選択。純正 d3 と全体 ON\nが必要です。"
+        },
+        "rows": [
+          {
+            "key": "cl_10",
+            "title": {
+              "en": "CL 10 fps",
+              "sc": "CL 10 张/秒",
+              "tc": "CL 10 張/秒",
+              "ja": "CL 10 コマ/秒"
+            },
+            "help": {
+              "en": "Allow pre-capture at CL 10 fps.\nIndependent from CH 10 fps.\nNeeds stock d3 and master On.\nOff uses stock CL burst.",
+              "sc": "在 CL 10 张/秒档启用预拍\n（与 CH 10 独立）。\n需同时开启原厂 d3 与总开关。",
+              "tc": "在 CL 10 張/秒檔啟用預拍\n（與 CH 10 獨立）。\n需同時開啟原廠 d3 與總開關。",
+              "ja": "CL 10 コマ/秒のプリキャプチャ\n（CH 10 とは独立）。\n純正 d3 と全体 ON が必要です。"
+            }
+          },
+          {
+            "key": "cl_8",
+            "title": {
+              "en": "CL 8 fps",
+              "sc": "CL 8 张/秒",
+              "tc": "CL 8 張/秒",
+              "ja": "CL 8 コマ/秒"
+            },
+            "help": {
+              "en": "Allow pre-capture at CL 8 fps.\nNeeds stock d3 and master On.\nOff uses stock CL burst.",
+              "sc": "在 CL 8 张/秒档启用预拍。\n需同时开启原厂 d3 与总开关。\n关闭时此档回退原厂普通连拍。",
+              "tc": "在 CL 8 張/秒檔啟用預拍。\n需同時開啟原廠 d3 與總開關。\n關閉時此檔回退原廠普通連拍。",
+              "ja": "CL 8 コマ/秒でプリキャプチャ\nを許可。純正 d3 と全体 ON が\n必要。OFF は純正 CL 連写です。"
+            }
+          },
+          {
+            "key": "cl_6",
+            "title": {
+              "en": "CL 6 fps",
+              "sc": "CL 6 张/秒",
+              "tc": "CL 6 張/秒",
+              "ja": "CL 6 コマ/秒"
+            },
+            "help": {
+              "en": "Allow pre-capture at CL 6 fps.\nNeeds stock d3 and master On.\nOff uses stock CL burst.",
+              "sc": "在 CL 6 张/秒档启用预拍。\n需同时开启原厂 d3 与总开关。\n关闭时此档回退原厂普通连拍。",
+              "tc": "在 CL 6 張/秒檔啟用預拍。\n需同時開啟原廠 d3 與總開關。\n關閉時此檔回退原廠普通連拍。",
+              "ja": "CL 6 コマ/秒でプリキャプチャ\nを許可。純正 d3 と全体 ON が\n必要。OFF は純正 CL 連写です。"
+            }
+          },
+          {
+            "key": "cl_5",
+            "title": {
+              "en": "CL 5 fps",
+              "sc": "CL 5 张/秒",
+              "tc": "CL 5 張/秒",
+              "ja": "CL 5 コマ/秒"
+            },
+            "help": {
+              "en": "Allow pre-capture at CL 5 fps.\nNeeds stock d3 and master On.\nOff uses stock CL burst.",
+              "sc": "在 CL 5 张/秒档启用预拍。\n需同时开启原厂 d3 与总开关。\n关闭时此档回退原厂普通连拍。",
+              "tc": "在 CL 5 張/秒檔啟用預拍。\n需同時開啟原廠 d3 與總開關。\n關閉時此檔回退原廠普通連拍。",
+              "ja": "CL 5 コマ/秒でプリキャプチャ\nを許可。純正 d3 と全体 ON が\n必要。OFF は純正 CL 連写です。"
+            }
+          },
+          {
+            "key": "cl_4",
+            "title": {
+              "en": "CL 4 fps",
+              "sc": "CL 4 张/秒",
+              "tc": "CL 4 張/秒",
+              "ja": "CL 4 コマ/秒"
+            },
+            "help": {
+              "en": "Allow pre-capture at CL 4 fps.\nNeeds stock d3 and master On.\nOff uses stock CL burst.",
+              "sc": "在 CL 4 张/秒档启用预拍。\n需同时开启原厂 d3 与总开关。\n关闭时此档回退原厂普通连拍。",
+              "tc": "在 CL 4 張/秒檔啟用預拍。\n需同時開啟原廠 d3 與總開關。\n關閉時此檔回退原廠普通連拍。",
+              "ja": "CL 4 コマ/秒でプリキャプチャ\nを許可。純正 d3 と全体 ON が\n必要。OFF は純正 CL 連写です。"
+            }
+          },
+          {
+            "key": "cl_3",
+            "title": {
+              "en": "CL 3 fps",
+              "sc": "CL 3 张/秒",
+              "tc": "CL 3 張/秒",
+              "ja": "CL 3 コマ/秒"
+            },
+            "help": {
+              "en": "Allow pre-capture at CL 3 fps.\nNeeds stock d3 and master On.\nOff uses stock CL burst.",
+              "sc": "在 CL 3 张/秒档启用预拍。\n需同时开启原厂 d3 与总开关。\n关闭时此档回退原厂普通连拍。",
+              "tc": "在 CL 3 張/秒檔啟用預拍。\n需同時開啟原廠 d3 與總開關。\n關閉時此檔回退原廠普通連拍。",
+              "ja": "CL 3 コマ/秒でプリキャプチャ\nを許可。純正 d3 と全体 ON が\n必要。OFF は純正 CL 連写です。"
+            }
+          },
+          {
+            "key": "cl_2",
+            "title": {
+              "en": "CL 2 fps",
+              "sc": "CL 2 张/秒",
+              "tc": "CL 2 張/秒",
+              "ja": "CL 2 コマ/秒"
+            },
+            "help": {
+              "en": "Allow pre-capture at CL 2 fps.\nNeeds stock d3 and master On.\nOff uses stock CL burst.",
+              "sc": "在 CL 2 张/秒档启用预拍。\n需同时开启原厂 d3 与总开关。\n关闭时此档回退原厂普通连拍。",
+              "tc": "在 CL 2 張/秒檔啟用預拍。\n需同時開啟原廠 d3 與總開關。\n關閉時此檔回退原廠普通連拍。",
+              "ja": "CL 2 コマ/秒でプリキャプチャ\nを許可。純正 d3 と全体 ON が\n必要。OFF は純正 CL 連写です。"
+            }
+          },
+          {
+            "key": "cl_1",
+            "title": {
+              "en": "CL 1 fps",
+              "sc": "CL 1 张/秒",
+              "tc": "CL 1 張/秒",
+              "ja": "CL 1 コマ/秒"
+            },
+            "help": {
+              "en": "Allow pre-capture at CL 1 fps.\nNeeds stock d3 and master On.\nOff uses stock CL burst.",
+              "sc": "在 CL 1 张/秒档启用预拍。\n需同时开启原厂 d3 与总开关。\n关闭时此档回退原厂普通连拍。",
+              "tc": "在 CL 1 張/秒檔啟用預拍。\n需同時開啟原廠 d3 與總開關。\n關閉時此檔回退原廠普通連拍。",
+              "ja": "CL 1 コマ/秒でプリキャプチャ\nを許可。純正 d3 と全体 ON が\n必要。OFF は純正 CL 連写です。"
+            }
+          }
+        ]
+      }
+    ]
+  },
   "hooks": [
     {"va": "0x403EC2DC", "stock": "e6372f94", "kind": "BL", "handler": "bp_icon_entry", "why": "PRE icon. Call of 0x40FBA274"},
     {"va": "0x40C00328", "stock": "83ae0494", "kind": "BL", "handler": "bp_wait_entry", "why": "Still pipeline: the engine's task waits for events. Call of 0x40D2BD34"},

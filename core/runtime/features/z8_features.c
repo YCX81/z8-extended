@@ -278,12 +278,33 @@ const uint8_t *z8_feature_icon(uint32_t id, uint32_t *bytes)
     return z8_feature_icons[id - Z8_ICON_FIRST].png;
 }
 
+/* Check whether any value-bearing leaf row inside a sub-page differs from 0.
+ * features.py enforces at most one level of sub-page nesting (no recursion needed). */
+static uint32_t feature_row_any(const Z8FeatureRow *row, const uint8_t *values)
+{
+    uint32_t any = 0;
+
+    if (row->rows && row->row_count) {
+        for (uint32_t i = 0; i < row->row_count; i++) {
+            const Z8FeatureRow *child = &row->rows[i];
+            if (child->count && child->value < Z8_FEATURE_VALUES)
+                any |= values[child->value];
+        }
+        return any;
+    }
+    if (row->count && row->value < Z8_FEATURE_VALUES)
+        return values[row->value];
+    return 0;
+}
+
 uint32_t z8_features_choice(const Z8FeatureRow *row, const uint8_t *values)
 {
     uint32_t any = 0;
 
     if (row->value != Z8_ROW_ANY)
         return values[row->value];
+    if (row->rows && row->row_count)
+        return feature_row_any(row, values) != 0;
     for (uint32_t i = 0; i < Z8_FEATURE_VALUES; i++)
         any |= values[i];
     return any != 0;

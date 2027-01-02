@@ -1,12 +1,30 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /*
- * When a half-press pre-captures: in CL and CH at every speed, for the time of
- * d3 (pre-release burst).  With d3 off, and in every case listed below, the
- * release modes are stock.
+ * When a half-press pre-captures: in CL and CH at the speeds enabled in the
+ * module's menu, for the time of d3 (pre-release burst).  With d3 off, with
+ * the module or current speed off, and in every case listed below, the release
+ * modes are stock.
  */
 #include "bp_fw.h"
 
 #define SLOWEST_MS      125u            /* 1/8 s */
+
+/* Packed bitmask of the 13 menu switches; 0 after start, without a card or in safe mode. */
+static uint32_t bp_cfg_mask;
+
+/* Called by z8_features on any task when settings load, change or reset. */
+void bp_config_apply(const uint8_t *values)
+{
+    __atomic_store_n(&bp_cfg_mask, BP_CFG_APPLIED | bp_cfg_pack(values), __ATOMIC_RELEASE);
+}
+
+/* True once config has been applied at least once and pre-capture is disabled.
+ * Before the first bp_config_apply() (e.g. the boot window between READY and apply),
+ * returns 0 so half-press waits for config instead of dropping pre-capture. */
+int bp_cfg_known_off(void)
+{
+    return __atomic_load_n(&bp_cfg_mask, __ATOMIC_ACQUIRE) == BP_CFG_APPLIED;
+}
 
 /* Something else decides what the shutter does, or a half-press must not shoot. */
 static uint32_t excluded(void)
@@ -42,14 +60,17 @@ int bp_too_early(void)
 uint32_t bp_pre_ms(uint32_t *exposure_ms)
 {
     static const uint16_t d3[4] = { 0, 300, 500, 1000 };
-    uint32_t pre, speed, ms;
+    uint32_t mask, pre, kind, speed, ms;
 
-    if (z8_system_state() != Z8_SYSTEM_READY) return 0;   /* also before the cards have been searched */
+    mask = __atomic_load_n(&bp_cfg_mask, __ATOMIC_ACQUIRE) & ~BP_CFG_APPLIED;
+    if (!mask || z8_system_state() != Z8_SYSTEM_READY) return 0;  /* also before the cards have been searched */
     pre = fw_setting(SET_PRE);
     if (pre - 1u > 2u || fw_setting(SET_PHOTO) != 1u) return 0;
-    if (fw_setting(SET_MODE) != 1u || fw_setting(SET_KIND) > KIND_CH) return 0;
+    if (fw_setting(SET_MODE) != 1u) return 0;
+    kind = fw_setting(SET_KIND);
+    if (kind > KIND_CH) return 0;
     speed = fw_setting(SET_SPEED) + 1u;
-    if (speed - 1u >= SPEED_MAX || excluded()) return 0;
+    if (speed - 1u >= SPEED_MAX || !bp_cfg_mask_allows(mask, kind, speed) || excluded()) return 0;
     ms = bp_exposure_ms();
     if (ms - 1u >= SLOWEST_MS) return 0;
     if (exposure_ms) *exposure_ms = ms;

@@ -30,7 +30,7 @@
 #define SET_HDR         0x07000685u
 #define SET_PIXEL_SHIFT 0x06006200u
 #define SET_MAX_SHOTS   0x06001722u         /* d2 maximum shots per burst */
-#define KIND_CH         1u
+#define KIND_CH         BP_KIND_CH
 #define SPEED_MAX       20u
 #define fw_setting(id)  FW(uint32_t (*)(uint32_t, uint64_t, uint32_t), 0x41012C84)(id, 0x4417945A, 1)
 #define fw_setting_block(id, to, size) \
@@ -126,8 +126,10 @@ static inline uint64_t now_ticks(void)
     return v >> 4;
 }
 
+void bp_config_apply(const uint8_t *values);
 uint32_t bp_exposure_ms(void);
 int bp_too_early(void);
+int bp_cfg_known_off(void);
 uint32_t bp_pre_ms(uint32_t *exposure_ms);
 uint32_t bp_phase(void);            /* 0 = no session, 1 = buffering, 2 = the full press is held */
 

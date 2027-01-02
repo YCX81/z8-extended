@@ -554,7 +554,9 @@ Optional and off by default. Tested briefly on one Z8 (built with NFP): at every
 
 This counts processed frames, not focus accuracy. In dim light `CH` also falls to about 30. During the pre-capture the camera shoots, so the figure of a burst applies; the pre-capture itself has not been measured.
 
-**Use**: `d3` pre-release burst is the only switch. Off: `CL` and `CH` are stock. On: a half-press in `CL` or `CH` takes photos at the chosen speed without a sound (PRE icon with the green dot) and keeps none; a full press keeps the photos from the time of `d3` on until the button is let go. Several full presses in one half-press work. `d2` does not end the burst while the button is held.
+**Menu and defaults**: Open **Setup → Z8 Extensions → CL/CH Pre-Capture** to configure this module. The top page holds three rows: the master switch (**CL/CH Pre-Capture**), **CH Speeds** (sub-page with `CH 20`, `CH 15`, `CH 12`, `CH 10`), and **CL Speeds** (sub-page with `CL 10`, `CL 8`, `CL 6`, `CL 5`, `CL 4`, `CL 3`, `CL 2`, `CL 1`). `CL 10` and `CH 10` are independent. Every switch defaults to **Off** (stock behaviour) after a fresh install, without a card, in Safe Bypass, or after a settings reset. Turn on both the master switch and the speeds you want. Settings persist through `Z8SET` (`BURSTPR0.CFG` / `BURSTPR1.CFG`).
+
+**Use**: `CL` and `CH` pre-capture runs only when stock `d3` pre-release burst, the module master switch, and the current speed row are all On. Stock `C15` and `C30` pre-capture still follow `d3` alone. When the master switch or the current speed row is Off, or when `d3` is Off, `CL` and `CH` stay stock (no PRE icon, no silent shutter override). When all three are On, a half-press in `CL` or `CH` takes photos at the chosen speed without a sound (PRE icon with the green dot) and keeps none; a full press keeps the photos from the time of `d3` on until the button is let go. Several full presses in one half-press work. `d2` does not end the burst while the button is held.
 
 | Speed | `0.3 s` | `0.5 s` | `1 s` |
 | :--- | :--- | :--- | :--- |
@@ -574,7 +576,7 @@ The remaining-shots number at which it stays with `d3` = `1 s`, read on a Z8. It
 
 **RAW recording**: HE★ and lossless compressed both work. The photos wait before they are compressed, so the format does not change how many fit. Tested on one Z8 at 20 frames per second with 0.5 s: with lossless compressed the number also stays at 09 during the half-press, and the photos play back normally. After the full press the burst slows down sooner: after a little over 2 s, with HE★ after about 4 to 5 s (by feel, not timed). Lossless at other speeds has not been tested, and the files have not been checked on a computer.
 
-**A half-press is stock** with a flash that is ready, auto bracketing, multiple exposure, HDR overlay, pixel shift, a running interval timer, focus shift or time-lapse, bulb, time, and shutter speeds slower than 1/8 s; also in Safe Bypass and in `S` and the C modes. The PRE icon is not shown then. From the menu, the playback or the review of a new photo, the pre-capture starts 0.4 s after the shooting screen is back (a review that stays up is waited for 1 s at most); from the `i` menu or another overlay, about 0.4 s after the half-press. After power-on nothing pre-captures until the cards have been searched for `SAFE.FLAG` (3 s at most) and the exposure is metered; a half-press held meanwhile starts then.
+**A half-press is stock** when the module master switch or the current `CL` / `CH` speed row is Off, with a flash that is ready, auto bracketing, multiple exposure, HDR overlay, pixel shift, a running interval timer, focus shift or time-lapse, bulb, time, and shutter speeds slower than 1/8 s; also without a card, in Safe Bypass, and in `S` and the C modes. The PRE icon is not shown then. From the menu, the playback or the review of a new photo, the pre-capture starts 0.4 s after the shooting screen is back (a review that stays up is waited for 1 s at most); from the `i` menu or another overlay, about 0.4 s after the half-press. After power-on nothing pre-captures until the cards have been searched for `SAFE.FLAG` (3 s at most) and the exposure is metered; a half-press held meanwhile starts then.
 
 **How it works**
 
@@ -593,7 +595,7 @@ The remaining-shots number at which it stays with `d3` = `1 s`, read on a Z8. It
 - The battery's "No. of shots" is no exact count of a burst: on a Z8, 7 photos of a CH burst with `d3` off, counted by the stock calls alone, added 1. The kept photos of a session are counted by the same call, so expect far fewer there too.
 - A dropped photo is not in the battery's "No. of shots", but it is in the camera's total number of shots (`ShutterCount` in the photos), which numbers the photos.
 - A dropped photo has used a file number, about 1,200 a minute at 20 frames per second, so the numbers have gaps and a new folder starts every 8 minutes or so.
-- The sensor, the readout and the autofocus work as in a burst while the button is half-pressed, so battery use and heat are those of a burst. With `d3` on this is the case for every half-press in `CL` and `CH`; `AF-ON` alone does not start it.
+- The sensor, the readout and the autofocus work as in a burst while the button is half-pressed, so battery use and heat are those of a burst. When `d3`, the module master switch, and the current `CL` or `CH` speed switch are all on, this is the case for every half-press in that mode; `AF-ON` alone does not start it.
 
 **Tests**: `tests/test_burst_precapture_host.c` (part of `tests/run_host_c_tests.sh`) checks the rules, and `python3 -B tests/check_burst_precapture_arm64.py <build directory>` runs half-presses through a finished build with the stock engine in Unicorn.
 

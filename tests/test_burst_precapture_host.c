@@ -159,6 +159,98 @@ static unsigned half_press(uint64_t start, unsigned seconds, unsigned pre_ms, un
     return waiting;
 }
 
+static void config(void)
+{
+    static const struct { uint32_t kind, speed, idx; } valid[12] = {
+        { BP_KIND_CH, 20, BP_CFG_CH_20 },
+        { BP_KIND_CH, 15, BP_CFG_CH_15 },
+        { BP_KIND_CH, 12, BP_CFG_CH_12 },
+        { BP_KIND_CH, 10, BP_CFG_CH_10 },
+        { BP_KIND_CL, 10, BP_CFG_CL_10 },
+        { BP_KIND_CL,  8, BP_CFG_CL_8  },
+        { BP_KIND_CL,  6, BP_CFG_CL_6  },
+        { BP_KIND_CL,  5, BP_CFG_CL_5  },
+        { BP_KIND_CL,  4, BP_CFG_CL_4  },
+        { BP_KIND_CL,  3, BP_CFG_CL_3  },
+        { BP_KIND_CL,  2, BP_CFG_CL_2  },
+        { BP_KIND_CL,  1, BP_CFG_CL_1  },
+    };
+    uint8_t cfg[BP_CFG_COUNT];
+
+    /* Default all-zero config: every CL and CH speed returns 0. */
+    memset(cfg, 0, sizeof cfg);
+    assert(bp_cfg_pack(cfg) == 0u);
+    for (unsigned k = 0; k < 12; k++) {
+        assert(bp_cfg_index(valid[k].kind, valid[k].speed) == valid[k].idx);
+        assert(!bp_cfg_allows(cfg, valid[k].kind, valid[k].speed));
+    }
+
+    /* Master switch off: even with all per-speed switches on, everything returns 0. */
+    memset(cfg, 1, sizeof cfg);
+    cfg[BP_CFG_ENABLE] = 0;
+    assert(bp_cfg_pack(cfg) == 0u);
+
+    /* Master switch on with all 12 speed switches off also packs to 0 (fast-path short-circuit). */
+    memset(cfg, 0, sizeof cfg);
+    cfg[BP_CFG_ENABLE] = 1;
+    assert(bp_cfg_pack(cfg) == 0u);
+    for (unsigned k = 0; k < 12; k++)
+        assert(!bp_cfg_allows(cfg, valid[k].kind, valid[k].speed));
+
+    /* Master on + all speeds on except CH 20: CH 20 returns 0, all other 11 return 1. */
+    memset(cfg, 1, sizeof cfg);
+    cfg[BP_CFG_CH_20] = 0;
+    for (unsigned k = 0; k < 12; k++)
+        assert(bp_cfg_allows(cfg, valid[k].kind, valid[k].speed) == (valid[k].idx != BP_CFG_CH_20));
+
+    /* CL 10 and CH 10 are strictly independent. */
+    memset(cfg, 0, sizeof cfg);
+    cfg[BP_CFG_ENABLE] = 1;
+    cfg[BP_CFG_CL_10] = 1;
+    assert(bp_cfg_allows(cfg, BP_KIND_CL, 10) && !bp_cfg_allows(cfg, BP_KIND_CH, 10));
+    cfg[BP_CFG_CL_10] = 0;
+    cfg[BP_CFG_CH_10] = 1;
+    assert(!bp_cfg_allows(cfg, BP_KIND_CL, 10) && bp_cfg_allows(cfg, BP_KIND_CH, 10));
+
+    /* Each of the 12 speeds enabled individually activates only that (kind, speed). */
+    for (unsigned target = 0; target < 12; target++) {
+        memset(cfg, 0, sizeof cfg);
+        cfg[BP_CFG_ENABLE] = 1;
+        cfg[valid[target].idx] = 1;
+        for (unsigned k = 0; k < 12; k++)
+            assert(bp_cfg_allows(cfg, valid[k].kind, valid[k].speed) == (k == target));
+    }
+
+    /* Unlisted or invalid (kind, speed) pairs fail closed even when all switches are on. */
+    memset(cfg, 1, sizeof cfg);
+    for (uint32_t kind = 0; kind <= 4; kind++) {
+        for (uint32_t speed = 0; speed <= 25; speed++) {
+            int listed = 0;
+            for (unsigned k = 0; k < 12; k++)
+                if (valid[k].kind == kind && valid[k].speed == speed) listed = 1;
+            assert(bp_cfg_allows(cfg, kind, speed) == listed);
+        }
+    }
+    assert(!bp_cfg_allows(cfg, UINT32_MAX, 20));
+    assert(!bp_cfg_allows(cfg, BP_KIND_CH, UINT32_MAX));
+
+    /* Invalid config pointers, out-of-range bytes (> 1) and stray mask bits fail closed. */
+    assert(bp_cfg_pack(NULL) == 0u);
+    assert(!bp_cfg_allows(NULL, BP_KIND_CH, 20));
+    for (unsigned bad_idx = 0; bad_idx < BP_CFG_COUNT; bad_idx++) {
+        static const uint8_t bad_vals[] = { 2, 3, 255 };
+        for (unsigned b = 0; b < sizeof bad_vals; b++) {
+            memset(cfg, 1, sizeof cfg);
+            cfg[bad_idx] = bad_vals[b];
+            assert(bp_cfg_pack(cfg) == 0u);
+            assert(!bp_cfg_allows(cfg, BP_KIND_CH, 20));
+            assert(!bp_cfg_allows(cfg, BP_KIND_CL, 10));
+        }
+    }
+    assert(!bp_cfg_mask_allows(BP_CFG_MASK_ALL | (1u << BP_CFG_COUNT), BP_KIND_CH, 20));
+    assert(!bp_cfg_mask_allows(0x80000000u | BP_CFG_MASK_ALL, BP_KIND_CL, 1));
+}
+
 int main(void)
 {
     static const unsigned d3[3] = { 300, 500, 1000 }, speeds[6] = { 1, 3, 5, 10, 15, 20 };
@@ -167,6 +259,7 @@ int main(void)
     windows();
     times();
     stamps();
+    config();
     for (unsigned f = 0; f < 6; f++)
         for (unsigned k = 0; k < 3; k++) {
             unsigned pre = bp_window_ms(d3[k], speeds[f], 1), most = pre * speeds[f] / 1000 + 2;

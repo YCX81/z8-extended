@@ -432,17 +432,37 @@ static void test_texts_and_icons(void)
 
 static void test_choice(void)
 {
+    static const Z8FeatureRow sub_a[] = {{.value = 1, .count = 2}, {.value = 2, .count = 2}};
+    static const Z8FeatureRow sub_b[] = {{.value = 3, .count = 2}, {.value = 4, .count = 2}};
+    static const Z8FeatureRow sub_ro[] = {{.value = 0, .count = 0}, {.value = 5, .count = 2}};
+    static const Z8FeatureRow group_a = {.rows = sub_a, .row_count = 2, .value = Z8_ROW_ANY};
+    static const Z8FeatureRow group_b = {.rows = sub_b, .row_count = 2, .value = Z8_ROW_ANY};
+    static const Z8FeatureRow group_ro = {.rows = sub_ro, .row_count = 2, .value = Z8_ROW_ANY};
     uint8_t values[Z8_FEATURE_VALUES] = {0};
 
     assert(z8_features_choice(&any, values) == 0);
+    assert(z8_features_choice(&group_a, values) == 0 && z8_features_choice(&group_b, values) == 0);
     values[15] = 254;
     assert(z8_features_choice(&any, values) == 1u);
+    assert(z8_features_choice(&group_a, values) == 0 && z8_features_choice(&group_b, values) == 0);
     assert(z8_features_choice(&last, values) == 254u);
     assert(z8_features_choice(&first, values) == 0);
     values[0] = 3;
     values[1] = 1;
     assert(z8_features_choice(&four, values) == 3u && z8_features_choice(&second, values) == 1u);
     assert(z8_features_choice(&any, values) == 1u);
+    assert(z8_features_choice(&group_a, values) == 1u && z8_features_choice(&group_b, values) == 0);
+    /* A show-only leaf row (value=0, count=0) inside a sub-page must not read values[0]. */
+    assert(values[0] != 0 && z8_features_choice(&group_ro, values) == 0);
+    values[5] = 1;
+    assert(z8_features_choice(&group_ro, values) == 1u);
+    values[5] = 0;
+    values[1] = 0;
+    values[4] = 1;
+    assert(z8_features_choice(&group_a, values) == 0 && z8_features_choice(&group_b, values) == 1u);
+    /* Pressing a sub-page link row (value == Z8_ROW_ANY, count == 0) is a safe no-op. */
+    z8_features_press(LONGEST, &group_a);
+    z8_features_select(LONGEST, &group_a, 1);
 }
 
 static void test_reset(void)

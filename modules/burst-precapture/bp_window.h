@@ -166,4 +166,89 @@ static inline int bp_stamp_get(const volatile bp_stamps *s, uint32_t key, uint64
     return 1;
 }
 
+/* ---- runtime configuration: master switch and per-(kind, speed) toggles ---- */
+
+enum {
+    BP_KIND_CL = 0u,
+    BP_KIND_CH = 1u,
+};
+
+/* Matches the order of config.values in modules/burst-precapture/module.json. */
+enum {
+    BP_CFG_ENABLE = 0u,
+    BP_CFG_CH_20  = 1u,
+    BP_CFG_CH_15  = 2u,
+    BP_CFG_CH_12  = 3u,
+    BP_CFG_CH_10  = 4u,
+    BP_CFG_CL_10  = 5u,
+    BP_CFG_CL_8   = 6u,
+    BP_CFG_CL_6   = 7u,
+    BP_CFG_CL_5   = 8u,
+    BP_CFG_CL_4   = 9u,
+    BP_CFG_CL_3   = 10u,
+    BP_CFG_CL_2   = 11u,
+    BP_CFG_CL_1   = 12u,
+    BP_CFG_COUNT  = 13u,
+};
+
+#define BP_CFG_MASK_ALL ((1u << BP_CFG_COUNT) - 1u)
+#define BP_CFG_APPLIED  (1u << 31u)
+
+/* Config index for a Z8 CL/CH (kind, speed) pair, or BP_CFG_COUNT if unlisted. */
+static inline uint32_t bp_cfg_index(uint32_t kind, uint32_t speed)
+{
+    if (kind == BP_KIND_CH) {
+        switch (speed) {
+        case 20u: return BP_CFG_CH_20;
+        case 15u: return BP_CFG_CH_15;
+        case 12u: return BP_CFG_CH_12;
+        case 10u: return BP_CFG_CH_10;
+        default:  return BP_CFG_COUNT;
+        }
+    }
+    if (kind == BP_KIND_CL) {
+        switch (speed) {
+        case 10u: return BP_CFG_CL_10;
+        case 8u:  return BP_CFG_CL_8;
+        case 6u:  return BP_CFG_CL_6;
+        case 5u:  return BP_CFG_CL_5;
+        case 4u:  return BP_CFG_CL_4;
+        case 3u:  return BP_CFG_CL_3;
+        case 2u:  return BP_CFG_CL_2;
+        case 1u:  return BP_CFG_CL_1;
+        default:  return BP_CFG_COUNT;
+        }
+    }
+    return BP_CFG_COUNT;
+}
+
+/* Pack 13 boolean settings into a bitmask; invalid values or master off fail closed to 0. */
+static inline uint32_t bp_cfg_pack(const uint8_t *values)
+{
+    uint32_t mask = 0;
+
+    if (!values) return 0;
+    for (uint32_t i = 0; i < BP_CFG_COUNT; i++) {
+        if (values[i] > 1u) return 0;
+        if (values[i]) mask |= 1u << i;
+    }
+    return ((mask & (1u << BP_CFG_ENABLE)) && (mask >> 1u)) ? mask : 0u;
+}
+
+static inline int bp_cfg_mask_allows(uint32_t mask, uint32_t kind, uint32_t speed)
+{
+    uint32_t idx;
+
+    if (mask & ~BP_CFG_MASK_ALL) return 0;
+    if (!(mask & (1u << BP_CFG_ENABLE))) return 0;
+    idx = bp_cfg_index(kind, speed);
+    if (idx >= BP_CFG_COUNT) return 0;
+    return (mask & (1u << idx)) != 0u;
+}
+
+static inline int bp_cfg_allows(const uint8_t *values, uint32_t kind, uint32_t speed)
+{
+    return bp_cfg_mask_allows(bp_cfg_pack(values), kind, speed);
+}
+
 #endif

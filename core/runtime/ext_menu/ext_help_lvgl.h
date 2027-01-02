@@ -35,7 +35,7 @@ static const ExtLabel4 *help_for_row(uint32_t view, uint32_t feature, uint32_t r
         [VIEW_BIRD] = {H_back}
     };
     if (view == VIEW_FEATURE)
-        return !row ? &help_labels[H_back] : (feature < z8_feature_menus && row <= z8_features[feature].row_count) ? &z8_features[feature].rows[row - 1u].help : &k_help;
+        return help_for_feature(feature, 0u, row);
 #ifdef Z8_BIRD_AF
     if (view == VIEW_BIRD && row) return z8_bird_menu_help(row);
     if (view == VIEW_AF_OPT && af_row(view, row) == 14u) return z8_bird_menu_help(0u);
