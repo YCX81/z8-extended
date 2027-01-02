@@ -41,6 +41,7 @@
 #define Z8_VG_DRAW_IMAGE_NORMAL  0x1F00u
 #define Z8_VG_BLEND_SRC_OVER     0x2001u
 #define Z8_VG_FILL_PATH          2u
+#define Z8_VG_BAD_HANDLE_ERROR   0x1000u
 #define Z8_VG_PATH_CAP_ALL       0xFFFu
 #define Z8_VG_FMT_SABGR_8888     193u
 #define Z8_VG_F32_ONE            0x3F800000u
@@ -440,12 +441,12 @@ enum { PAINT_IDLE, PAINT_BUSY, PAINT_ARMED };
  * state (e.g. stroke parameters) it chooses to change. */
 static FxResult paint_vg(FxNativeDisplay *disp)
 {
-    static const uint32_t keys[] = {
+    static const uint16_t keys[] = {
         Z8_VG_IMAGE_QUALITY, Z8_VG_BLEND_MODE, Z8_VG_IMAGE_MODE,
         Z8_VG_MASKING, Z8_VG_COLOR_TRANSFORM, Z8_VG_SCISSORING
     };
-    static const int32_t defaults[] = {
-        1, Z8_VG_BLEND_SRC_OVER, Z8_VG_DRAW_IMAGE_NORMAL, 0, 0, 0
+    static const uint16_t defaults[] = {
+        1u, Z8_VG_BLEND_SRC_OVER, Z8_VG_DRAW_IMAGE_NORMAL, 0u, 0u, 0u
     };
     static const uint32_t identity[9] = {
         Z8_VG_F32_ONE, 0, 0, 0, Z8_VG_F32_ONE, 0, 0, 0, Z8_VG_F32_ONE
@@ -498,9 +499,27 @@ static FxResult paint_vg(FxNativeDisplay *disp)
     if (!err) {
         rc = disp->paint(disp->paint_context, &fx_native_display_profile);
         Z8_VG_FINISH();
+        err = Z8_CALL(vgGetError, uint32_t (*)(void))();
     }
 
-    Z8_CALL(vgSetPaint, void (*)(uint32_t, uint32_t))(fill, Z8_VG_FILL_PATH);
+    /* Stock code destroys paints that are still bound, so vgGetPaint() can return
+     * a dead handle. Only fall back to the default paint (0u) on VG_BAD_HANDLE_ERROR;
+     * preserve any other error in err. Still call vgSetPaint(0u) when fill == 0u so
+     * a paint bound by disp->paint does not leak into the caller's VG context. */
+    for (;;) {
+        Z8_CALL(vgSetPaint, void (*)(uint32_t, uint32_t))(fill, Z8_VG_FILL_PATH);
+        if (!fill) {
+            break;
+        }
+        uint32_t paint_err = Z8_CALL(vgGetError, uint32_t (*)(void))();
+        if (paint_err != Z8_VG_BAD_HANDLE_ERROR) {
+            if (!err) {
+                err = paint_err;
+            }
+            break;
+        }
+        fill = 0u;
+    }
     Z8_CALL(vgSetfv, void (*)(uint32_t, int32_t, const void *))(Z8_VG_CLEAR_COLOR, 4, clear);
     Z8_CALL(vgSetiv, void (*)(uint32_t, int32_t, const int32_t *))(
         Z8_VG_SCISSOR_RECTS, count, count ? rects : NULL);
